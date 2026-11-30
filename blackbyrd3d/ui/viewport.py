@@ -6919,6 +6919,15 @@ class Viewport(QOpenGLWidget):
                         if seg_depth < depth:
                             depth = seg_depth
                         hit = True
+            if (not shaded_faces and len(mesh.local_isos)
+                    and self._target is None
+                    and self.shows_isocurves(self._pick_mode())):
+                # a wireframe surface is clicked by its isocurves too
+                iso_depth = self._near_iso_depth(mesh, eye, px, py, w, h,
+                                                 cut)
+                if iso_depth is not None and iso_depth < depth:
+                    depth = iso_depth
+                    hit = True
             if len(mesh.local_points):
                 pts = mesh.points.astype(float)
                 scr = eye.project(pts, w, h)
@@ -6940,6 +6949,22 @@ class Viewport(QOpenGLWidget):
         # by depth alone, so objects at the same distance keep scene order
         found.sort(key=lambda d: d[0])
         return found
+
+    def _near_iso_depth(self, mesh, eye, px, py, w, h, cut):
+        """Depth of the isocurve nearest the cursor within the pick
+        radius, or None when none is that close."""
+        pts, kept = self._cut_segments(
+            mesh.to_world(mesh.local_isos.reshape(-1, 3)).astype(float), cut)
+        if not len(pts):
+            return None
+        scr = eye.project(pts, w, h)
+        a, b = scr[0::2], scr[1::2]
+        d2 = _point_segment_dist2(np.array([px, py]), a[:, :2], b[:, :2])
+        near = (d2 < PICK_RADIUS_PX ** 2) & kept
+        if not near.any():
+            return None
+        depth = float(np.minimum(a[near, 2], b[near, 2]).min())
+        return depth if depth > 0 else None
 
     # How many of a cloud's points a click or a band projects: enough that
     # a wall of points has one under the cursor, few enough to be instant.

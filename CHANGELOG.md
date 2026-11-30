@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Fewer, clearer isocurves.** Surfaces draw isocurves at their knots, or
+  one in the middle of a single span, and a wireframe click on one
+  selects the surface.
+
 ## 0.6.0
 
 - **Faster .byrd saving.** A big Rhino survey saves in seconds instead of
