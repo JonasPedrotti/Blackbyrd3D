@@ -400,7 +400,8 @@ def cmd_make2d(ctx):
 
 @command("printsheets", aliases=("print", "plot"), mutates=False)
 def cmd_printsheets(ctx):
-    """Print sheets, or save them as one PDF, choosing them from the set.
+    """Print sheets, or save them as PDF, SVG, DXF, PNG or JPG, choosing
+    them from the set.
 
     With a window this is the print dialog (#38). Scripts and a headless
     run have no dialog to show, so they get exportpdf's prompts instead."""

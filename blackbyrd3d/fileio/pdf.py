@@ -22,13 +22,43 @@ def export_layout_pdf(window, layout, path: str):
     export_layouts_pdf(window, [layout], path)
 
 
-def export_layouts_pdf(window, layouts: list, path: str):
+def export_layouts_pdf(window, layouts: list, path: str, progress=None):
     """One PDF with a page per layout (sizes may differ per page)."""
     if not layouts:
         raise ValueError("No layouts to export")
     writer = QPdfWriter(path)
     writer.setResolution(600)
-    paint_layouts(writer, window, layouts)
+    paint_layouts(writer, window, layouts, progress)
+
+
+RASTER_DPI = 300
+RASTER_MAX_PIXELS = 40_000_000
+
+
+def export_layout_image(window, layout, path: str, tell=None,
+                        dpi: float = RASTER_DPI):
+    """The composed sheet as a PNG or JPG on white, the same drawing as
+    the PDF. A large sheet comes out at less than `dpi` rather than as an
+    image too big to hold in memory."""
+    from PySide6.QtGui import QImage
+    k = dpi / 25.4
+    pixels = layout.paper_w * layout.paper_h * k * k
+    if pixels > RASTER_MAX_PIXELS:
+        k *= (RASTER_MAX_PIXELS / pixels) ** 0.5
+    image = QImage(max(1, round(layout.paper_w * k)),
+                   max(1, round(layout.paper_h * k)),
+                   QImage.Format.Format_RGB32)
+    image.setDotsPerMeterX(round(k * 1000))
+    image.setDotsPerMeterY(round(k * 1000))
+    image.fill(Qt.GlobalColor.white)
+    painter = QPainter(image)
+    try:
+        _paint_layout(painter, window, layout, k, tell)
+    finally:
+        painter.end()
+    if not image.save(path, None, 92):
+        raise OSError(f"Could not write {path}")
+    return image.width(), image.height()
 
 
 def page_layout(layout) -> QPageLayout:
@@ -45,26 +75,42 @@ def page_layout(layout) -> QPageLayout:
                        QPageLayout.Unit.Millimeter)
 
 
-def paint_layouts(device, window, layouts: list) -> int:
+def paint_layouts(device, window, layouts: list, progress=None) -> int:
     """Paint sheets onto a paged device, a page each, each page laid out
-    for its own sheet: a PDF writer, or a printer. Returns the pages."""
+    for its own sheet: a PDF writer, or a printer. Returns the pages.
+    `progress(fraction, layout)` is told before each sheet and after each
+    of its details; answering False stops, and a printer drops the job."""
     if not layouts:
         return 0
+    from .progress import Cancelled
+    n = len(layouts)
     device.setPageLayout(page_layout(layouts[0]))
     painter = QPainter(device)
     try:
         for i, lay in enumerate(layouts):
+
+            def tell(part, i=i, lay=lay):
+                if progress is not None and                         progress((i + part) / n, lay) is False:
+                    raise Cancelled(lay.name)
+
+            tell(0.0)
             if i > 0:
                 device.setPageLayout(page_layout(lay))
                 device.newPage()
-            _paint_layout(painter, window, lay, device.resolution() / 25.4)
+            _paint_layout(painter, window, lay, device.resolution() / 25.4,
+                          tell)
+    except Cancelled:
+        if hasattr(device, "abort"):
+            device.abort()
+        raise
     finally:
         painter.end()
     return len(layouts)
 
 
-def _paint_layout(painter: QPainter, window, layout, k: float):
-    """k = device dots per millimetre. Paper y-up -> device y-down."""
+def _paint_layout(painter: QPainter, window, layout, k: float, tell=None):
+    """k = device dots per millimetre. Paper y-up -> device y-down.
+    `tell(part)` hears how far through the sheet's details it is."""
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
     def pt(x, y):
@@ -72,7 +118,8 @@ def _paint_layout(painter: QPainter, window, layout, k: float):
 
     lv = window.viewport.layout_view
 
-    for detail in layout.details:
+    details = list(layout.details)
+    for done, detail in enumerate(details, 1):
         if detail.display_mode in ("shaded", "ghosted", "plaster", "plastercolor"):
             _paint_detail_raster(painter, window, detail, layout, k)
         else:
@@ -90,6 +137,8 @@ def _paint_layout(painter: QPainter, window, layout, k: float):
             lx, ly = pt(detail.x + 1.5, detail.y + 1.5)
             painter.drawText(int(lx), int(ly),
                              detail.scale_text(window.scene.units))
+        if tell is not None:
+            tell(done / (len(details) + 1))
 
     _paint_paper_objects(painter, layout, k, pt)
 

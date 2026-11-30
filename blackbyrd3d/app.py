@@ -1404,8 +1404,8 @@ class MainWindow(QMainWindow):
         self._action(m_draft, "Technical Display", None,
                      lambda: self.run_command("technical"))
         m_draft.addSeparator()
-        self._action(m_draft, "Export PDF...", "Ctrl+P",
-                     lambda: self.run_command("exportpdf"))
+        self._action(m_draft, "Print Sheets...", "Ctrl+P",
+                     lambda: self.run_command("printsheets"))
         m_draft.addSeparator()
         self._action(m_draft, "Toggle Ortho", None,
                      lambda: self.run_command("ortho"), binding="ortho")

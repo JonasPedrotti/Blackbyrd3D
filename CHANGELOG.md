@@ -19,6 +19,9 @@
   of a notch, on sheets and in the model.
 - **Narrow Properties far from the origin.** Long camera and target
   coordinates are cut short instead of widening the panel.
+- **Print sheets as PDF, SVG, DXF, PNG or JPG.** Ctrl+P opens the print
+  dialog, which remembers where each project last saved, can open the file
+  afterwards and shows a loading card you can cancel.
 
 ## 0.5.0
 

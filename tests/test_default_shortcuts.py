@@ -219,3 +219,26 @@ def test_both_zoom_extents_keys_frame_the_model(open_window, sequence):
     window.viewport.camera.distance = 10000.0
     press(window, sequence)
     assert window.viewport.camera.distance < 10000.0
+
+
+def test_ctrl_p_opens_the_print_dialog(open_window, monkeypatch):
+    window = open_window()
+    opened = []
+    monkeypatch.setattr(type(window), "print_sheets",
+                        lambda self, ids=None: opened.append(ids))
+    press(window, "Ctrl+P")
+    assert opened == [None]
+
+
+@pytest.mark.parametrize("bound, becomes", [
+    ("exportpdf", "printsheets"),
+    ("zoomextents", "zoomextents"),
+], ids=["old-default-moves-on", "own-choice-stays"])
+def test_old_settings_get_ctrl_p_on_the_dialog_unless_it_was_rebound(
+        tmp_path, bound, becomes):
+    from blackbyrd3d.utils.config import Config
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"shortcut_defaults_version": 1,
+                                "shortcuts": {"Ctrl+P": bound}}),
+                    encoding="utf-8")
+    assert Config(str(path)).get("shortcuts", "Ctrl+P") == becomes
