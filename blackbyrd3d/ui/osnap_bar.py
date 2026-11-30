@@ -79,6 +79,12 @@ class OsnapBar(QWidget):
         self._ortho.setChecked(viewport.ortho)
         self._ortho.toggled.connect(self._ortho_toggled)
         layout.addWidget(self._ortho)
+        self._gumball = self._button(
+            "Gumball", "Show the gumball's move, rotate and scale handles "
+            "on what is picked")
+        self._gumball.setChecked(viewport.gumball.enabled)
+        self._gumball.toggled.connect(self._gumball_toggled)
+        layout.addWidget(self._gumball)
         self._track = self._button(
             "Guides", "While picking a point, tap Ctrl to drop a temporary "
             "guide to snap and line up to. Tap it again to remove it")
@@ -176,6 +182,10 @@ class OsnapBar(QWidget):
         if self.config:
             self.config.set("ortho", on)
 
+    def _gumball_toggled(self, on: bool):
+        # the gumball saves its switch and repaints every pane itself
+        self.viewport.gumball.set_enabled(on)
+
     def _track_toggled(self, on: bool):
         self.viewport.snaps.tracking = on
         if not on:
@@ -205,6 +215,7 @@ class OsnapBar(QWidget):
             btn.setChecked(self.viewport.snaps.types.get(t, False))
         self._grid.setChecked(self.viewport.grid_snap)
         self._ortho.setChecked(self.viewport.ortho)
+        self._gumball.setChecked(self.viewport.gumball.enabled)
         self._track.setChecked(self.viewport.snaps.tracking)
         self._project.setChecked(self.viewport.snaps.project_enabled)
         self._project_z.setValue(self.viewport.snaps.project_z)
