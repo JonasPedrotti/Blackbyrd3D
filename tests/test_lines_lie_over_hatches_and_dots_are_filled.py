@@ -89,10 +89,40 @@ def test_between_equal_pens_the_layer_higher_in_the_list_wins(
     assert ranks[a.id] > ranks[b.id]
 
 
-def test_a_hatch_has_no_rank_and_draws_after_the_lines(scene_and_view):
+def test_a_hatch_has_no_rank_and_draws_before_the_lines(scene_and_view):
     scene, view = scene_and_view
     hatch = scene.add(HatchShape(_square(10), "lines", angle=45, spacing=1))
     line = scene.add(geometry.make_line((0, 0, 0), (10, 10, 0)))
     assert hatch.id not in view._line_ranks()
     order = [o.id for o in view._drawn_objects()]
-    assert order.index(line.id) < order.index(hatch.id)
+    # first, so the line's soft edge is blended over it: drawn after, the
+    # hatch could not get under the edge and the line came out ragged
+    assert order.index(hatch.id) < order.index(line.id)
+
+
+def test_of_two_hatches_on_each_other_the_higher_layer_is_seen(
+        scene_and_view):
+    """Petersbergkirche's level marks, roof hatch and building fill lie in
+    one plane. Hatches write no depth and the last drawn is seen, so the
+    one on the layer higher in the list is drawn last; told apart by depth
+    instead, which one showed was the rounding, and it changed with the
+    zoom."""
+    scene, view = scene_and_view
+    upper = scene.layers.create("Upper")
+    lower = scene.layers.create("Lower")
+    a = scene.add(HatchShape(_square(10), "solid"), layer_id=upper.id)
+    b = scene.add(HatchShape(_square(10), "solid"), layer_id=lower.id)
+    line = scene.add(geometry.make_line((0, 0, 0), (10, 10, 0)))
+    order = [o.id for o in view._drawn_objects()]
+    assert order.index(b.id) < order.index(a.id) < order.index(line.id)
+
+
+def test_a_higher_draw_order_still_wins_among_hatches(scene_and_view):
+    scene, view = scene_and_view
+    upper = scene.layers.create("Upper")
+    lower = scene.layers.create("Lower")
+    a = scene.add(HatchShape(_square(10), "solid"), layer_id=upper.id)
+    b = scene.add(HatchShape(_square(10), "solid"), layer_id=lower.id)
+    scene.update(b.id, draw_order=1)
+    order = [o.id for o in view._drawn_objects()]
+    assert order.index(a.id) < order.index(b.id)

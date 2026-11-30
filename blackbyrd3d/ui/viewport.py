@@ -1709,6 +1709,12 @@ class Viewport(QOpenGLWidget):
 
     def __init__(self, scene, selection, config=None, parent=None):
         super().__init__(parent)
+        # Four samples a pixel: lines smooth their own edges, but a fill's
+        # edge, a quarter disc of a level mark or a hatch along a slanted
+        # wall, came out in steps without them.
+        fmt = self.format()
+        fmt.setSamples(4)
+        self.setFormat(fmt)
         self.scene = scene
         self.selection = selection
         self.config = config
@@ -3369,14 +3375,23 @@ class Viewport(QOpenGLWidget):
         less what a detail leaves out, its layers and its own hidden
         objects. While a pick puts objects on show, a detail's own hidden
         ones are drawn, being what is on show."""
-        # Higher draw_order on top: with GL_LESS the first-drawn wins
-        # coincident depth ties, so draw front-most first. At the same
-        # order a hatch comes after everything else, so the lines on a
-        # flat drawing lie over it, as on paper. Stable, so equal-order
-        # objects keep insertion order.
-        objects = sorted(self.scene.visible_objects(),
-                         key=lambda o: (-getattr(o, "draw_order", 0),
-                                        o.kind == "hatch"))
+        # Hatches first, writing no depth until the last of them is down
+        # (Viewport._lay_hatch_depth): among themselves the last drawn is
+        # the one seen, so the higher draw order and then the layer higher
+        # in the list go last. Everything else after them, so a line's
+        # soft edge is blended over the hatch it lies on rather than over
+        # the ground, where the hatch could no longer get under it and the
+        # line came out ragged. There a higher draw_order is on top: with
+        # GL_LESS the first-drawn wins coincident depth ties, so front-most
+        # first. Stable, so the rest keep insertion order.
+        place = {la.id: i for i, la in enumerate(self.scene.layers.all())}
+
+        def key(o):
+            order = getattr(o, "draw_order", 0)
+            if o.kind == "hatch":
+                return (0, order, -place.get(o.layer_id, 0))
+            return (1, -order, 0)
+        objects = sorted(self.scene.visible_objects(), key=key)
         if hidden_layers:
             left_out = self.scene.layers.with_descendants(hidden_layers)
             objects = [o for o in objects if o.layer_id not in left_out]
@@ -3485,8 +3500,13 @@ class Viewport(QOpenGLWidget):
         plaster = mode in PLASTER_MODES
         if plaster:
             light_background = True     # lines go dark on its light ground
+        # On a sheet a colour is drawn as it is: the sheet is the drawing,
+        # and a pale grey line or hatch is pale grey on it too. Only a
+        # pane on a light ground darkens lines, to keep them visible.
+        darken = light_background and self._target is None
         curv_range = self._curvature_range() if mode == "curvature" else 0.0
-        show_isos = self.shows_isocurves(mode)
+        # a sheet is the plot, and a plot has no isocurves
+        show_isos = self.shows_isocurves(mode) and self._target is None
         show_edges = self.shows_edges(mode)
         objects = self._drawn_objects(hidden_layers, hidden_objects)
         self._line_rank = self._line_ranks()
@@ -3502,6 +3522,9 @@ class Viewport(QOpenGLWidget):
                      self._point_prog, self._marker_prog):
             self._set_clip_uniforms(prog, clips)
         self._clips_wanted = clips if clips else None
+        # every frame from the same range: whatever drew before left it
+        self._curves_nudged = None
+        self._nudge_depth(0.0)
         # What is see-through composits correctly drawn back-to-front, over
         # everything opaque: in a ghosted frame that is the lot, otherwise
         # only the objects with an opacity, drawn last. The opaque ones keep
@@ -3528,8 +3551,7 @@ class Viewport(QOpenGLWidget):
         # frames draw an object at a time.
         single = objects + see_through
         if mode != "rendered":
-            objects = self._batched(objects, locked_layers, mode,
-                                    light_background)
+            objects = self._batched(objects, locked_layers, mode, darken)
         objects = objects + see_through
         objects = self._cull(mvp, objects)
         max_level = self._cloud_budget(
@@ -3553,7 +3575,13 @@ class Viewport(QOpenGLWidget):
                        1 if plaster else 0)
         from ..core.text_object import TextShape
         behind = []          # what is selected, to be shown where it is hidden
+        hatch_fills = []     # their depth, laid once the hatches are down
         for obj in objects:
+            if hatch_fills and (isinstance(obj, _Batch)
+                                or obj.kind != "hatch"):
+                self._lay_hatch_depth(hatch_fills, clips)
+                hatch_fills = []
+                clips_dirty = False
             if isinstance(obj, _Batch):
                 self._draw_batch(obj, mvp, view, fill_alpha,
                                  show_edges, show_isos, clips)
@@ -3611,6 +3639,12 @@ class Viewport(QOpenGLWidget):
                 if ink is not None and not locked:
                     color = line_color = tuple(ink)
                     own_ink = True
+            if self._target is not None and not selected and not locked:
+                # A sheet shows what it prints: lines, lettering and hatches
+                # in their layer's print colour. A shaded face keeps its own,
+                # or every face of a black-printing layer went black.
+                color = line_color = tuple(self.scene.print_color_of(obj))
+                own_ink = True
             if mode == "rendered" and not selected and not locked:
                 # An imported object can display one colour and render
                 # another; edges stay on the one it displays, the way Rhino
@@ -3625,7 +3659,7 @@ class Viewport(QOpenGLWidget):
                 # Plaster Color shows pure black as plaster: black is what
                 # most models are left in, not a colour anyone chose.
                 fill_color = theme.PLASTER_FILL
-            if light_background and not selected and not own_ink:
+            if darken and not selected and not own_ink:
                 # dark linework on paper-white detail backgrounds
                 line_color = (min(color[0], 0.3), min(color[1], 0.3),
                               min(color[2], 0.33))
@@ -3668,6 +3702,11 @@ class Viewport(QOpenGLWidget):
                 GL.glUniform1i(self._uloc(self._mesh_prog, "uFlat"),
                                1 if flat_fill else 0)
                 face_color = (line_color if flat_fill else fill_color)
+                if obj.kind == "hatch":
+                    # a hatch's fill is a colour, not linework: on a
+                    # light ground only lines are darkened, and a light
+                    # grey solid hatch stays light grey
+                    face_color = color
                 if flat_fill and hatch_ground is not None \
                         and not getattr(obj.shape, "solid", False):
                     face_color = tuple(hatch_ground)
@@ -3694,11 +3733,21 @@ class Viewport(QOpenGLWidget):
                 GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
                 # lettering in front of its background, which is in front
                 # of the plane it stands on
+                # A hatch's fill goes back by its slope over two pixels:
+                # a line is a strip of the depth at its middle, and its
+                # fringe, a pixel and a half out on a fill that leans
+                # away, would otherwise be painted over by the fill.
                 GL.glPolygonOffset(*((-2.0, -2.0) if lettering or figures
+                                     else (2.0, 2.0) if obj.kind == "hatch"
                                      else (1.0, 1.0)))
                 if lettering and obj.shape.background:
                     self._nudge_depth(TEXT_BACKGROUND_NUDGE
                                       + CURVE_DEPTH_NUDGE)
+                if obj.kind == "hatch":
+                    # tested against what stands in front, but writing no
+                    # depth: among hatches the last drawn is seen (see
+                    # _drawn_objects), not the depth buffer's rounding
+                    GL.glDepthMask(False)
                 GL.glBindVertexArray(gpu.tri_vao)
                 if obj.kind == "hatch" and not solid_hatch and dotted:
                     # its face, the background, only if it has one; then
@@ -3716,6 +3765,9 @@ class Viewport(QOpenGLWidget):
                 else:
                     GL.glDrawElements(GL.GL_TRIANGLES, gpu.tri_count,
                                       GL.GL_UNSIGNED_INT, ctypes.c_void_p(0))
+                if obj.kind == "hatch":
+                    hatch_fills.append((gpu.tri_vao, gpu.tri_count, omvp,
+                                        oclips))
                 GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
                 GL.glDepthMask(True)
                 self._nudge_curves(False)
@@ -3739,7 +3791,7 @@ class Viewport(QOpenGLWidget):
                     edge_color = theme.PLASTER_EDGE
                 else:
                     edge_color = face_edge_color(line_color, obj.kind)
-                lw = self.scene.screen_width_of(obj)
+                lw = self._pen_px(obj)
                 rank = self._line_rank.get(obj.id, 0)
                 self._draw_edges(gpu, omvp, edge_color,
                                  2.2 if selected else lw,
@@ -3810,16 +3862,20 @@ class Viewport(QOpenGLWidget):
                     omvp, obj.mesh.points,
                     (*gold, 1.0) if selected else (0.0, 0.0, 0.0, 1.0),
                     selected, anchor=gpu.anchor)
+        if hatch_fills:
+            self._lay_hatch_depth(hatch_fills, clips)
         self._draw_selected_behind(behind, clips)
         self._line_width(1.0)
-        self._nudge_curves(False)
+        # the whole range again for whatever draws after the objects
+        self._curves_nudged = 0.0
+        GL.glDepthRange(0.0, 1.0)
         if clips and mode in CAP_MODES:
             # each solid on its own: a batch is not one to cap
             self._draw_section_caps(mvp, view, clips,
                                     self._cull(mvp, single), locked_layers,
                                     mode)
 
-    def _batched(self, objects, locked_layers, mode, light_background) -> list:
+    def _batched(self, objects, locked_layers, mode, darken) -> list:
         """`objects` with runs of alike ones replaced by a `_Batch` each.
 
         Only neighbours are merged, so the draw order holds and coincident
@@ -3861,7 +3917,7 @@ class Viewport(QOpenGLWidget):
                 look = looks.get(key)
                 if look is None:
                     look = looks[key] = self._batch_look(
-                        obj, locked, mode, light_background)
+                        obj, locked, mode, darken)
             if look is None:
                 finish()
                 items.append(obj)
@@ -3923,7 +3979,7 @@ class Viewport(QOpenGLWidget):
                     if b.last_draw < oldest]:
             self._batches.pop(key).gpu.release()
 
-    def _batch_look(self, obj, locked, mode, light_background) -> tuple:
+    def _batch_look(self, obj, locked, mode, darken) -> tuple:
         """(fill, edges, edge width, isocurves): the colours the object loop
         works out, for an object with nothing special about it."""
         color = self.scene.color_of(obj)
@@ -3931,7 +3987,9 @@ class Viewport(QOpenGLWidget):
             grey = (color[0] + color[1] + color[2]) / 3 * 0.55 + 0.18
             color = (grey, grey, grey)
         line = color
-        if light_background:
+        if self._target is not None and not locked:
+            line = tuple(self.scene.print_color_of(obj))   # as it prints
+        elif darken:
             line = (min(color[0], 0.3), min(color[1], 0.3),
                     min(color[2], 0.33))
         edge = ((*line, 1.0) if obj.kind == "curve"
@@ -3945,7 +4003,7 @@ class Viewport(QOpenGLWidget):
             if obj.kind != "curve":
                 edge = theme.PLASTER_EDGE
         return (fill, edge,
-                self.scene.screen_width_of(obj), iso)
+                self._pen_px(obj), iso)
 
     def _draw_batch(self, batch, mvp, view, fill_alpha, show_edges, show_isos,
                     clips=()):
@@ -4418,11 +4476,48 @@ class Viewport(QOpenGLWidget):
         GL.glDrawElements(GL.GL_TRIANGLES, count, GL.GL_UNSIGNED_INT,
                           ctypes.c_void_p(0))
 
+    def _pen_px(self, obj) -> float:
+        """The pixels an object's lines are drawn with: its screen width in
+        the model, and on a sheet the millimetres it plots at, at the zoom
+        the sheet is seen at, so the sheet shows the plot it prints as."""
+        target = self._target
+        if target is None or not target.px_per_mm:
+            return self.scene.screen_width_of(obj)
+        from ..core.layout import PLOT_HATCH_MM, PLOT_LINE_MM, plot_mm
+        default = PLOT_HATCH_MM if obj.kind == "hatch" else PLOT_LINE_MM
+        return plot_mm(self.scene.print_width_of(obj), default)             * target.px_per_mm
+
     def _pixel_size(self) -> float:
         """One pixel of the picture in the pixels widths are given in."""
         ratio = (self._target.ratio if self._target is not None
                  else self._pane_ratio)
         return 1.0 / ratio if ratio > 0 else 1.0
+
+    def _lay_hatch_depth(self, fills, clips):
+        """Write the depth of the hatch fills just drawn, and nothing else.
+        They drew writing none, so that of two in one plane the one drawn
+        last is seen; once all are down, what stands behind them must
+        still be hidden by them. Set back as they were drawn, so the lines
+        drawn over them keep in front."""
+        self._nudge_curves(False)
+        self._use(self._mesh_prog)
+        GL.glColorMask(False, False, False, False)
+        GL.glDepthMask(True)
+        GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
+        GL.glPolygonOffset(2.0, 2.0)
+        try:
+            for vao, count, omvp, oclips in fills:
+                if clips:
+                    self._want_clips(oclips)
+                self._set_mvp(self._mesh_prog, omvp)
+                GL.glBindVertexArray(vao)
+                GL.glDrawElements(GL.GL_TRIANGLES, count,
+                                  GL.GL_UNSIGNED_INT, ctypes.c_void_p(0))
+        finally:
+            GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
+            GL.glColorMask(True, True, True, True)
+            if clips:
+                self._want_clips(clips)
 
     def _draw_selected_behind(self, behind, clips):
         """The outlines of what is selected, faint and thin, where something
@@ -4461,6 +4556,13 @@ class Viewport(QOpenGLWidget):
         leaving them dashed. Lines lie over hatches, as on paper."""
         self._nudge_curves(not hatch and not getattr(gpu, "tri_count", 0),
                            rank)
+        if hatch:
+            GL.glDepthMask(False)      # see _drawn_objects
+            try:
+                self._draw_edge_lines(gpu, mvp, color, width)
+            finally:
+                GL.glDepthMask(True)
+            return
         self._draw_edge_lines(gpu, mvp, color, width)
 
     @staticmethod
@@ -4516,9 +4618,16 @@ class Viewport(QOpenGLWidget):
         self._nudge_depth(line_nudge(rank) if on else 0.0)
 
     def _nudge_depth(self, amount: float):
+        """Draw what follows `amount` of the depth buffer nearer, the same
+        amount at every depth. Narrowing the range from the far end alone
+        moved a thing by `amount` times its own depth: with the near plane
+        drawn up to the nearest object, a roof's depth was next to nothing
+        and so was every nudge on it, and a hatch a rank below came through
+        the one above as a smudge that came and went with the zoom."""
+        amount = min(amount, DEPTH_HEADROOM)
         if getattr(self, "_curves_nudged", 0.0) == amount:
             return
-        GL.glDepthRange(0.0, 1.0 - amount)
+        GL.glDepthRange(DEPTH_HEADROOM - amount, 1.0 - amount)
         self._curves_nudged = amount
 
     def _draw_edge_lines(self, gpu, mvp, color, width: float):
@@ -8616,6 +8725,11 @@ def _boxes_on_ray(boxes, origin, direction, reach) -> np.ndarray:
     return hit[np.argsort(near[hit])]
 
 
+# What every depth is drawn behind the near end of the range by, so a
+# nudge (Viewport._nudge_depth) can bring anything nearer by the same
+# amount wherever it is: past every nudge there is, a whole text
+# background over the top curve rank.
+DEPTH_HEADROOM = 1e-4
 # How much of the depth range a curve is drawn nearer than it is, so that
 # lying on an edge it wins the tie (see Viewport._draw_edges).
 CURVE_DEPTH_NUDGE = 1e-6

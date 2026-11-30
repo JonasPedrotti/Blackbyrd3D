@@ -23,7 +23,8 @@ def main(argv: list | None = None) -> int:
         from . import version_line
         print(version_line())
         return 0
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from .core.text import headless_platform
+    os.environ.setdefault("QT_QPA_PLATFORM", headless_platform())
     open_path = None
     if "--open" in argv:
         i = argv.index("--open")

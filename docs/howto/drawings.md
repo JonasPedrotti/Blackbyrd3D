@@ -115,6 +115,13 @@ inches across and one up, and `50mm` or `1in` still mean what they say. So
 are text heights and arrow sizes, as CAD letters a drawing in its own units.
 Print widths and hatch spacing stay in millimetres in any document.
 
+**Print colour**: each layer has a print colour, black unless you change it.
+Pick a layer and set it under **Print colour** in Properties. On a layout,
+and in a print or PDF of one, the layer's lines, hatches and text show in
+that colour; the model keeps showing the layer colour. A face in a shaded
+detail keeps its own colour. A Rhino file brings its layers' print colours
+with it, and an exported .3dm writes them back.
+
 **Styles**: `dimstyle` creates named text/arrow sizes shared by the
 document (`Standard`, `Small`, `Heading` are built in). In a metric document
 they letter at 3.2, 2.2 and 6 mm, and in an inch or feet one at 1/8", 0.09"
@@ -123,13 +130,15 @@ and 1/4". Lettering keeps its sizes when the document's units change.
 ## Text and lettering
 
 Use `text`, or the Text tool in the toolbar: on a layout it places a note,
-in the model editable lettering. Click the baseline position, then type
+in the model editable lettering. Click the anchor point, then type
 directly beside the text in the drawing. Ctrl+Enter starts a new line; Enter,
 Escape or a click back in the drawing finishes.
 Double-click existing text to edit it in place, or use the live **Content**
-field in Properties. Font family and style, letter height and left, centre or
-right alignment are available there without opening another window. Text edits
-support Undo and Redo.
+field in Properties. Font family and style, letter height and alignment are
+available there without opening another window. The alignment buttons set the
+lines left, centred or right, and stand the text on its anchor point at the
+top of its capitals, in the middle, or on the baseline of its last line, which
+is where new text stands. Text edits support Undo and Redo.
 
 Letter height measures capital letters, as drafting standards do: model
 lettering uses the document's units, and layout notes use the units the sheet

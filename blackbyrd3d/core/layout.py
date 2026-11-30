@@ -123,6 +123,9 @@ class TextNote:
     font_family: str = ""
     font_style: str = ""
     alignment: str = "left"
+    # top, middle or bottom of the lines on the anchor (text.VERTICALS);
+    # None for a note from before there was a choice
+    vertical: str | None = None
     # A patch of paper under the lettering, hiding what lies behind it,
     # reaching `margin` cap heights past it on every side.
     background: bool = False
@@ -356,6 +359,20 @@ class PaperObject:
         twin = replace(self)
         memo[id(self)] = twin
         return twin
+
+
+# The pen a plot draws with where nothing says another, in paper mm: a
+# line, a hatch's lines, a hidden line. The sheet on screen is the plot,
+# so it draws with the same.
+PLOT_LINE_MM = 0.3
+PLOT_HATCH_MM = 0.15
+PLOT_HIDDEN_MM = 0.18
+
+
+def plot_mm(print_mm: float, default: float = PLOT_LINE_MM) -> float:
+    """The width a plot draws a line with: its print width, or `default`
+    for one left to the printer."""
+    return print_mm if print_mm > 0 else default
 
 
 def merge_line_groups(entries: list) -> list:
@@ -1277,7 +1294,8 @@ def annotation_bounds(kind: str, obj, scene=None) -> tuple:
             from .text import text_path
             rect = text_path(obj.text, height, obj.font_family,
                              font_style=obj.font_style,
-                             alignment=obj.alignment).boundingRect()
+                             alignment=obj.alignment,
+                             vertical=obj.vertical).boundingRect()
             box = (obj.x + rect.left(), obj.y - rect.bottom(),
                    obj.x + rect.right(), obj.y - rect.top())
         else:

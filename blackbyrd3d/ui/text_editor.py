@@ -14,7 +14,8 @@ from ..core.text import text_path
 
 def typography_of(text):
     return {name: getattr(text, name) for name in
-            ("text", "height", "font_family", "font_style", "alignment")}
+            ("text", "height", "font_family", "font_style", "alignment",
+             "vertical")}
 
 
 def default_typography(values=None):
@@ -29,7 +30,100 @@ def default_typography(values=None):
     return dict(text=values.get("text", ""),
                 height=float(values.get("height", 4.)),
                 font_family=family, font_style=style,
-                alignment=values.get("alignment", "left"))
+                alignment=values.get("alignment", "left"),
+                vertical=values.get("vertical", "bottom"))
+
+
+class TextAlignment(QWidget):
+    """Two rows of three buttons: left, centred or right across, and top,
+    middle or bottom on the text's anchor.
+
+    Text from before there was a vertical choice has none, which shows no
+    button pressed until one is."""
+
+    changed = Signal()
+
+    ACROSS = (("left", "Align left"), ("center", "Centre"),
+              ("right", "Align right"))
+    DOWN = (("top", "Anchor at the top"), ("middle", "Anchor in the middle"),
+            ("bottom", "Anchor at the bottom"))
+
+    # Each group a strip of joined segments, the chosen one lit grey with
+    # a bright rim and its mark drawn white (icons.text_align_icon): the
+    # app's gold for a pressed button would light every mark alike.
+    QSS = """
+        QToolButton[segment] {
+            background: #26272b; border: 1px solid #3c3d43;
+            border-radius: 0; padding: 3px 5px; margin: 0;
+        }
+        QToolButton[segment="first"] {
+            border-top-left-radius: 4px; border-bottom-left-radius: 4px;
+        }
+        QToolButton[segment="last"] {
+            border-top-right-radius: 4px; border-bottom-right-radius: 4px;
+        }
+        QToolButton[segment]:hover { background: #313238; }
+        QToolButton[segment]:checked {
+            background: #5a5c63; border-color: #c9cace;
+        }
+        QToolButton[segment]:checked:hover { background: #64666e; }
+    """
+
+    def __init__(self, parent=None):
+        from PySide6.QtCore import QSize
+        from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QToolButton
+        from .icons import text_align_icon
+        super().__init__(parent)
+        self.setObjectName("text_alignment")
+        self.setStyleSheet(self.QSS)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        self._groups = {}
+        for kind, choices in (("align", self.ACROSS), ("vertical", self.DOWN)):
+            group = QButtonGroup(self)
+            group.setExclusive(False)       # so none may be pressed
+            for i, (value, tip) in enumerate(choices):
+                button = QToolButton()
+                button.setObjectName(f"text_{kind}_{value}")
+                button.setCheckable(True)
+                button.setIcon(text_align_icon(value))
+                button.setIconSize(QSize(18, 18))
+                button.setToolTip(tip)
+                button.setProperty("value", value)
+                button.setProperty("segment", "first" if i == 0 else
+                                   "last" if i == len(choices) - 1 else "mid")
+                group.addButton(button)
+                row.addWidget(button)
+            group.buttonClicked.connect(
+                lambda button, g=group: self._clicked(g, button))
+            self._groups[kind] = group
+            if kind == "align":
+                row.addSpacing(10)
+        row.addStretch(1)
+
+    def _clicked(self, group, button):
+        for other in group.buttons():
+            other.setChecked(other is button)
+        self.changed.emit()
+
+    def _value(self, kind):
+        return next((b.property("value") for b in self._groups[kind].buttons()
+                     if b.isChecked()), None)
+
+    def _set(self, kind, value):
+        for button in self._groups[kind].buttons():
+            button.setChecked(button.property("value") == value)
+
+    def alignment(self) -> str:
+        return self._value("align") or "left"
+
+    def vertical(self) -> str | None:
+        return self._value("vertical")
+
+    def set_values(self, alignment: str, vertical: str | None):
+        self._set("align", alignment)
+        self._set("vertical", vertical)
 
 
 class InlineTextEditor(QPlainTextEdit):
@@ -120,12 +214,9 @@ class TextEditorDialog(QDialog):
         self.height.setValue(values.get("height", 4.))
         self.height.setSuffix(" " + units)
         self.height.setToolTip("Height of a capital letter, measured on its plane")
-        self.alignment = QComboBox()
-        self.alignment.setObjectName("text_alignment")
-        for label in ("Left", "Center", "Right"):
-            self.alignment.addItem(label, label.lower())
-        self.alignment.setCurrentIndex(max(0, self.alignment.findData(
-            values.get("alignment", "left"))))
+        self.alignment = TextAlignment()
+        self.alignment.set_values(values.get("alignment", "left"),
+                                  values.get("vertical", "bottom"))
 
         self.output = QComboBox()
         self.output.setObjectName("text_output")
@@ -168,7 +259,7 @@ class TextEditorDialog(QDialog):
         self.content.textChanged.connect(self._changed)
         self.style.currentIndexChanged.connect(self._changed)
         self.height.valueChanged.connect(self._changed)
-        self.alignment.currentIndexChanged.connect(self._changed)
+        self.alignment.changed.connect(self._changed)
         self._changed()
         self.content.setFocus()
 
@@ -193,7 +284,8 @@ class TextEditorDialog(QDialog):
         return dict(text=self.content.toPlainText(), height=self.height.value(),
                     font_family=self.family.currentFont().family(),
                     font_style=self.style.currentText(),
-                    alignment=self.alignment.currentData())
+                    alignment=self.alignment.alignment(),
+                    vertical=self.alignment.vertical())
 
     def result_values(self):
         return dict(self.typography(), output=self.output.currentData(),

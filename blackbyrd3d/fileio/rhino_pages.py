@@ -49,9 +49,6 @@ PAPER_SIZES = (
     ("A0", 841.0, 1189.0), ("ANSI E", 863.6, 1117.6))
 _FITS_WITHIN = 1.0              # mm a page's content may run past its paper
 
-# line pitch of a sheet note, in heights (see layout.annotation_bounds)
-_NOTE_LINE_PITCH = 1.6
-
 
 def detail_viewport(geo, template):
     """A Rhino detail's camera as a rhino3dm ViewportInfo, or None.
@@ -217,11 +214,13 @@ def read_pages(model, units: str = "mm", path: str | None = None) -> list:
         return []
     template = views[0].Viewport
     by_page: dict = {}
-    for obj in model.Objects:
+    index_of: dict = {}
+    for index, obj in enumerate(model.Objects):
         attrs = obj.Attributes
         if attrs.IsInstanceDefinitionObject or not rhino.on_a_page(attrs):
             continue
         by_page.setdefault(str(attrs.ViewportId), []).append(obj)
+        index_of[id(obj)] = index
     if not by_page:
         return []
 
@@ -232,6 +231,7 @@ def read_pages(model, units: str = "mm", path: str | None = None) -> list:
     patterns = rhino._HATCH_PATTERNS
     reader = _PageReader(page_mm, model_to_scene, styles, patterns, template,
                          _document_text(model))
+    overrides = rhino.text_overrides(path) if path else {}
     sizes = page_sizes(path) if path else {}
 
     # every detail first: a dimension on one page can measure through it
@@ -268,7 +268,9 @@ def read_pages(model, units: str = "mm", path: str | None = None) -> list:
                         placed.Transform(_xform(matrix))
                         reader.content(sheet, placed, inner)
                 continue
+            reader.override = overrides.get(index_of.get(id(obj)))
             reader.content(sheet, geo, meta)
+            reader.override = None
         sheet.paper_w, sheet.paper_h = size or _paper_for(sheet)
     return [sheet for sheet, _objs, _size in sheets]
 
@@ -304,6 +306,10 @@ class _PageReader:
         self.patterns = patterns
         self.template = template
         self.details: dict = {}          # Rhino detail id -> our detail id
+        # the lettering the object being read sets for itself, as Rhino's
+        # Properties do (rhino.text_overrides), or None
+        self.override = None
+        self._style_justified: dict = {}  # style id -> style_justification
 
     # -- details ----------------------------------------------------------
 
@@ -350,11 +356,20 @@ class _PageReader:
             self.curve(sheet, geo, meta)
 
     def _height(self, geo, default=2.5) -> float:
+        own = (self.override or {}).get("text_height", 0.0)
+        if own > 0:
+            return own * self.mm
         style = self.styles.get(str(getattr(geo, "DimensionStyleId", "")))
         height = float(style.TextHeight) if style is not None else default
         return (height if height > 0 else default) * self.mm
 
     def _font(self, geo) -> str:
+        from .rhino import rtf_font_family
+        family = rtf_font_family(str(getattr(geo, "RichText", "") or ""))
+        if family:
+            return family
+        if (self.override or {}).get("font_family"):
+            return self.override["font_family"]
         style = self.styles.get(str(getattr(geo, "DimensionStyleId", "")))
         try:
             return str(style.Font.FamilyName or "")
@@ -364,19 +379,40 @@ class _PageReader:
     def _said(self, geo) -> str:
         return fill_fields(_plain(geo.PlainText), self.page, self.doc_text)
 
+    def _justified(self, geo) -> dict:
+        """How Rhino justifies the text: as the object sets it for itself,
+        else as its style does, each as far as it can be read."""
+        from .rhino import style_justification
+        own = {k: v for k, v in (self.override or {}).items()
+               if k in ("vertical", "alignment")}
+        if own:
+            return own
+        key = str(getattr(geo, "DimensionStyleId", ""))
+        if key not in self._style_justified:
+            style = self.styles.get(key)
+            try:
+                blob = base64.b64decode(style.Encode()["data"])
+                self._style_justified[key] = style_justification(blob)
+            except Exception:                                   # noqa: BLE001
+                self._style_justified[key] = {}
+        return self._style_justified[key]
+
     def text(self, sheet, geo):
         said = self._said(geo)
         if not said.strip():
             return
         height = self._height(geo)
         at = geo.Plane.Origin
-        # Rhino hangs text from the bottom of its last line; a note from
-        # the baseline of its first
-        lines = said.count("\n")
+        rich = str(geo.RichText or "")
+        found = {"alignment": "center" if "\\qc" in rich else
+                 "right" if "\\qr" in rich else "left",
+                 # where Rhino puts new text: on its last line's baseline
+                 "vertical": "bottom"}
+        found.update(self._justified(geo))
         sheet.notes.append(TextNote(
-            x=at.X * self.mm, y=at.Y * self.mm + lines * height
-            * _NOTE_LINE_PITCH, text=said, height=height,
-            font_family=self._font(geo)))
+            x=at.X * self.mm, y=at.Y * self.mm, text=said, height=height,
+            font_family=self._font(geo), alignment=found["alignment"],
+            vertical=found["vertical"]))
 
     def leader(self, sheet, geo):
         points = [[p.X * self.mm, p.Y * self.mm] for p in geo.Points]
@@ -486,7 +522,9 @@ def _plain(text) -> str:
 
 
 def _colour(meta):
-    c = meta.get("color") or meta.get("layer_color")
+    """What a page object is drawn in: what Rhino prints it in, a sheet
+    being the print it makes."""
+    c = meta.get("print_color") or meta.get("color") or meta.get("layer_color")
     return tuple(float(v) for v in c[:3]) if c else None
 
 
@@ -496,11 +534,10 @@ def _colour_list(meta):
 
 
 def _lineweight(meta) -> float:
-    for key in ("print_width", "layer_print_width"):
-        value = meta.get(key)
-        if value and value > 0:
-            return float(value)
-    return 0.25
+    """The print width Rhino resolved for it, from the object, its layer or
+    its block; 0 is Rhino's default width, ours here."""
+    value = meta.get("print_width") or 0.0
+    return float(value) if value > 0 else 0.25
 
 
 def _loop_rings(brep, face, scale: float) -> list:

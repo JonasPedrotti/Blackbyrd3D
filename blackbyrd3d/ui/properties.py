@@ -1210,12 +1210,9 @@ class PropertiesPanel(QWidget):
             "Height of a capital letter, measured on its plane")
         self.text_height.valueChanged.connect(self._change_text_typography)
         form.addRow("Font size", self.text_height)
-        self.text_alignment = QComboBox()
-        self.text_alignment.setObjectName("text_alignment")
-        for label in ("Left", "Center", "Right"):
-            self.text_alignment.addItem(label, label.lower())
-        self.text_alignment.currentIndexChanged.connect(
-            self._change_text_typography)
+        from .text_editor import TextAlignment
+        self.text_alignment = TextAlignment()
+        self.text_alignment.changed.connect(self._change_text_typography)
         form.addRow("Alignment", self.text_alignment)
         self.text_background = QCheckBox("Hide what lies behind")
         self.text_background.setObjectName("text_background")
@@ -2136,6 +2133,13 @@ class PropertiesPanel(QWidget):
         self.layer_print.textActivated.connect(self._set_layer_print)
         self.layer_print.lineEdit().editingFinished.connect(
             self._set_layer_print)
+        self.layer_print_color = QPushButton()
+        self.layer_print_color.setObjectName("layer_print_color")
+        self.layer_print_color.setFixedSize(40, 22)
+        self.layer_print_color.setToolTip(
+            "The colour the layer's objects are printed in, whatever they "
+            "show in on screen")
+        self.layer_print_color.clicked.connect(self._pick_layer_print_color)
         self.layer_hatch = QComboBox()
         _fill_patterns(self.layer_hatch, SECTION_FILLS)
         self.layer_hatch.setToolTip(
@@ -2160,6 +2164,7 @@ class PropertiesPanel(QWidget):
         form.addRow("Linetype", self.layer_linetype)
         form.addRow("Screen width (px)", self.layer_screen)
         form.addRow("Print width (mm)", self.layer_print)
+        form.addRow("Print colour", self.layer_print_color)
         form.addRow("Section hatch", self.layer_hatch)
         self.layer_look.add_rows(form)
 
@@ -2210,14 +2215,18 @@ class PropertiesPanel(QWidget):
             self.layer_name.setText(one.name if one is not None else "")
             self.layer_name.setPlaceholderText(
                 "" if one is not None else f"{len(layers)} layers")
-            colors = {la.color for la in layers}
-            if len(colors) == 1:
-                (color,) = colors
-                self.layer_color.setStyleSheet(
-                    "QPushButton { background: rgb(%d,%d,%d); border: 1px "
-                    "solid #55565e; }" % tuple(int(c * 255) for c in color))
-            else:
-                self.layer_color.setStyleSheet("")
+            for button, colors in (
+                    (self.layer_color, {la.color for la in layers}),
+                    (self.layer_print_color,
+                     {tuple(la.print_color) for la in layers})):
+                if len(colors) == 1:
+                    (color,) = colors
+                    button.setStyleSheet(
+                        "QPushButton { background: rgb(%d,%d,%d); border: "
+                        "1px solid #55565e; }"
+                        % tuple(int(c * 255) for c in color))
+                else:
+                    button.setStyleSheet("")
             self._show_common(self.layer_linetype,
                               {la.linetype for la in layers})
             self._show_common_text(self.layer_screen,
@@ -2297,6 +2306,19 @@ class PropertiesPanel(QWidget):
             rgb = (color.redF(), color.greenF(), color.blueF())
             self._edit_layers("layer colour",
                               lambda i: self.scene.layers.set_color(i, rgb))
+
+    def _pick_layer_print_color(self):
+        from .color_picker import get_color
+        layers = self._picked_layers()
+        if not layers:
+            return
+        color = get_color(QColor.fromRgbF(*layers[0].print_color), self,
+                          "Print colour")
+        if color.isValid():
+            rgb = (color.redF(), color.greenF(), color.blueF())
+            self._edit_layers(
+                "layer print colour",
+                lambda i: self.scene.layers.set_print_color(i, rgb))
 
     def _set_layer_linetype(self, _index=None):
         name = self.layer_linetype.currentText()
@@ -2406,8 +2428,7 @@ class PropertiesPanel(QWidget):
         # a step of one inch would take 1/8" text to 1 1/8"
         self.text_height.setSingleStep(0.01 if unit == "in" else 1.0)
         self.text_height.setValue(self._text_height_of(editable) / per)
-        index = self.text_alignment.findData(source.alignment)
-        self.text_alignment.setCurrentIndex(max(0, index))
+        self.text_alignment.set_values(source.alignment, source.vertical)
         self.text_background.setChecked(source.background)
         self.text_margin.setValue(source.margin)
         self.text_margin.setEnabled(source.background)
@@ -2904,7 +2925,8 @@ class PropertiesPanel(QWidget):
             font_family=self.text_font_family.currentFont().family(),
             font_style=self.text_font_style.currentText(),
             height=self._typed_text_height(obj),
-            alignment=self.text_alignment.currentData(),
+            alignment=self.text_alignment.alignment(),
+            vertical=self.text_alignment.vertical(),
         )
         source = obj if isinstance(obj, TextNote) else obj.shape
         changed = any(getattr(source, name) != value

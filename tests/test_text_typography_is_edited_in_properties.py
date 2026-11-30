@@ -24,6 +24,7 @@ from blackbyrd3d.app import MainWindow
 from blackbyrd3d.core.layout import Layout, TextNote
 from blackbyrd3d.core.text import TextShape
 from blackbyrd3d.ui.annot_paint import style_of
+from blackbyrd3d.ui.text_editor import TextAlignment
 
 
 @pytest.fixture
@@ -80,11 +81,17 @@ def _typography_controls(window):
         _control(window, QComboBox, "text_font_family"),
         _control(window, QComboBox, "text_font_style"),
         _control(window, QDoubleSpinBox, "text_height"),
-        _control(window, QComboBox, "text_alignment"),
+        _control(window, TextAlignment, "text_alignment"),
     )
 
 
 def _choose(combo, value):
+    from blackbyrd3d.ui.text_editor import TextAlignment
+    if isinstance(combo, TextAlignment):
+        from PySide6.QtWidgets import QToolButton
+        combo.findChild(QToolButton, f"text_align_{value}").click()
+        QApplication.processEvents()
+        return
     index = next((i for i in range(combo.count())
                   if combo.itemText(i).casefold() == str(value).casefold()
                   or str(combo.itemData(i)).casefold() == str(value).casefold()), -1)
@@ -140,7 +147,7 @@ def test_model_text_typography_is_live_in_properties_and_one_undo_step(
     assert family_box.currentText() == old_family
     assert style_box.currentText() == old_style
     assert height_box.value() == pytest.approx(4.)
-    assert alignment_box.currentData() == "left"
+    assert alignment_box.alignment() == "left"
     _assert_no_modal_edit_button(window, monkeypatch)
 
     _choose(family_box, family)
@@ -193,7 +200,7 @@ def test_paper_text_uses_the_same_controls_and_explicit_formatting_unstyles_it(
     assert style_box.currentText() == old_style
     assert height_box.value() == pytest.approx(
         style_of(window.scene, "Heading")["text_height"])
-    assert alignment_box.currentData() == "left"
+    assert alignment_box.alignment() == "left"
     _assert_no_modal_edit_button(window, monkeypatch)
 
     _choose(family_box, family)

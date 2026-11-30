@@ -147,6 +147,10 @@ _PALETTE = [
 ]
 
 
+# What a layer prints in until it is told otherwise, as in Rhino.
+PRINT_BLACK = (0.0, 0.0, 0.0)
+
+
 @dataclass(frozen=True)
 class Layer:
     id: str
@@ -157,6 +161,7 @@ class Layer:
     lineweight: float = DEFAULT_SCREEN_WIDTH   # on-screen edge width, px
     linetype: str = "Continuous"   # dash-pattern name (core/linetype.py)
     print_width: float = 0.0       # plotted pen width in mm; 0 = device default
+    print_color: tuple[float, float, float] = PRINT_BLACK  # ink on a plot
     screen_pinned: bool = False    # lineweight set by hand, not from print
     hatch: str = "lines"           # fill where it is cut (SECTION_FILLS)
     hatch_angle: float = 45.0      # degrees on the paper, within half a turn
@@ -337,6 +342,13 @@ class LayerManager:
             layer, print_width=width,
             lineweight=(layer.lineweight if layer.screen_pinned
                         else screen_width_for(width)))
+
+    def set_print_color(self, layer_id: str, color):
+        """The colour this layer's objects are printed in, whatever they
+        show in on screen: black unless the layer says otherwise."""
+        rgb = tuple(max(0.0, min(1.0, float(c))) for c in tuple(color)[:3])
+        self._layers[layer_id] = replace(self._layers[layer_id],
+                                         print_color=rgb)
 
     def set_hatch(self, layer_id: str, pattern: str):
         """Say what this layer's material is filled with where it is cut.

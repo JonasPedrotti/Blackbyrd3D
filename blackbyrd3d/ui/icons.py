@@ -1125,6 +1125,71 @@ def align_icon(how: str) -> QIcon:
     return QIcon(_Drawn(_align_drawer(how), SIZE, 1.4))
 
 
+# A text alignment button's mark, chosen and not: no gold, which reads as
+# chosen on every button that has it
+_TEXT_ON = QColor("#f4f4f5")
+_TEXT_OFF = QColor("#8d8f95")
+
+
+def _text_align_drawer(how):
+    """Lines of text set left, centred or right; or a block of them
+    standing on, hung from or centred on its anchor, a dot on a line
+    drawn stronger than the text."""
+
+    def draw(p, ink):
+        pen = p.pen()
+        pen.setColor(ink)
+        p.setPen(pen)
+        if how in ("left", "center", "right"):
+            x_of = {"left": lambda w: 4, "center": lambda w: 11 - w / 2,
+                    "right": lambda w: 18 - w}[how]
+            for i, width in enumerate((14, 9, 14, 9)):
+                y = 5 + i * 4
+                x = x_of(width)
+                p.drawLine(QPointF(x, y), QPointF(x + width, y))
+            return
+        anchor = {"top": 4.5, "middle": 11, "bottom": 17.5}[how]
+        rows = {"top": (8, 11.5, 15), "middle": (6, 16),
+                "bottom": (7, 10.5, 14)}[how]
+        faint = QColor(ink)
+        faint.setAlphaF(0.75)
+        pen.setColor(faint)
+        pen.setWidthF(1.3)
+        p.setPen(pen)
+        for y, width in zip(rows, (14, 9, 12) if len(rows) == 3 else (14, 10)):
+            p.drawLine(QPointF(5, y), QPointF(5 + width, y))
+        pen.setColor(ink)
+        pen.setWidthF(1.8)
+        p.setPen(pen)
+        p.drawLine(QPointF(2.5, anchor), QPointF(19.5, anchor))
+        _dot(p, 4, anchor, r=2.2, color=ink)
+
+    return draw
+
+
+class _Chosen(_Drawn):
+    """An icon drawn brighter when its button is pressed."""
+
+    def paint(self, painter, rect, mode, state):
+        ink = _TEXT_ON if state == QIcon.State.On else _TEXT_OFF
+        drawer = self.drawer
+        self.drawer = lambda p: drawer(p, ink)
+        try:
+            super().paint(painter, rect, mode, state)
+        finally:
+            self.drawer = drawer
+
+    def clone(self):
+        return _Chosen(self.drawer, self.box, self.width)
+
+
+def text_align_icon(how: str) -> QIcon:
+    """The mark of a button that sets how text is aligned: "left",
+    "center" or "right" across, "top", "middle" or "bottom" on its
+    anchor."""
+    return QIcon(_Chosen(_text_align_drawer(how), SIZE, 1.6))
+
+
 def wyrm_icon() -> QIcon:
     return command_icon("wyrm")
 

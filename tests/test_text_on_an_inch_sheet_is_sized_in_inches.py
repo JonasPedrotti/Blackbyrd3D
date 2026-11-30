@@ -19,7 +19,7 @@ import json
 import zipfile
 
 import pytest
-from PySide6.QtWidgets import QComboBox, QDoubleSpinBox
+from PySide6.QtWidgets import QDoubleSpinBox
 
 from blackbyrd3d.app import MainWindow
 from blackbyrd3d.core.layout import (Layout, LinearDim, TextNote,
@@ -296,8 +296,8 @@ def test_reformatting_a_note_keeps_its_height_exactly(window):
     heading = annotation_style(w.scene, "Heading")["text_height"]
     for note in (plain, styled):
         _pick(w, note)
-        alignment = w.properties.findChild(QComboBox, "text_alignment")
-        alignment.setCurrentIndex(alignment.findData("center"))
+        from PySide6.QtWidgets import QToolButton
+        w.properties.findChild(QToolButton, "text_align_center").click()
     assert (plain.height, plain.alignment) == (3.2, "center")
     assert (styled.height, styled.style, styled.alignment) == (
         heading, "", "center")

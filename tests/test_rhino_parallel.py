@@ -229,7 +229,7 @@ def test_a_reader_that_dies_silently_raises_rather_than_importing_nothing():
 def test_an_empty_file_is_not_mistaken_for_a_dead_reader():
     """A reader that got as far as counting the objects did its job, even
     when the answer was none."""
-    assert rp._assemble([("total", 0)], Progress()) == []
+    assert rp._assemble([("total", 0), ("end",)], Progress()) == []
 
 
 def test_a_broken_file_raises_rather_than_returning_nothing(tmp_path):
@@ -390,7 +390,8 @@ def test_waiting_on_the_helper_still_lets_the_window_repaint():
 def test_a_heartbeat_repaints_without_moving_the_bar():
     seen = []
     rp._assemble([("total", 4), ("batch", 2, 4, []), ("waiting",),
-                  ("waiting",)], Progress(lambda f, m: seen.append((f, m))))
+                  ("waiting",), ("end",)],
+                 Progress(lambda f, m: seen.append((f, m))))
     assert seen[-1] == seen[-2] == seen[-3], seen
 
 

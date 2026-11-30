@@ -279,3 +279,55 @@ def test_the_model_window_still_zooms_its_camera(sheet):
                                   "zoomselected"])
 def test_the_zoom_commands_are_allowed_on_a_sheet(name):
     assert resolve(name).space == "any"
+
+
+def test_a_detail_zoomed_past_what_gl_allows_draws_only_what_is_seen():
+    """A detail 30,000 pixels wide is past a 16,384 pixel viewport, and
+    one cut short there drew the model squeezed and shifted. Drawn through
+    a projection cut down to what is on screen, a point lands where the
+    whole detail's projection would have put it."""
+    import numpy as np
+    from blackbyrd3d.ui.layout_view import detail_crop
+    px, py, pw, ph = -12000, -9000, 30000, 27000
+    vx, vy, vw, vh = 0, 0, 1045, 872
+    crop = detail_crop(px, py, pw, ph, vx, vy, vw, vh)
+    for x_dev, y_dev in ((0, 0), (500, 300), (1045, 872)):
+        ndc_full = np.array([2 * (x_dev - px) / pw - 1,
+                             2 * (y_dev - py) / ph - 1, 0.3, 1.0])
+        ndc_part = crop @ ndc_full
+        assert ndc_part[0] == pytest.approx(2 * (x_dev - vx) / vw - 1)
+        assert ndc_part[1] == pytest.approx(2 * (y_dev - vy) / vh - 1)
+        assert ndc_part[2] == pytest.approx(0.3)
+
+
+def test_the_paper_can_be_zoomed_far_past_a_hundred_pixels_a_millimetre():
+    from blackbyrd3d.ui.layout_view import MAX_PX_PER_MM
+    assert MAX_PX_PER_MM >= 1000
+
+
+def test_a_sheet_draws_its_lines_at_the_width_they_plot_at():
+    """The sheet on screen is the plot: a line is as wide as its pen in
+    paper millimetres at the zoom it is seen at, and one left to the
+    printer as wide as the PDF draws it."""
+    from blackbyrd3d.core.hatch import HatchShape
+    from blackbyrd3d.core.layout import PLOT_HATCH_MM, PLOT_LINE_MM
+    from blackbyrd3d.core.scene import Scene
+    from blackbyrd3d.core.selection import SelectionManager
+    from blackbyrd3d.ui.layout_view import sheet_line_px
+    from blackbyrd3d.ui.viewport import Viewport
+    assert sheet_line_px(0.0, PLOT_LINE_MM, 10.0) == pytest.approx(3.0)
+    assert sheet_line_px(0.5, PLOT_LINE_MM, 10.0) == pytest.approx(5.0)
+    scene = Scene()
+    walls = scene.layers.create("Walls")
+    scene.layers.set_print_width(walls.id, 0.7)
+    wall = scene.add(g.make_line((0, 0, 0), (1, 0, 0)), layer_id=walls.id)
+    thin = scene.add(g.make_line((0, 1, 0), (1, 1, 0)))
+    (face,) = g.planar_regions([g.make_polyline(
+        [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], closed=True)])
+    hatch = scene.add(HatchShape(face, "cross"))
+    view = Viewport(scene, SelectionManager(scene))
+    assert view._pen_px(wall) == scene.screen_width_of(wall), "the model"
+    with view._into_detail(400, 300, 1.0, scale_denom=1.0, px_per_mm=4.0):
+        assert view._pen_px(wall) == pytest.approx(0.7 * 4)
+        assert view._pen_px(thin) == pytest.approx(PLOT_LINE_MM * 4)
+        assert view._pen_px(hatch) == pytest.approx(PLOT_HATCH_MM * 4)

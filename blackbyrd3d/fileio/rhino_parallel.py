@@ -283,6 +283,7 @@ def _init_worker(path: str):
     _BLOCKS = rhino.read_blocks(_MODEL)
     rhino._HATCH_PATTERNS = rhino.read_hatch_patterns(path)
     rhino._DIM_STYLES = rhino.read_dim_styles(_MODEL)
+    rhino._TEXT_STYLES = rhino.keep_text_styles(path, _MODEL)
     rhino._CLIPPING = rhino.read_clipping_planes(_MODEL, path)
     rhino._GROUPS = rhino.read_groups(_MODEL)
 
@@ -458,6 +459,7 @@ def _convert_in_pool(path: str, workers: int, cancel=None,
         pages_in = rhino.adopted_units(_MODEL.Settings.ModelUnitSystem.name,
                                        pages_in[len("adopt:"):], {})
     yield ("cameras", rhino.read_cameras(_MODEL))
+    yield ("layers", rhino.layer_chains(rhino.read_layers(_MODEL)))
     batches = _batches(total)
     if not batches:
         return
@@ -588,6 +590,7 @@ def _read_file(path: str, workers: int, conn, cancel,
     try:
         for message in stream:
             conn.send(message)
+        conn.send(("end",))
     except BaseException as exc:                                # noqa: BLE001
         report = traceback.format_exc()
         try:
@@ -610,13 +613,16 @@ def _messages(conn, interval: float = 0.05):
     painted, then a bar that stopped at 98% with no way out.
     """
     while True:
-        if not conn.poll(interval):
-            yield ("waiting",)
-            continue
+        # Windows reports a pipe its writer closed as broken rather than
+        # at its end, depending on when it was last looked at.
         try:
-            yield conn.recv()
-        except EOFError:
+            if not conn.poll(interval):
+                yield ("waiting",)
+                continue
+            message = conn.recv()
+        except (EOFError, BrokenPipeError):
             return
+        yield message
 
 
 def _is_deferred(payload) -> bool:
@@ -628,7 +634,8 @@ def _is_deferred(payload) -> bool:
 def _assemble(messages, report, opening: str = "", path: str = "",
               units: str = "mm", notes: list | None = None,
               pages: list | None = None, cameras: dict | None = None,
-              adopt: dict | None = None) -> list[tuple[str, object, dict]]:
+              adopt: dict | None = None, layer_table: list | None = None
+              ) -> list[tuple[str, object, dict]]:
     """Turn the reader's message stream into what import_3dm returns.
 
     Shapes are decoded as they land rather than at the end, so the bytes are
@@ -640,6 +647,7 @@ def _assemble(messages, report, opening: str = "", path: str = "",
     of them is known and they can share one reopening of the file.
     """
     total, rows, file_units, found_cameras = None, [], None, {}
+    ended = False
     # What to repaint between messages. The bar must not creep while the
     # helper is thinking, so a heartbeat repeats the last real update rather
     # than inventing one.
@@ -670,6 +678,11 @@ def _assemble(messages, report, opening: str = "", path: str = "",
             units = rhino_module().adopted_units(file_units, units, adopt)
         elif kind == "cameras":
             found_cameras = message[1]
+        elif kind == "end":
+            ended = True
+        elif kind == "layers":
+            if layer_table is not None:
+                layer_table.extend(message[1])
         elif kind == "pages":
             if pages is not None:
                 from ..core.layout import layouts_from_json
@@ -685,6 +698,8 @@ def _assemble(messages, report, opening: str = "", path: str = "",
     # so having no count at all means it never got that far.
     if total is None:
         raise RuntimeError("the import helper stopped before reading the file")
+    if not ended:
+        raise RuntimeError("the import helper stopped before it finished")
 
     # Batches finish out of order; the scene should not depend on which
     # worker was quickest, and the fallback names count in file order.
@@ -723,7 +738,8 @@ def import_3dm_parallel(path: str, progress=None,
                         notes: list | None = None,
                         pages: list | None = None,
                         cameras: dict | None = None,
-                        adopt: dict | None = None
+                        adopt: dict | None = None,
+                        layer_table: list | None = None
                         ) -> list[tuple[str, object, dict]]:
     """import_3dm's answer, converted across processes.
 
@@ -755,7 +771,7 @@ def import_3dm_parallel(path: str, progress=None,
         # reader closing the pipe — so a normal return means it got to the end.
         items = _assemble(_messages(receiver), report,
                           f"Reading {os.path.basename(path)}…", path,
-                          units, notes, pages, cameras, adopt)
+                          units, notes, pages, cameras, adopt, layer_table)
         finished = True
         return items
     finally:

@@ -14,7 +14,8 @@ from PySide6.QtGui import (
 )
 
 from ..core import linetype as _lt
-from ..core.layout import measured_text
+from ..core.layout import (PLOT_HATCH_MM, PLOT_HIDDEN_MM, measured_text,
+                           plot_mm)
 
 
 def export_layout_pdf(window, layout, path: str):
@@ -157,7 +158,9 @@ def _paint_detail_vector(painter, layout_view, detail, layout, k):
 
         from ..core.layout import detail_hatches
         from ..ui.annot_paint import HATCH_INK, SOLID_FILL
-        floods, lines = detail_hatches(hatches, looks(data, key), cx, cy, s)
+        floods, lines = detail_hatches(hatches,
+                                       looks(data, key, printing=True),
+                                       cx, cy, s)
         painter.setPen(Qt.PenStyle.NoPen)
         for color, tris in floods:
             painter.setBrush(SOLID_FILL if color is None
@@ -167,7 +170,7 @@ def _paint_detail_vector(painter, layout_view, detail, layout, k):
         for color, width, segs in lines:
             painter.setPen(QPen(HATCH_INK if color is None
                                 else QColor.fromRgbF(*color[:3]),
-                                (width if width > 0 else 0.15) * k))
+                                plot_mm(width, PLOT_HATCH_MM) * k))
             for a, b in segs:
                 painter.drawLine(
                     QPointF(a[0] * k, (layout.paper_h - a[1]) * k),
@@ -178,22 +181,19 @@ def _paint_detail_vector(painter, layout_view, detail, layout, k):
     paint_fills("hatches")
 
     if detail.display_mode == "hidden":
-        pen_h = QPen(QColor(110, 110, 120), 0.18 * k)
+        pen_h = QPen(QColor(110, 110, 120), PLOT_HIDDEN_MM * k)
         pen_h.setDashPattern([4.0, 2.5])
         draw_polys(data["hidden"], pen_h)
     # Visible edges plot at their layer's print width; a layer left at the
     # device default plots the thin default line the detail has always used.
-    # Ink stays near-black: a plot is black-on-white whatever the screen shows.
+    # Each in its layer's print colour, near-black unless a layer says
+    # otherwise: a plot is black-on-white whatever the screen shows.
     # Qt dash units are multiples of pen width, so a paper-mm dash pattern is
     # divided by the width the pen is actually drawn at.
     from ..core import linetype as _lt
-    groups = data.get("visible_groups")
-    if groups is None:
-        groups = [(0.0, "Continuous", data["visible"])] + \
-                 [(0.0, n, p) for n, p in data.get("visible_lt", [])]
-    for width_mm, name, polys in groups:
-        mm = width_mm if width_mm > 0 else 0.3
-        pen = QPen(QColor(15, 15, 18), mm * k)
+    for width_mm, name, color, polys in _print_groups(layout_view, data):
+        mm = plot_mm(width_mm)
+        pen = QPen(QColor.fromRgbF(*color), mm * k)
         pattern = _lt.pattern_for(name)
         if pattern:
             pen.setDashPattern([max(v, 0.01) / mm for v in pattern])
@@ -238,6 +238,35 @@ def _paint_detail_vector(painter, layout_view, detail, layout, k):
     # Text over all of it, its background hiding what lies behind it.
     paint_fills("texts")
     painter.restore()
+
+
+# What a detail's lines plot in when nothing says: near black.
+_PLOT_INK = (15 / 255, 15 / 255, 18 / 255)
+
+
+def _print_groups(layout_view, data) -> list:
+    """A detail's visible lines as (width mm, linetype, colour, polylines),
+    one pen each: each object at its layer's print width and in its
+    layer's print colour, those that plot alike put together."""
+    by_obj = data.get("visible_by_obj")
+    scene = getattr(getattr(layout_view, "vp", None), "scene", None)
+    if not by_obj or scene is None:
+        groups = data.get("visible_groups")
+        if groups is None:
+            groups = [(0.0, "Continuous", data["visible"])] + \
+                     [(0.0, n, p) for n, p in data.get("visible_lt", [])]
+        return [(w, n, _PLOT_INK, p) for w, n, p in groups]
+    pens: dict = {}
+    for oid, name, polys in by_obj:
+        obj = scene.get(oid) if oid is not None else None
+        width = scene.print_width_of(obj) if obj is not None else 0.0
+        color = (tuple(scene.print_color_of(obj)) if obj is not None
+                 else _PLOT_INK)
+        if color == (0.0, 0.0, 0.0):
+            color = _PLOT_INK
+        key = (round(float(width), 6), name or "Continuous", color)
+        pens.setdefault(key, []).extend(polys)
+    return [(w, n, c, polys) for (w, n, c), polys in pens.items()]
 
 
 def _triangles_path(tris, k: float, paper_h: float) -> QPainterPath:
