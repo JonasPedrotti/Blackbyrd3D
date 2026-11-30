@@ -158,7 +158,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `layout` | Manage paper layouts: New (with paper size), Rename, Delete, Duplicate or List. |
 | `leader` | Leader on a layout: an arrow, a bent line and a text. |
 | `make2d` | Project the picked objects (or everything visible) to 2D curves as seen from the current view, hidden lines on their own layer. |
-| `printsheets` (`print`, `plot`) | Print sheets, or save them as one PDF, choosing them from the set. |
+| `printsheets` (`print`, `plot`) | Print sheets, or save them as PDF, SVG, DXF, PNG or JPG, choosing them from the set. |
 | `revision` | Add a row to this sheet's revision table (drawn by the title block). |
 | `scalebar` | Place a scale bar on a layout, at the scale of the detail under it. |
 | `sheetindex` | Place an index of all sheets as a note on the current layout. |

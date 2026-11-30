@@ -88,6 +88,23 @@ import subprocess as _subprocess
 import sys as _sys
 import tempfile as _tempfile
 import threading as _threading
+import contextlib as _contextlib
+import time as _time
+
+_waiting = _threading.local()
+
+
+@_contextlib.contextmanager
+def while_waiting(tick):
+    """Call `tick()` every few hundredths of a second while this thread
+    waits on the worker, so a progress card keeps answering. An exception
+    from `tick` stops the pass and drops the worker mid-answer."""
+    before = getattr(_waiting, "tick", None)
+    _waiting.tick = tick
+    try:
+        yield
+    finally:
+        _waiting.tick = before
 
 from ..utils import spawn as _spawn
 
@@ -134,6 +151,7 @@ def project_by_shape(shapes: list, origin, view_dir, x_dir,
 class _HlrWorker:
     def __init__(self):
         self.proc = None
+        self.busy = False
 
     def _ensure(self) -> bool:
         """Start the worker if it isn't running. False if it cannot be started.
@@ -172,8 +190,22 @@ class _HlrWorker:
 
         reader = _threading.Thread(target=read, daemon=True)
         reader.start()
-        reader.join(timeout)
+        tick = getattr(_waiting, "tick", None)
+        if tick is None:
+            reader.join(timeout)
+        else:
+            end = _time.monotonic() + timeout
+            while reader.is_alive() and _time.monotonic() < end:
+                reader.join(0.03)
+                tick()
         return got[0] if got else ""
+
+    def _drop(self):
+        try:
+            self.proc.kill()
+        except Exception:                                     # noqa: BLE001
+            pass
+        self.proc = None
 
     def project(self, shapes: list, origin, view_dir, x_dir,
                 include_hidden: bool = True, timeout: float = 120.0) -> dict:
@@ -187,9 +219,10 @@ class _HlrWorker:
         if not shapes:
             return empty
         from . import geometry
-        if not self._ensure():
+        if self.busy or not self._ensure():
             # Nothing to spawn but the app itself. Losing crash isolation is
-            # bad; opening a copy of the app per pass is worse.
+            # bad; opening a copy of the app per pass is worse. Busy: a
+            # repaint while a print waits on the worker asked again.
             try:
                 return project_by_shape(shapes, origin, view_dir, x_dir,
                                         include_hidden)
@@ -208,20 +241,23 @@ class _HlrWorker:
                 "x_dir": list(map(float, x_dir)),
                 "include_hidden": include_hidden,
             })
+            self.busy = True
             try:
                 self.proc.stdin.write(req + "\n")
                 self.proc.stdin.flush()
                 line = self._answer(timeout)
             except (BrokenPipeError, OSError):
                 line = ""
+            except BaseException:
+                # stopped from tick(): its answer must not reach the next ask
+                self._drop()
+                raise
+            finally:
+                self.busy = False
             parts = line.strip().split()
             if not parts or parts[0] != "ok":
                 # crashed, errored, or went quiet: start a fresh one next time
-                try:
-                    self.proc.kill()
-                except Exception:
-                    pass
-                self.proc = None
+                self._drop()
                 return empty
             n = int(parts[1]) if len(parts) > 1 else 0
             by_shape = []

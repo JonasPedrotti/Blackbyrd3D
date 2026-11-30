@@ -57,7 +57,7 @@ DEFAULT_SHORTCUTS = {
     "Ctrl+Shift+A": "assistant",
     "Ctrl+M": "maximizeviewport",
     "F7": "grid",
-    "Ctrl+P": "exportpdf",
+    "Ctrl+P": "printsheets",
     "Ctrl+Shift+P": "commandpalette",
     "Ctrl+`": "scripteditor",
     "Ctrl+,": "settings",
@@ -76,7 +76,7 @@ DEFAULT_SHORTCUTS = {
     "End": "redoview",
     "Ctrl+Shift+E": "zoomextents",
 }
-SHORTCUT_DEFAULTS_VERSION = 1
+SHORTCUT_DEFAULTS_VERSION = 2
 
 DEFAULTS = {
     "mouse": {
@@ -175,6 +175,11 @@ class Config:
             self.data["shortcut_defaults_version"] = SHORTCUT_DEFAULTS_VERSION
         else:
             self.data["shortcuts"] = copy.deepcopy(shortcuts)
+        if (stored.get("shortcut_defaults_version", 0) < 2
+                and self.data["shortcuts"].get("Ctrl+P") == "exportpdf"):
+            # Ctrl+P opens the print dialog since version 2; a key bound
+            # to anything else was the user's choice and stays
+            self.data["shortcuts"]["Ctrl+P"] = "printsheets"
 
     def save(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
