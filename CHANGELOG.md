@@ -12,6 +12,8 @@
 - **Meshtobrep rebuilds real geometry.** A closed mesh becomes a solid,
   flat triangles merge into faces, and holes, countersinks, domes and
   fillets come back as exact cylinders, cones, spheres and tori.
+- **What's new.** The first launch after an update shows the new
+  changelog points on the welcome screen, and Help has them too.
 
 ## 0.6.0
 

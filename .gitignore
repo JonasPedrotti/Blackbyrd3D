@@ -22,4 +22,6 @@ packaging/windows/file_version_info.txt
 *.dmg
 packaging/macos/*.icns
 packaging/macos/*.iconset/
+# copied in by the AppImage build, read from the top-level one
+blackbyrd3d/CHANGELOG.md
 

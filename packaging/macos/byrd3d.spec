@@ -35,7 +35,9 @@ a = Analysis(
     # the metadata is where the bundled app reads its own version
     datas=collect_data_files("blackbyrd3d", includes=["examples/*.byrd",
                                                       "examples/*.wyrm"])
-          + copy_metadata("blackbyrd3d"),
+          + copy_metadata("blackbyrd3d")
+          # the release notes the first launch after an update shows
+          + [(str(Path(SPECPATH).parents[1] / "CHANGELOG.md"), "blackbyrd3d")],
     hiddenimports=[],
     excludes=[
         "tkinter",
