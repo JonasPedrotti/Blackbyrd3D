@@ -522,6 +522,8 @@ class LayersPanel(QWidget):
             return
         self._updating = True
         picked = self._remember_picked()
+        scroll = (self.tree.verticalScrollBar().value(),
+                  self.tree.horizontalScrollBar().value())
         self.tree.clear()
         counts = {}
         for obj in self.scene.all():
@@ -535,7 +537,14 @@ class LayersPanel(QWidget):
             if layer.parent is None or layer.parent not in known:
                 self._add_row(layer, None, counts)
         self._restore_picked(picked)
+        self._restore_scroll(scroll)
         self._updating = False
+
+    def _restore_scroll(self, scroll):
+        # The scroll range only grows once the view lays out its new rows
+        self.tree.doItemsLayout()
+        self.tree.verticalScrollBar().setValue(scroll[0])
+        self.tree.horizontalScrollBar().setValue(scroll[1])
 
     def _add_row(self, layer, parent_item, counts):
         """One layer's row, and every row of the branch under it."""
