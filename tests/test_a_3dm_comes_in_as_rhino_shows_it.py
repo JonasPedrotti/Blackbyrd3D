@@ -177,8 +177,14 @@ def test_a_text_with_a_height_of_its_own_comes_in_at_that_height(
            "italic": False, "mask": False}
     text = _imported_text(monkeypatch, {index: own})
     assert text.height == pytest.approx(120.0)       # metres, read into mm
-    # the font the letters name in the text itself wins, as in Rhino
-    assert text.font_family == "Arial"
+    # The font the letters name in the text itself wins, as in Rhino. This
+    # file stores no rich text, rhino3dm writes it, and names a font on
+    # Windows but none on Linux, so the font is whichever rhino3dm gave.
+    from blackbyrd3d.fileio.rhino import rtf_font_family
+    geo = model.Objects[index].Geometry
+    geo.PlainText                    # rhino3dm writes RichText on this read
+    named = rtf_font_family(str(geo.RichText or ""))
+    assert text.font_family == (named or "Segoe UI")
 
 
 def test_a_file_without_heights_of_its_own_has_no_overrides():

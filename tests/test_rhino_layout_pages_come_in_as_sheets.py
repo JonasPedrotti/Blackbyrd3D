@@ -68,7 +68,7 @@ def test_its_detail_looks_where_rhino_s_does():
         pytest.approx((10.0, 10.0, 195.9, 259.4), abs=0.05)
     assert det.scale_denom == pytest.approx(159.925 / 195.9, rel=1e-3)
     assert det.azimuth == pytest.approx(math.radians(-90))
-    assert det.elevation == pytest.approx(math.radians(89.9))
+    assert det.elevation == pytest.approx(math.radians(90))
     assert det.target[:2] == pytest.approx([22.7371, 6.65206], abs=1e-3)
     assert not det.perspective
 

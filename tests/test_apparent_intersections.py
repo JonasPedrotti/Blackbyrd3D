@@ -54,13 +54,8 @@ def _find(idx, vp, px, py):
     return idx.find(vp.camera, px, py, vp.width(), vp.height())
 
 
-# Top is 89.9 degrees, not 90, so the camera leans a tenth of a degree off
-# straight down and two things at different heights do not quite stack up
-# on screen. The crossing slides sideways by the height between them times
-# tan(0.1 deg), about 0.017 per 10 units, and that is the drawing being
-# honest rather than a snap being sloppy. Everything below is checked to a
-# hair either side of that.
-LEAN = 0.05
+# Top looks straight down, so things at different heights stack up exactly.
+LEAN = 1e-6
 
 
 @pytest.fixture

@@ -467,7 +467,14 @@ uniform int uClipCount;
 uniform vec4 uClips[4];
 out float gl_ClipDistance[4];
 noperspective out float vAcross;     // picture pixels off the centre line
+// picture pixels in from each end, negative past it, for the round cap
+noperspective out float vInA;
+noperspective out float vInB;
 const float NEAR_W = 1e-5;
+// An axis running behind the eye is billions of pixels long on screen, and
+// a value that differs between its ends then interpolates hundreds of
+// pixels wrong. Its ends are far off screen anyway, so it goes uncapped.
+const float CAP_MAX_PX = 1e5;
 void main() {
     vec4 p = uMVP * vec4(pos, 1.0);
     vec4 q = uMVP * vec4(other, 1.0);
@@ -477,6 +484,8 @@ void main() {
     if (p.w < NEAR_W && q.w < NEAR_W) {
         gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
         vAcross = 0.0;
+        vInA = 0.0;
+        vInB = 0.0;
         for (int i = 0; i < uClipCount; ++i)
             gl_ClipDistance[i] = -1.0;
         return;
@@ -500,13 +509,19 @@ void main() {
     vec2 u = len > 1e-6 ? dir / len : vec2(1.0, 0.0);
     vec2 n = vec2(-u.y, u.x);
     // the line and a pixel of fringe each side for the fragment shader to
-    // fade over, and half a pixel past each end so a bend has no notch
+    // fade over, and as far past each end for a round cap, so the segments
+    // of a polyline meet at a bend in a round join instead of a notch
     float half_w = 0.5 * max(uWidthPx, uPixel) + uPixel;
-    sp += n * side * half_w - u * 0.5 * uPixel;
+    bool capped = len < CAP_MAX_PX;
+    sp += n * side * half_w - u * (capped ? half_w : 0.5 * uPixel);
     // n turns round at the far end (_thick_arrays puts it at corners 2
     // and 3), so the far end's sides count the other way
     float end = (gl_VertexID & 2) == 0 ? 1.0 : -1.0;
     vAcross = side * end * half_w / uPixel;
+    float near_end = -half_w / uPixel;
+    float far_end = (len + half_w) / uPixel;
+    vInA = !capped ? CAP_MAX_PX : end > 0.0 ? near_end : far_end;
+    vInB = !capped ? CAP_MAX_PX : end > 0.0 ? far_end : near_end;
     gl_Position = vec4(sp / half_vp * p.w, p.z, p.w);
 }
 """
@@ -523,10 +538,14 @@ uniform vec4 uColor;
 uniform float uWidthPx;
 uniform float uPixel;
 noperspective in float vAcross;
+noperspective in float vInA;
+noperspective in float vInB;
 out vec4 frag;
 void main() {
     float w = uWidthPx / uPixel;
-    float cover = clamp(0.5 * max(w, 1.0) + 0.5 - abs(vAcross), 0.0, 1.0)
+    float past = max(max(-vInA, -vInB), 0.0);
+    float off = length(vec2(past, vAcross));
+    float cover = clamp(0.5 * max(w, 1.0) + 0.5 - off, 0.0, 1.0)
                   * min(w, 1.0);
     if (cover <= 0.0)
         discard;

@@ -13,6 +13,10 @@
   width, and layers have a print colour. Text can stand at its top, middle
   or bottom, sheets zoom in much closer, and a click on paper geometry no
   longer nudges it onto a nearby snap.
+- **Top looks straight down.** F1 no longer leans a tenth of a degree off
+  vertical, so things at different heights stay stacked, on layouts too.
+- **Round line ends.** Thick lines meet at a bend in a round join instead
+  of a notch, on sheets and in the model.
 
 ## 0.5.0
 
