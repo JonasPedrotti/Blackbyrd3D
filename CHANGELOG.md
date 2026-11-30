@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.1
+
+- **What's new.** The first launch after an update shows the new
+  changelog points on the welcome screen, and Help has them too.
+- **Layer list keeps its place.** Changing a layer no longer scrolls the
+  layer list back to the top.
+
 ## 0.7.0
 
 - **Gumball switch.** A Gumball button beside Ortho turns it on and off;

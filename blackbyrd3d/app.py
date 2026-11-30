@@ -1427,6 +1427,7 @@ class MainWindow(QMainWindow):
         m_help = mb.addMenu("&Help")
         self._action(m_help, "Commands", None, self._show_commands)
         self._action(m_help, "Command Reference", None, self.show_help_browser)
+        self._action(m_help, "What's New", None, self.show_whats_new)
         self._action(m_help, "Check for Updates…", None,
                      self._check_updates_manual)
         if sys.platform.startswith("linux") and os.environ.get("APPIMAGE"):
@@ -3587,6 +3588,42 @@ class MainWindow(QMainWindow):
         _, message = file_assoc.remove_from_desktop()
         self.command_line.echo(message)
 
+    def whats_new_due(self):
+        """On the first launch of a newly installed version, its changelog
+        points, counted as seen; never on a first install or without a
+        screen."""
+        from PySide6.QtWidgets import QApplication
+        if os.environ.get("BYRD3D_NO_WHATS_NEW") == "1":
+            return []
+        if QApplication.platformName() in ("offscreen", "minimal", "vnc"):
+            return []
+        from . import __version__
+        from .whats_new import due
+        return due(self.cfg, __version__)
+
+    def show_whats_new(self):
+        """Help > What's New: this version's points, or the newest there
+        are when this build is ahead of its changelog."""
+        from . import __version__
+        from .whats_new import notes_since, read_sections
+        sections = read_sections()
+        notes = notes_since(sections, None, __version__) or sections[:1]
+        if not notes:
+            self.command_line.echo("This build carries no release notes.")
+            return
+        self._show_whats_new(notes)
+
+    def _show_whats_new(self, notes):
+        from .ui.whats_new import WhatsNewDialog
+        old = getattr(self, "_whats_new", None)
+        if old is not None:
+            old.close()
+        # named after the newest notes it holds
+        self._whats_new = WhatsNewDialog(self, notes, notes[0][0])
+        self._whats_new.show()
+        self._whats_new.raise_()
+        self._whats_new.activateWindow()
+
     def _about(self):
         from .ui.about import AboutDialog
         AboutDialog(self).exec()
@@ -4377,14 +4414,19 @@ def run_app(app, splash=None):
         if file_assoc.should_offer(window.cfg):
             _offer_default_app(window)
 
+    # an update's points ride on the welcome screen as a band; only
+    # without it do they take a card of their own
+    news = window.whats_new_due()
     if _welcome(window):
         # Not modal: the window stays closable behind it, and takes the
         # screen with it when it goes.
-        window._welcome = WelcomeScreen(window)
+        window._welcome = WelcomeScreen(window, news=news)
         window._welcome.finished.connect(lambda _r: after_welcome())
         window._welcome.show()
     else:
         after_welcome()
+        if news:
+            window._show_whats_new(news)
     window.start_update_check()
     return app.exec()
 

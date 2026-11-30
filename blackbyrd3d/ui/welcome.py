@@ -48,6 +48,9 @@ QLabel#cardDetail {{ color: #85868a; font-size: 11px; }}
 QComboBox#units {{ padding: 2px 8px; }}
 QLabel#link {{ color: {theme.ACCENT}; }}
 QCheckBox {{ color: #8d8e93; background: transparent; }}
+QFrame#news {{ background: #27282c; border: 1px solid #3d3e44;
+              border-left: 3px solid {theme.ACCENT}; border-radius: 6px; }}
+QLabel#newsText {{ color: #a9aaae; }}
 """
 
 
@@ -200,9 +203,11 @@ class WelcomeScreen(CardDialog):
     """The app's own popup card, centred on the window, closed with its
     cross or Escape. Not modal, so the window behind stays closable."""
 
-    def __init__(self, window):
+    def __init__(self, window, news=None):
         super().__init__(window, "", title="Welcome to Blackbyrd3D")
         self.win = window
+        # the release notes due on this launch, shown as a band, not a card
+        self.news = news or []
         self.setObjectName("welcome")
         if sys.platform.startswith("linux"):
             # GNOME glues a dialog-type window to its parent
@@ -246,6 +251,8 @@ class WelcomeScreen(CardDialog):
         header.addWidget(ver, 1, 0, 1, 2)
         header.setColumnStretch(2, 1)
         outer.addLayout(header)
+        if self.news:
+            outer.addWidget(self._news_band())
 
         outer.addWidget(self._tiles(), 1)
 
@@ -256,6 +263,11 @@ class WelcomeScreen(CardDialog):
             lambda on: self.win.cfg.set("show_welcome", on))
         footer.addWidget(show)
         footer.addStretch(1)
+        footer.addWidget(self._action_link(
+            "What's new", lambda: self.win.show_whats_new()))
+        dot = QLabel("·")
+        dot.setObjectName("ver")
+        footer.addWidget(dot)
         footer.addWidget(self._link("Documentation", _DOCS))
         dot = QLabel("·")
         dot.setObjectName("ver")
@@ -339,6 +351,37 @@ class WelcomeScreen(CardDialog):
         g = self.frameGeometry()
         g.moveCenter(area.center())
         self.move(g.topLeft())
+
+    def _news_band(self) -> QFrame:
+        """What the update brought, by its keywords, one click from the
+        whole of it: the launch keeps to this one window."""
+        import html
+        from ..whats_new import keywords
+        band = QFrame()
+        band.setObjectName("news")
+        row = QHBoxLayout(band)
+        row.setContentsMargins(12, 8, 12, 8)
+        version = self.news[0][0]
+        words = [keywords(e) for _v, entries in self.news for e in entries]
+        text = QLabel(f"<b style='color:{theme.ACCENT}'>New in "
+                      f"{html.escape(version)}:</b> "
+                      + " · ".join(f"<b style='color:#e8e8ea'>"
+                                   f"{html.escape(w)}</b>" for w in words))
+        text.setObjectName("newsText")
+        text.setWordWrap(True)
+        row.addWidget(text, 1)
+        notes = self.news
+        row.addWidget(self._action_link(
+            "All changes ›", lambda: self.win._show_whats_new(notes)),
+            0, Qt.AlignmentFlag.AlignVCenter)
+        return band
+
+    def _action_link(self, text: str, act) -> QLabel:
+        lab = QLabel(f'<a style="color:{theme.ACCENT};text-decoration:none" '
+                     f'href="#">{text}</a>')
+        lab.setObjectName("link")
+        lab.linkActivated.connect(lambda _u: act())
+        return lab
 
     def _link(self, text: str, url: str) -> QLabel:
         lab = QLabel(f'<a style="color:{theme.ACCENT};text-decoration:none" '

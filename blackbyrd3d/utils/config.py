@@ -153,11 +153,14 @@ class Config:
         self.load()
 
     def load(self):
+        # whether an earlier run left settings: an update, not a first install
+        self.existed = False
         try:
             with open(self.path, encoding="utf-8") as f:
                 stored = json.load(f)
         except (OSError, ValueError):
             return
+        self.existed = True
         _merge(self.data, stored)
         shortcuts = stored.get("shortcuts", {}) or {}
         if stored.get("shortcut_defaults_version", 0) < SHORTCUT_DEFAULTS_VERSION:

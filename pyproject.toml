@@ -52,7 +52,7 @@ build-backend = "setuptools.build_meta"
 include = ["blackbyrd3d*"]
 
 [tool.setuptools.package-data]
-blackbyrd3d = ["examples/*.byrd", "examples/*.wyrm"]
+blackbyrd3d = ["examples/*.byrd", "examples/*.wyrm", "CHANGELOG.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

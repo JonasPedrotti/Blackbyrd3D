@@ -58,6 +58,9 @@ EOF
 
 # no spaces: python-appimage word-splits requirement lines when invoking pip
 printf 'blackbyrd3d@file://%s\n' "$ROOT" > "$RECIPE/requirements.txt"
+# the wheel only takes files inside the package: the release notes the first
+# launch after an update shows go in as a copy (ignored by git)
+cp "$ROOT/CHANGELOG.md" "$ROOT/blackbyrd3d/CHANGELOG.md"
 
 # Pin everything to uv.lock, the versions CI tested. Unpinned, pip takes
 # whatever PyPI has newest that day: the AppImage once shipped Qt 6.12 while
