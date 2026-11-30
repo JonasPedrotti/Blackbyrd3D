@@ -51,8 +51,8 @@ SENSORS = {
 # used — see commands/drafting.py.
 STANDARD_VIEWS = {
     "perspective": (math.radians(-60), math.radians(30)),
-    "top": (math.radians(-90), math.radians(89.9)),
-    "bottom": (math.radians(-90), math.radians(-89.9)),
+    "top": (math.radians(-90), math.radians(90.0)),
+    "bottom": (math.radians(-90), math.radians(-90.0)),
     "front": (math.radians(-90), 0.0),
     "back": (math.radians(90), 0.0),
     "right": (0.0, 0.0),

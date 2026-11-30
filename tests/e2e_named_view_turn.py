@@ -17,7 +17,7 @@ from rpc_client import SerpClient                            # noqa: E402
 
 DISPLAY = ":2"
 ENV = {"DISPLAY": DISPLAY, "PATH": "/usr/bin:/bin"}
-VIEWS = {"F1": ("top", math.radians(-90), math.radians(89.9)),
+VIEWS = {"F1": ("top", math.radians(-90), math.radians(90)),
          "F2": ("front", math.radians(-90), 0.0)}
 
 

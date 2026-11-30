@@ -513,7 +513,7 @@ def _view_angles(direction, up) -> tuple:
     elevation = math.asin(max(-1.0, min(1.0, -direction[2])))
     if abs(direction[2]) > 0.999:
         return (math.atan2(-up[1], -up[0]),
-                math.copysign(math.radians(89.9), elevation))
+                math.copysign(math.pi / 2, elevation))
     return math.atan2(-direction[1], -direction[0]), elevation
 
 

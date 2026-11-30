@@ -882,7 +882,7 @@ def test_back_left_bottom_views(env):
     go("left")
     assert vp.camera.azimuth == pytest.approx(math.radians(180))
     go("bottom")
-    assert vp.camera.elevation == pytest.approx(math.radians(-89.9))
+    assert vp.camera.elevation == pytest.approx(math.radians(-90))
 
 
 def test_orient_two_points(env):

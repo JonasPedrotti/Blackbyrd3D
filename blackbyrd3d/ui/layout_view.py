@@ -143,12 +143,23 @@ def detail_crop(px, py, pw, ph, vx, vy, vw, vh) -> np.ndarray:
                      [0, 0, 0, 1]], float)
 
 
+_POLE_SNAP = math.radians(0.11)
+
+
 def detail_direction(detail) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(view_dir_towards_viewer, right, up) for a detail camera."""
-    ce = math.cos(detail.elevation)
+    """(view_dir_towards_viewer, right, up) for a detail camera.
+
+    A parallel detail within the old 0.1 degree lean of a pole looks straight
+    down it: drawings saved before Top was exactly 90 degrees would otherwise
+    keep shifting things at different heights against each other."""
+    elevation = detail.elevation
+    if (not getattr(detail, "perspective", False)
+            and abs(abs(elevation) - math.pi / 2) < _POLE_SNAP):
+        elevation = math.copysign(math.pi / 2, elevation)
+    ce = math.cos(elevation)
     d = np.array([ce * math.cos(detail.azimuth),
                   ce * math.sin(detail.azimuth),
-                  math.sin(detail.elevation)])
+                  math.sin(elevation)])
     z_up = np.array([0.0, 0.0, 1.0])
     cross = np.cross(-d, z_up)
     if np.linalg.norm(cross) < 1e-6:

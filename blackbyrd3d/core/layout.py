@@ -65,7 +65,7 @@ class DetailView:
     h: float = 80.0
     # camera
     azimuth: float = math.radians(-90)      # top view default
-    elevation: float = math.radians(89.9)
+    elevation: float = math.radians(90.0)
     target: list = field(default_factory=lambda: [0.0, 0.0, 0.0])
     perspective: bool = False
     scale_denom: float = 10.0               # model units to the paper mm
@@ -743,7 +743,7 @@ def detail_view_name(detail) -> str | None:
         delta = (detail.azimuth - azimuth + math.pi) % (2 * math.pi) - math.pi
         if (detail.perspective == (name == "Perspective")
                 and math.isclose(delta, 0, abs_tol=1e-7)
-                and math.isclose(detail.elevation, elevation, abs_tol=1e-7)):
+                and math.isclose(detail.elevation, elevation, abs_tol=2e-3)):
             return name
     return None
 
@@ -780,10 +780,9 @@ def detail_aimed_at(detail, name: str, bounds) -> dict:
 def detail_basis(detail):
     """The basis a detail's geometry is measured in: view dir, right, up.
 
-    The named views are aimed 0.1 degrees off vertical so the camera basis
-    never degenerates. Geometry must not inherit that lean — a line drawn in a
-    top view has to come out level — so an axis the basis is within a whisker
-    of is the axis it gets.
+    Geometry must not inherit a lean a hand-aimed camera has, a line drawn in
+    a top view has to come out level, so an axis the basis is within a
+    whisker of is the axis it gets.
     """
     import numpy as np
     from ..ui.layout_view import detail_direction
