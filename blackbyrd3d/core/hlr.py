@@ -194,10 +194,14 @@ class _HlrWorker:
         if tick is None:
             reader.join(timeout)
         else:
+            # at least once, however quick the answer: a Cancel already
+            # pressed is heard before the next detail starts
             end = _time.monotonic() + timeout
-            while reader.is_alive() and _time.monotonic() < end:
+            while True:
                 reader.join(0.03)
                 tick()
+                if not reader.is_alive() or _time.monotonic() >= end:
+                    break
         return got[0] if got else ""
 
     def _drop(self):
