@@ -74,10 +74,13 @@ class _Elided(QLabel):
     """A label that cuts a long text short with an ellipsis instead of
     widening the panel; the whole of it is in the tooltip."""
 
-    def __init__(self):
+    def __init__(self, muted: bool = True,
+                 mode=Qt.TextElideMode.ElideMiddle):
         super().__init__()
         self._full = ""
-        self.setStyleSheet(f"color: {theme.TEXT_MUTED};")
+        self._mode = mode
+        if muted:
+            self.setStyleSheet(f"color: {theme.TEXT_MUTED};")
         self.setSizePolicy(QSizePolicy.Policy.Ignored,
                            QSizePolicy.Policy.Preferred)
         self.setMinimumWidth(0)
@@ -99,7 +102,7 @@ class _Elided(QLabel):
 
     def _elide(self):
         self.setText(self.fontMetrics().elidedText(
-            self._full, Qt.TextElideMode.ElideMiddle, max(self.width(), 0)))
+            self._full, self._mode, max(self.width(), 0)))
 
 
 def _section(text: str, *extras) -> QHBoxLayout:
@@ -195,7 +198,8 @@ class ViewPage(QWidget):
         self.lens.setToolTip("Lens length on the camera's sensor; "
                              "shorter is wider")
         self.lens.valueChanged.connect(self._set_lens)
-        self.camera_at = QLabel()
+        self.camera_at = _Elided(muted=False,
+                                 mode=Qt.TextElideMode.ElideRight)
         self.camera_set = _Glyph("Pick where the camera stands; it keeps "
                                  "looking at its target",
                                  "target")
@@ -207,7 +211,8 @@ class ViewPage(QWidget):
                                                else "unlocked"))
         self.camera_lock.toggled.connect(
             lambda on: self._set_point_lock("position_locked", on))
-        self.target_at = QLabel()
+        self.target_at = _Elided(muted=False,
+                                 mode=Qt.TextElideMode.ElideRight)
         self.target_set = _Glyph("Pick what the camera looks at; it stays "
                                  "where it stands",
                                  "target")
@@ -341,8 +346,8 @@ class ViewPage(QWidget):
             self.target_set.setEnabled(not (locked or cam.target_locked))
             self.views.setEnabled(not (locked or cam.position_locked
                                        or cam.target_locked))
-            self.camera_at.setText(_xyz(cam.position))
-            self.target_at.setText(_xyz(cam.target))
+            self.camera_at.set_full_text(_xyz(cam.position))
+            self.target_at.set_full_text(_xyz(cam.target))
 
             bg = vp.background
             has = bool(bg.wallpaper)
@@ -385,8 +390,8 @@ class ViewPage(QWidget):
         vp = self.pane()
         if vp is None or not self.isVisible():
             return
-        self.camera_at.setText(_xyz(vp.camera.position))
-        self.target_at.setText(_xyz(vp.camera.target))
+        self.camera_at.set_full_text(_xyz(vp.camera.position))
+        self.target_at.set_full_text(_xyz(vp.camera.target))
         if not self.lens.hasFocus():
             with QSignalBlocker(self.lens):
                 self.lens.setValue(round(vp.camera.focal_length, 1))
