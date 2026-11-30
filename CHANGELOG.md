@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
 - **Gumball switch.** A Gumball button beside Ortho turns it on and off;
   the Guides button is gone, a tap of Ctrl always drops a guide.
