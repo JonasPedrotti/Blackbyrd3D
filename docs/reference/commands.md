@@ -193,7 +193,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `rename` | Rename an object. |
 | `selall` (`sa`) | Select everything. |
 | `selnone` (`sn`) | Clear the selection. |
-| `show` (`unhide`) | Show every hidden object again. |
+| `show` (`unhide`) | Show every hidden object again. What was selected stays selected. |
 | `showindetail` | Show everything the detail you are inside has hidden. |
 | `showselected` (`unhideselected`) | Show the hidden objects you pick and leave the rest hidden. |
 | `showselectedindetail` | Show the objects you pick of those the detail you are inside has hidden, and leave the rest hidden there. |

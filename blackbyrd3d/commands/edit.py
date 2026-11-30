@@ -904,9 +904,12 @@ def cmd_hide(ctx):
 
 @command("show", aliases=("unhide",))
 def cmd_show(ctx):
-    """Show every hidden object again."""
+    """Show every hidden object again. What was selected stays selected."""
+    held = list(ctx.selection.ids)
     n = ctx.scene.update_many([o.id for o in ctx.scene.all() if not o.visible],
                               visible=True)
+    # hide, pick what was behind, show: the pick is the point of it
+    ctx.select_result(held)
     ctx.echo(f"Showed {n} object(s).")
     yield from ()
 
