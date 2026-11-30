@@ -49,7 +49,7 @@ PANEL_WIDTH = 280            # what a fresh window gives Properties/Layers
 PANEL_SHARE = 0.3            # ... and the most a restored one may hold
 _SETTLE_MS = 200             # how long a window resize keeps rearranging
 # what a button may run in the middle of another command's pick
-_TRANSPARENT = ("ortho", "gridsnap", "undoview", "redoview", "zoomextents",
+_TRANSPARENT = ("ortho", "gridsnap", "gumball", "undoview", "redoview", "zoomextents",
                 "zoomselected")
 
 

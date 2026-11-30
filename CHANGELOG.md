@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Gumball switch.** A Gumball button beside Ortho turns it on and off;
+  the Guides button is gone, a tap of Ctrl always drops a guide.
 - **Fewer, clearer isocurves.** Surfaces draw isocurves at their knots, or
   one in the middle of a single span, and a wireframe click on one
   selects the surface.

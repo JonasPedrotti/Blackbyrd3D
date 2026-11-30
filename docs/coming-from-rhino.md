@@ -35,8 +35,7 @@ page maps your habits over and is honest about the gaps.
   while picking and the cursor snaps to that spot and lines up with it along
   the CPlane axes. With two or more, the lines through them snap too (Mid
   and Perp included) and show while the cursor is on one. Tap on a guide
-  to remove it. They go when the command ends, and *Guides* on the osnap
-  bar turns them off.
+  to remove it. They go when the command ends.
 - **Maximised viewports.** ++ctrl+m++, or a double-click on a viewport's
   title, gives the pane you're in the whole window and puts your layout back
   on the second press. `max` does it from the command line.
