@@ -9,6 +9,9 @@
   selects the surface.
 - **Show keeps the selection.** What was picked while others were hidden
   stays picked after `show`.
+- **Meshtobrep rebuilds real geometry.** A closed mesh becomes a solid,
+  flat triangles merge into faces, and holes, countersinks, domes and
+  fillets come back as exact cylinders, cones, spheres and tori.
 
 ## 0.6.0
 

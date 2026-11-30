@@ -239,7 +239,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `lock` | Lock what is picked: still drawn and snapped to, but not pickable. |
 | `lockother` | Lock everything except what you picked, as Rhino's LockOther does. |
 | `matchprops` (`matchproperties`) | Copy an object's layer, colour, material, print width and hatch. |
-| `meshtobrep` | Convert mesh objects into BREP shells of flat triangles. |
+| `meshtobrep` | Convert mesh objects into BREP objects. With MergeFaces=Yes, coplanar triangles become one flat face each and faceted holes, bosses, rounded corners, countersinks, domes and fillets become exact cylinders, cones, spheres and tori; a closed mesh becomes a solid. |
 | `pointcloud` (`pc`) | Point clouds: `info` says what a scan holds; `subsample` keeps an even fraction of its points, which is the cheap way to make a scan the laptop can orbit. |
 | `printwidth` (`plotweight`, `printweight`) | Set the pen width selected objects plot with, or ByLayer. |
 | `purge` | Remove empty layers and unused block definitions. |

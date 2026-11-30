@@ -97,7 +97,7 @@ def test_the_command_converts_without_a_window():
     sel.set([obj.id])
     proc.run("meshtobrep")
     assert not proc.busy
-    assert scene.get(obj.id).kind == "surface"
+    assert scene.get(obj.id).kind == "solid"
     assert scene.get(obj.id).mesh_ready
 
 

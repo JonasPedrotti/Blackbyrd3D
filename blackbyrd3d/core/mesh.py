@@ -466,3 +466,104 @@ def brep_from_mesh(mesh: MeshShape, progress=None, display: bool = False):
     if (made[0] if display else made) is None:
         raise geometry.GeometryError("Mesh could not be converted")
     return made
+
+
+def _welded_closed_volume(mesh: MeshShape, tolerance: float = 1e-6):
+    """The mesh's signed volume when it is closed and consistently
+    oriented, welded as the BREP conversion welds it; None otherwise."""
+    verts = np.asarray(mesh.vertices, float).reshape(-1, 3)
+    tris = np.asarray(mesh.triangles, np.int64).reshape(-1, 3)
+    if not len(tris):
+        return None
+    keys = np.round(verts / tolerance).astype(np.int64)
+    _, weld = np.unique(keys, axis=0, return_inverse=True)
+    tris = weld.reshape(-1)[tris]
+    tris = tris[(tris[:, 0] != tris[:, 1]) & (tris[:, 1] != tris[:, 2])
+                & (tris[:, 0] != tris[:, 2])]
+    if not len(tris):
+        return None
+    # closed and oriented: every directed edge once, and its reverse once
+    heads = tris.reshape(-1)
+    tails = np.roll(tris, -1, axis=1).reshape(-1)
+    n = int(tris.max()) + 1
+    forward = heads * n + tails
+    backward = tails * n + heads
+    if len(np.unique(forward)) != len(forward):
+        return None
+    if not np.isin(backward, forward).all():
+        return None
+    p = verts[np.asarray(mesh.triangles, np.int64).reshape(-1, 3)]
+    return float(np.einsum("ij,ij->i", p[:, 0],
+                           np.cross(p[:, 1], p[:, 2])).sum() / 6.0)
+
+
+def _with_exact_round_faces(shell, volume: float):
+    """The closed shell as a solid with its faceted cylinders, cones,
+    spheres and tori made exact, or None when there are none or the result
+    strays from the mesh."""
+    from . import geometry
+    from .round_faces import rebuild_round_faces
+    from .occ import BRepBuilderAPI_MakeSolid, BRepLib
+    from .tolerance import tol
+    try:
+        rebuilt = rebuild_round_faces(shell, tol())
+        if rebuilt is None:
+            return None
+        made = BRepBuilderAPI_MakeSolid(rebuilt)
+        if not made.IsDone():
+            return None
+        solid = made.Solid()
+        BRepLib.OrientClosedSolid_s(solid)
+        if not geometry.is_valid(solid):
+            return None
+        # exact circles hold a little more than the polygons they replace
+        if abs(geometry.volume(solid) - volume) > 0.03 * volume:
+            return None
+        return solid
+    except Exception:                                     # noqa: BLE001
+        return None
+
+
+# float32 rounding in an STL stays well inside this
+MERGE_TOLERANCE = 1e-4
+
+
+def solid_from_mesh(mesh: MeshShape, progress=None, merge: bool = True):
+    """A mesh as a BREP: coplanar triangles fused into one face each with
+    `merge`, and a solid when the mesh closes around a volume.
+    Returns (shape, display mesh or None)."""
+    from ..fileio.progress import Progress
+    from . import coplanar, geometry, occ
+    from .occ import BRepBuilderAPI_MakeSolid
+    progress = progress or Progress()
+    shape, display = brep_from_mesh(mesh, progress.part(0.0, 0.6),
+                                    display=True)
+    area = geometry.known_area(shape)
+    if merge:
+        # Only truly coplanar triangles: by angle, or at the drawing's
+        # tolerance, a tiny facet where a fillet runs tangent into a corner
+        # joins the strip beside it, and the two then fit neither round face.
+        merged = coplanar.merge_flat(shape, progress.part(0.6, 0.95),
+                                     tolerance=MERGE_TOLERANCE, angle=0.0)
+        if merged is not None and merged.faces_after < merged.faces_before:
+            display = coplanar.merged_display(display, merged)
+            shape = merged.shape
+    volume = _welded_closed_volume(mesh)
+    closed = volume is not None and abs(volume) > 1e-12 \
+        and shape.ShapeType() == occ.SHELL
+    exact = _with_exact_round_faces(shape, abs(volume)) \
+        if merge and closed else None
+    if exact is not None:
+        # the exact faces have their own area, measured when asked
+        shape, display, area = exact, None, None
+    elif closed:
+        shell = occ.to_shell(shape)
+        # triangles wound inward still make a solid, turned the right way
+        made = BRepBuilderAPI_MakeSolid(
+            occ.to_shell(shell.Reversed()) if volume < 0 else shell)
+        if made.IsDone():
+            shape = made.Solid()
+    if area is not None:
+        geometry.know_area(shape, area)
+    progress.tick(1.0)
+    return shape, display
