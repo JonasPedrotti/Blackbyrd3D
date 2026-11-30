@@ -5,6 +5,8 @@
 - **Fewer, clearer isocurves.** Surfaces draw isocurves at their knots, or
   one in the middle of a single span, and a wireframe click on one
   selects the surface.
+- **Show keeps the selection.** What was picked while others were hidden
+  stays picked after `show`.
 
 ## 0.6.0
 
