@@ -12,6 +12,8 @@
 - **Meshtobrep rebuilds real geometry.** A closed mesh becomes a solid,
   flat triangles merge into faces, and holes, countersinks, domes and
   fillets come back as exact cylinders, cones, spheres and tori.
+- **Snapping to the selection.** What is selected snaps even where
+  another object stands in front of it.
 
 ## 0.6.0
 
