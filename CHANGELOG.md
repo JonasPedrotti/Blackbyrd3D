@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 - **Faster .byrd saving.** A big Rhino survey saves in seconds instead of
   a minute, and .byrd files open faster too.
