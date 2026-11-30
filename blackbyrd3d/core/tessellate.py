@@ -233,7 +233,7 @@ class DisplayMesh:
 
 # Raise whenever tessellate() draws the same shape differently, so meshes
 # a file carries from before are made afresh rather than shown as they were.
-MESH_CACHE_VERSION = 2
+MESH_CACHE_VERSION = 3
 
 _STORED = ("local", "normals", "triangles", "local_edges", "local_isos",
            "edge_of_segment", "face_of_triangle", "local_points")
@@ -585,8 +585,8 @@ def _edge_polyline(edge, deflection: float) -> np.ndarray | None:
         return None
 
 
-_ISO_FRACTIONS = (0.25, 0.5, 0.75)
 _ISO_SAMPLES = 48
+_QUARTER = np.pi / 2
 
 
 def _is_flat(face, surf) -> bool:
@@ -665,6 +665,59 @@ def _normals_agree(surf, tol: float = 1e-6) -> bool:
     return first is not None
 
 
+def _inside(values, lo, hi) -> list[float]:
+    """The values strictly between lo and hi, near-duplicates once."""
+    tol = (hi - lo) * 1e-6
+    out = []
+    for t in sorted(values):
+        if lo + tol < t < hi - tol and (not out or t - out[-1] > tol):
+            out.append(t)
+    return out
+
+
+def _quarters(lo, hi) -> list[float]:
+    """Multiples of a quarter turn between lo and hi: where Rhino's
+    rational circle has its knots."""
+    first = int(np.floor(lo / _QUARTER)) - 1
+    last = int(np.ceil(hi / _QUARTER)) + 1
+    return _inside([k * _QUARTER for k in range(first, last + 1)], lo, hi)
+
+
+def _curve_knots(curve) -> list[float]:
+    from OCP.GeomAbs import GeomAbs_CurveType as C
+    kind = curve.GetType()
+    if kind == C.GeomAbs_BSplineCurve:
+        b = curve.BSpline()
+        return [b.Knot(i) for i in range(1, b.NbKnots() + 1)]
+    if kind == C.GeomAbs_Circle:
+        return _quarters(curve.FirstParameter(), curve.LastParameter())
+    return []
+
+
+def _iso_params(surf, u0, u1, v0, v1) -> tuple[list, list]:
+    """Where Rhino draws a surface's isocurves at its default density:
+    one at each interior knot, and one in the middle of a direction
+    that is a single span."""
+    from OCP.GeomAbs import GeomAbs_SurfaceType as T
+
+    kind = surf.GetType()
+    us, vs = [], []
+    if kind == T.GeomAbs_BSplineSurface:
+        b = surf.BSpline()
+        us = [b.UKnot(i) for i in range(1, b.NbUKnots() + 1)]
+        vs = [b.VKnot(i) for i in range(1, b.NbVKnots() + 1)]
+    elif kind in (T.GeomAbs_Cylinder, T.GeomAbs_Cone):
+        us = _quarters(u0, u1)
+    elif kind in (T.GeomAbs_Sphere, T.GeomAbs_Torus):
+        us, vs = _quarters(u0, u1), _quarters(v0, v1)
+    elif kind == T.GeomAbs_SurfaceOfRevolution:
+        us, vs = _quarters(u0, u1), _curve_knots(surf.BasisCurve())
+    elif kind == T.GeomAbs_SurfaceOfExtrusion:
+        us = _curve_knots(surf.BasisCurve())
+    us, vs = _inside(us, u0, u1), _inside(vs, v0, v1)
+    return us or [(u0 + u1) / 2], vs or [(v0 + v1) / 2]
+
+
 def _face_isocurves(face) -> list[np.ndarray]:
     """Isoparametric polylines on a curved face, clipped to its trims.
 
@@ -683,30 +736,27 @@ def _face_isocurves(face) -> list[np.ndarray]:
     v0, v1 = surf.FirstVParameter(), surf.LastVParameter()
     if not all(np.isfinite([u0, u1, v0, v1])):
         return []
+    us, vs = _iso_params(surf, u0, u1, v0, v1)
     classifier = BRepTopAdaptor_FClass2d(face, 1e-9)
     inside = (TopAbs_State.TopAbs_IN, TopAbs_State.TopAbs_ON)
     perform, value = classifier.Perform, surf.Value
     steps = [i / _ISO_SAMPLES for i in range(_ISO_SAMPLES + 1)]
 
     polylines = []
-    for direction in ("u", "v"):
-        for frac in _ISO_FRACTIONS:
-            run = []
-            for t in steps:
-                if direction == "u":
-                    u = u0 + (u1 - u0) * frac
-                    v = v0 + (v1 - v0) * t
-                else:
-                    u = u0 + (u1 - u0) * t
-                    v = v0 + (v1 - v0) * frac
-                if perform(gp_Pnt2d(u, v)) in inside:
-                    run.append(value(u, v).Coord())
-                else:
-                    if len(run) >= 2:
-                        polylines.append(np.asarray(run, float))
-                    run = []
-            if len(run) >= 2:
-                polylines.append(np.asarray(run, float))
+    lines = ([(u, None) for u in us] + [(None, v) for v in vs])
+    for fixed_u, fixed_v in lines:
+        run = []
+        for t in steps:
+            u = fixed_u if fixed_u is not None else u0 + (u1 - u0) * t
+            v = fixed_v if fixed_v is not None else v0 + (v1 - v0) * t
+            if perform(gp_Pnt2d(u, v)) in inside:
+                run.append(value(u, v).Coord())
+            else:
+                if len(run) >= 2:
+                    polylines.append(np.asarray(run, float))
+                run = []
+        if len(run) >= 2:
+            polylines.append(np.asarray(run, float))
     return polylines
 
 
