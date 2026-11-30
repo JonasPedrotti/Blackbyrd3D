@@ -17,6 +17,8 @@
   vertical, so things at different heights stay stacked, on layouts too.
 - **Round line ends.** Thick lines meet at a bend in a round join instead
   of a notch, on sheets and in the model.
+- **Narrow Properties far from the origin.** Long camera and target
+  coordinates are cut short instead of widening the panel.
 
 ## 0.5.0
 
