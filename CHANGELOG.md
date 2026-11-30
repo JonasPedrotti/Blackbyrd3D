@@ -5,6 +5,9 @@
 - **Fewer, clearer isocurves.** Surfaces draw isocurves at their knots, or
   one in the middle of a single span, and a wireframe click on one
   selects the surface.
+- **Meshtobrep rebuilds real geometry.** A closed mesh becomes a solid,
+  flat triangles merge into faces, and holes, countersinks, domes and
+  fillets come back as exact cylinders, cones, spheres and tori.
 
 ## 0.6.0
 

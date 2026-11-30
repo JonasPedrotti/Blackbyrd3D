@@ -299,9 +299,14 @@ def cmd_pointcloud(ctx):
 
 @command("meshtobrep")
 def cmd_meshtobrep(ctx):
-    """Convert mesh objects into BREP shells of flat triangles."""
-    objs = yield SelectReq("Select meshes to convert", kinds=("mesh",))
-    from ..core.mesh import brep_from_mesh
+    """Convert mesh objects into BREP objects. With MergeFaces=Yes, coplanar
+    triangles become one flat face each and faceted holes, bosses, rounded
+    corners, countersinks, domes and fillets become exact cylinders, cones,
+    spheres and tori; a closed mesh becomes a solid."""
+    objs = yield SelectReq("Select meshes to convert", kinds=("mesh",),
+                           choices={"MergeFaces": ["Yes", "No"]})
+    merge = ctx.opt("MergeFaces", "Yes") == "Yes"
+    from ..core.mesh import solid_from_mesh
     from ..fileio.progress import Cancelled
     done = 0
     with ctx.progress("Converting to BREP", title="Converting") as progress:
@@ -310,8 +315,8 @@ def cmd_meshtobrep(ctx):
                 share = progress.part(i / len(objs), (i + 1) / len(objs),
                                       o.name)
                 try:
-                    shape, mesh = brep_from_mesh(o.shape, share,
-                                                 display=True)
+                    shape, mesh = solid_from_mesh(o.shape, share,
+                                                  merge=merge)
                 except g.GeometryError as exc:
                     ctx.echo(f"{o.name}: {exc}")
                     continue
