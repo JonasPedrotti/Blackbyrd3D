@@ -120,8 +120,10 @@ def test_one_object_is_picked_without_being_asked_about(view):
 
 
 def test_something_behind_something_else_is_still_picked_in_front(view):
+    """Anywhere but straight down the Z axis."""
     front = _box(view.scene, at=(0.0, 0.0, 20.0), name="Front")
     _box(view.scene, at=(0.0, 0.0, 0.0), name="Back")
+    view.camera.projection = "perspective"
     seen = _clicked(view)
 
     _click(view, *_centre(view))
@@ -195,6 +197,68 @@ def test_the_old_ways_in_still_work(view):
     _box(view.scene, at=(0.0, 0.0, 0.0), name="Back")
 
     _click(view, *_centre(view), alt=True)
+
+    try:
+        assert view._chooser is not None
+        assert len(view._chooser._widgets) == 2
+    finally:
+        _shut(view)
+
+
+# -- the top view --------------------------------------------------------
+
+def test_in_the_top_view_objects_over_each_other_offer_themselves(view):
+    """From above, height is not on the screen: a box over another is in
+    the same place as far as the click can tell."""
+    _box(view.scene, at=(0.0, 0.0, 20.0), name="Upper")
+    _box(view.scene, at=(0.0, 0.0, 0.0), name="Lower")
+
+    _click(view, *_centre(view))
+
+    try:
+        assert view._chooser is not None, "the lower box stayed unreachable"
+        assert len(view._chooser._widgets) == 2
+    finally:
+        _shut(view)
+
+
+def test_the_bottom_view_does_the_same(view):
+    _box(view.scene, at=(0.0, 0.0, 20.0), name="Upper")
+    _box(view.scene, at=(0.0, 0.0, 0.0), name="Lower")
+    view.set_view("bottom")
+
+    _click(view, *_centre(view))
+
+    try:
+        assert view._chooser is not None
+    finally:
+        _shut(view)
+
+
+def test_a_curve_under_a_box_is_offered_in_the_top_view(view):
+    _box(view.scene, at=(0.0, 0.0, 0.0), name="Box")
+    view.scene.add(g.make_line((-2.0, 0.0, -5.0), (2.0, 0.0, -5.0)),
+                   name="Curve")
+
+    _click(view, *_centre(view))
+
+    try:
+        assert view._chooser is not None
+        assert len(view._chooser._widgets) == 2
+    finally:
+        _shut(view)
+
+
+@pytest.mark.parametrize("distance", [60.0, 2.0])
+def test_zoomed_in_the_top_view_still_offers_both(view, distance):
+    """Zooming in a parallel view brings its eye plane down into the model.
+    What was above it then lay behind the pick ray, though it was drawn,
+    and the click took the lower box without asking."""
+    _box(view.scene, at=(0.0, 0.0, 20.0), name="Upper")
+    _box(view.scene, at=(0.0, 0.0, 0.0), name="Lower")
+    view.camera.distance = distance
+
+    _click(view, *_centre(view))
 
     try:
         assert view._chooser is not None

@@ -7,8 +7,9 @@ the button still for a moment offers everything under the cursor instead,
 nearest first, and pointing at a row lights that object in the viewport so
 you can see which one you are about to take.
 
-The rows carry a swatch in the object's own colour and its kind on the
-right, because a scene full of "Solid 04" tells you nothing on its own.
+The rows carry a swatch in the object's own colour, its kind, and its
+layer on the right: names imported by the thousand, "3dm object 441",
+tell you nothing on their own.
 """
 
 from __future__ import annotations
@@ -56,7 +57,8 @@ def _joined_faces(shape) -> bool:
 
 @dataclass(frozen=True)
 class ChoiceRow:
-    """One line of the chooser: which object, and how to recognise it."""
+    """One line of the chooser: which object, and how to recognise it.
+    `name` is the text on the left, `kind` the quieter one on the right."""
     obj_id: str
     name: str
     kind: str
@@ -74,10 +76,18 @@ def chooser_rows(scene, ids) -> list[ChoiceRow]:
         obj = scene.get(obj_id)
         if obj is None:
             continue
-        rows.append(ChoiceRow(obj_id=obj.id, name=obj.name,
-                              kind=kind_label(obj.kind, obj.shape),
+        rows.append(ChoiceRow(obj_id=obj.id,
+                              name=kind_label(obj.kind, obj.shape),
+                              kind=layer_name(scene, obj),
                               color=scene.color_of(obj)))
     return rows
+
+
+def layer_name(scene, obj) -> str:
+    try:
+        return scene.layers.get(obj.layer_id).name
+    except KeyError:
+        return ""
 
 
 def _qcolor(rgb) -> QColor:
@@ -139,33 +149,6 @@ class _RowWidget(QWidget):
             self.row.kind)
 
 
-class _HintWidget(QWidget):
-    """The quiet line along the bottom saying which keys work."""
-
-    TEXT = "↑↓ to walk   ↵ picks   Esc cancels"
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        f = self.font()
-        f.setPointSizeF(max(6.0, f.pointSizeF() - 1.5))
-        self.setFont(f)
-
-    def sizeHint(self) -> QSize:
-        fm = self.fontMetrics()
-        return QSize(fm.horizontalAdvance(self.TEXT) + 2 * PAD_X,
-                     fm.height() + 9)
-
-    def paintEvent(self, _ev):
-        p = QPainter(self)
-        top = self.rect().top() + 3
-        p.setPen(QColor("#3d3e44"))
-        p.drawLine(self.rect().left() + 7, top, self.rect().right() - 7, top)
-        p.setPen(QColor(theme.TEXT_MUTED))
-        p.drawText(self.rect().adjusted(PAD_X, 3, -PAD_X, 0),
-                   int(Qt.AlignmentFlag.AlignCenter), self.TEXT)
-
-
 class ObjectChooser(QMenu):
     """The objects under the cursor, offered nearest first.
 
@@ -197,10 +180,6 @@ class ObjectChooser(QMenu):
             act.setData(row.obj_id)
             self._widgets[act] = w
             self.addAction(act)
-        hint = QWidgetAction(self)
-        hint.setDefaultWidget(_HintWidget(self))
-        hint.setEnabled(False)          # so the arrow keys walk past it
-        self.addAction(hint)
 
         self.hovered.connect(self._row_entered)
         self.triggered.connect(self._row_taken)

@@ -6590,12 +6590,13 @@ class Viewport(QOpenGLWidget):
             return np.zeros(0, bool)
         corners = np.where(_BOX_CORNERS[None, :, :],
                            maxs[:, None, :], mins[:, None, :])
-        scr = self._eye().project(corners.reshape(-1, 3),
-                                  w, h).reshape(n, 8, 3)
+        eye = self._eye()
+        scr = eye.project(corners.reshape(-1, 3), w, h).reshape(n, 8, 3)
         xs, ys = scr[:, :, 0], scr[:, :, 1]
         outside = ((xs.max(axis=1) < x0) | (xs.min(axis=1) > x1)
                    | (ys.max(axis=1) < y0) | (ys.min(axis=1) > y1))
-        behind = scr[:, :, 2] <= 0
+        # a parallel view draws what is above its eye plane too
+        behind = scr[:, :, 2] <= -_parallel_lift(eye)
         # A box crossing the camera plane projects nonsense, so the screen
         # test above cannot be trusted for it and it has to be kept. One
         # wholly behind the camera is not that case: it cannot be under the
@@ -6841,6 +6842,12 @@ class Viewport(QOpenGLWidget):
         w, h = self.width(), self.height()
         eye = self._eye()
         origin, direction = eye.ray_through(px, py, w, h)
+        lift = _parallel_lift(eye)
+        if lift:
+            # Zoomed in, a parallel view's eye plane sinks into the model
+            # and what is above it would be behind the ray, though drawn.
+            eye = _LiftedEye(eye, lift)
+            origin = origin - direction * lift
         found: list[tuple[float, str]] = []
         from ..core.dimension import DimensionShape
         from ..core.text_object import TextShape
@@ -7670,13 +7677,14 @@ class Viewport(QOpenGLWidget):
     def _offer_the_points(self, stacked, pos):
         """Points of several objects in one place: which object's? Pointing
         at a row lights its object, so you can see whose point it is."""
-        from .object_chooser import ChoiceRow, ObjectChooser, kind_label
+        from .object_chooser import (ChoiceRow, ObjectChooser, kind_label,
+                                     layer_name)
         rows, by_id = [], {}
         for entry in stacked:
             obj = self.scene.get(entry[0])
             whose = kind_label(obj.kind, obj.shape).lower()
-            rows.append(ChoiceRow(obj_id=obj.id, name=obj.name,
-                                  kind=f"Point of {whose}",
+            rows.append(ChoiceRow(obj_id=obj.id, name=f"Point of {whose}",
+                                  kind=layer_name(self.scene, obj),
                                   color=self.scene.color_of(obj)))
             by_id[obj.id] = entry
         self._press_pos = None
@@ -7756,11 +7764,34 @@ class Viewport(QOpenGLWidget):
         do the same thing and the click may as well do it.
         """
         together = ids_in_the_same_place(hits)
+        if (len(together) < 2 and len(hits) > 1 and self._looks_along_z()
+                and not self._curve_on_a_face(hits)):
+            # Seen straight from above, height is not on the screen: what
+            # lies over or under it is in the same place as far as the
+            # click can tell.
+            together = [obj_id for _depth, obj_id in hits]
         if len(together) < 2:
             return []
         answers = {tuple(sorted(self.scene.expand_group_ids([i])))
                    for i in together}
         return together if len(answers) > 1 else []
+
+    def _looks_along_z(self) -> bool:
+        """A parallel view straight down or up the Z axis: Top or Bottom."""
+        eye = self._eye()
+        if getattr(eye, "projection", None) != "parallel":
+            return False
+        elevation = getattr(eye, "elevation", None)
+        return elevation is not None and abs(math.sin(elevation)) > 1 - 1e-6
+
+    def _curve_on_a_face(self, hits) -> bool:
+        """The nearest hit is a curve lying on the face behind it, which
+        the pick put in front on purpose (see ids_in_the_same_place)."""
+        (near, near_id), (far, _far_id) = hits[0], hits[1]
+        obj = self.scene.get(near_id)
+        if obj is None or obj.mesh.has_faces:
+            return False
+        return abs(far - near / 0.999) <= same_place_tolerance(far)
 
     def _point_at_entry(self, entry):
         """Where a held-point entry (obj_id, "vertex", index) is, or None."""
@@ -8924,6 +8955,34 @@ def seen_edge_on(vertices, triangles, direction, slant=EDGE_ON_SLANT):
     d = d / (np.linalg.norm(d) or 1.0)
     facing = np.abs(n @ d)
     return bool(np.all(facing <= slant * np.maximum(size, 1e-300)))
+
+
+def _parallel_lift(eye) -> float:
+    """How far a parallel view's pick ray has to start behind its eye plane
+    to be in front of everything drawn, or 0 when it already is."""
+    if getattr(eye, "projection", None) != "parallel":
+        return 0.0
+    planes = getattr(eye, "clip_planes", None)
+    if planes is None:
+        return 0.0
+    near = float(planes()[0])
+    return -near + 1.0 if near < 0 else 0.0
+
+
+class _LiftedEye:
+    """An eye whose depths are measured from `lift` behind it."""
+
+    def __init__(self, eye, lift: float):
+        self._eye = eye
+        self._lift = lift
+
+    def __getattr__(self, name):
+        return getattr(self._eye, name)
+
+    def project(self, points, width, height, *args, **kwargs):
+        out = self._eye.project(points, width, height, *args, **kwargs)
+        out[:, 2] += self._lift
+        return out
 
 
 def _point_segment_dist2(p: np.ndarray, a: np.ndarray,

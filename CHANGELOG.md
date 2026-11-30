@@ -14,6 +14,9 @@
   fillets come back as exact cylinders, cones, spheres and tori.
 - **Snapping to the selection.** What is selected snaps even where
   another object stands in front of it.
+- **Choosing in the top view.** A click on objects lying over each other
+  in the top view asks which one you mean, zoomed in too; the list shows
+  each object's kind and layer.
 
 ## 0.6.0
 

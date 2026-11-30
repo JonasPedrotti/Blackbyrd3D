@@ -146,14 +146,17 @@ def test_a_selected_object_still_looks_selected(view):
 
 # --- what a row says --------------------------------------------------------
 
-def test_a_row_names_the_object_and_says_what_it_is():
+def test_a_row_says_what_the_object_is_and_its_layer():
+    """Imported names like "3dm object 441" tell nobody anything; what it
+    is and where it lives do."""
     from blackbyrd3d.ui.object_chooser import chooser_rows
     scene = Scene()
     box = scene.add(g.make_box((0, 0, 0), 1, 1, 1), name="Lid")
+    layer = scene.layers.get(box.layer_id).name
 
     row, = chooser_rows(scene, [box.id])
 
-    assert (row.obj_id, row.name, row.kind) == (box.id, "Lid", "Solid")
+    assert (row.obj_id, row.name, row.kind) == (box.id, "Solid", layer)
 
 
 def test_a_row_carries_the_colour_the_object_is_drawn_in():
@@ -213,7 +216,7 @@ def test_the_rows_keep_the_order_they_were_given():
 
     rows = chooser_rows(scene, [b.id, a.id])
 
-    assert [r.name for r in rows] == ["B", "A"]
+    assert [r.obj_id for r in rows] == [b.id, a.id]
 
 
 # --- when it opens, and when it stays out of the way ------------------------
@@ -255,6 +258,8 @@ def test_a_quick_click_never_gets_that_far(view):
     from PySide6.QtCore import QEvent, QPointF, Qt
     from PySide6.QtGui import QMouseEvent
     _stack(view.scene, 3)
+    # in the top view a stack is asked about on any click
+    view.camera.projection = "perspective"
     _press(view, *_centre(view))
     assert view._hold_timer.isActive()
 
