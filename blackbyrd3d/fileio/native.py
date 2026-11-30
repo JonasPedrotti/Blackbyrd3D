@@ -17,11 +17,12 @@ import json
 from ..core import geometry, tessellate, user_text, view_settings
 from ..utils.units import convert, converted_note, rescale
 from ..core.layers import (DEFAULT_CUT_LINE_WIDTH, DEFAULT_LAYER_ID,
-                           DEFAULT_SCREEN_WIDTH, Layer, section_fill_dict)
+                           DEFAULT_SCREEN_WIDTH, PRINT_BLACK, Layer,
+                           section_fill_dict)
 
 # The newest version this reader understands. Anything newer is refused
 # with the version it asks for, never a traceback.
-FORMAT_VERSION = 10
+FORMAT_VERSION = 11
 # What a document with none of the version-3 kinds is written as.
 PLAIN_VERSION = 2
 # The Blackbyrd3D release a version-3 file asks its reader to be.
@@ -170,6 +171,7 @@ def _save_scene(scene, path, thumbnail, progress):
                 "lineweight": layer.lineweight,
                 "linetype": layer.linetype,
                 "print_width": layer.print_width,
+                "print_color": list(layer.print_color),
                 "screen_pinned": layer.screen_pinned,
                 "hatch": layer.hatch,
                 "hatch_angle": layer.hatch_angle,
@@ -202,7 +204,7 @@ def _save_scene(scene, path, thumbnail, progress):
     new_shapes.extend(shape for block in scene.block_defs.values()
                       for shape in block["shapes"])
     formatted_notes = any(note.font_family or note.font_style
-                          or note.alignment != "left"
+                          or note.alignment != "left" or note.vertical
                           for lay in scene.layouts for note in lay.notes)
     if formatted_notes or any(isinstance(shape, (PictureShape, TextShape))
                               for shape in new_shapes):
@@ -263,6 +265,17 @@ def _save_scene(scene, path, thumbnail, progress):
            for shape in new_shapes + in_blocks):
         doc["version"] = 10
         doc["requires"] = "0.13.1"
+    # A release before text could stand at its top, middle or bottom fails
+    # on the typography of a text that does; one before print colours opens
+    # a layer with one and drops it without a word.
+    if (any(isinstance(shape, TextShape) and shape.vertical
+            for shape in new_shapes + in_blocks)
+            or any(note.vertical for lay in scene.layouts
+                   for note in lay.notes)
+            or any(tuple(la.print_color) != PRINT_BLACK
+                   for la in scene.layers.all())):
+        doc["version"] = 11
+        doc["requires"] = "0.6.0"
     _write_container(doc, path, thumbnail, blobs)
 
 
@@ -481,6 +494,7 @@ def merge_scene(scene, path: str, notes: list | None = None,
             scene.layers.set_locked(found.id, source.locked)
             scene.layers.set_linetype(found.id, source.linetype)
             scene.layers.set_print_width(found.id, source.print_width)
+            scene.layers.set_print_color(found.id, source.print_color)
             if source.screen_pinned:
                 scene.layers.set_lineweight(found.id, source.lineweight)
             scene.layers.set_hatch(found.id, source.hatch)
@@ -637,6 +651,7 @@ def _restore_widths(layers, layer_id: str, ld: dict):
     the default follows and one somebody changed stays where they put it.
     """
     layers.set_print_width(layer_id, ld.get("print_width", 0.0))
+    layers.set_print_color(layer_id, ld.get("print_color") or PRINT_BLACK)
     lineweight = ld.get("lineweight", DEFAULT_SCREEN_WIDTH)
     pinned = ld.get("screen_pinned")
     if pinned is None:

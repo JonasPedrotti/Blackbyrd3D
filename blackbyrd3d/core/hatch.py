@@ -27,7 +27,7 @@ from OCP.TopoDS import TopoDS_Compound
 from . import geometry, occ
 
 HATCH_TAG = b"SHCH\x01"
-MAX_SEGMENTS = 20000      # past this the spacing is a mistake, not a hatch
+MAX_SEGMENTS = 250000     # past this the spacing is a mistake, not a hatch
 
 
 class HatchShape(TopoDS_Compound):

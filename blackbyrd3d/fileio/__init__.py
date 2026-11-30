@@ -172,6 +172,27 @@ def import_file(scene, path: str, progress=None, *, replace: bool = False,
     return n
 
 
+def _aim_details_at_model(scene, sheets: list):
+    """Move each parallel detail's target along its view onto the model's
+    middle depth. The picture is the same, but a detail stands its viewer
+    a set distance back from its target, and Rhino may keep that target far
+    below the model (Petersbergkirche: 700 m), which put the model behind
+    the viewer."""
+    import numpy as np
+    from ..core.layout import detail_basis
+    details = [det for sheet in sheets for det in sheet.details
+               if not det.perspective]
+    box = scene.bbox() if details else None
+    if box is None:
+        return
+    centre = (np.asarray(box[0], float) + np.asarray(box[1], float)) / 2
+    for det in details:
+        d = detail_basis(det)[0]
+        target = np.asarray(det.target, float)
+        target = target + d * float(np.dot(centre - target, d))
+        det.target = [float(v) for v in target]
+
+
 def _add_sheets(scene, sheets: list, notes: list | None):
     """A file's layout pages added as sheets, each named as it was there
     unless the drawing already has a sheet by that name."""
@@ -262,15 +283,21 @@ def _import_file(scene, path: str, ext: str, report, replace: bool = False,
         pages, cameras = [], {}
         # Opened into an empty drawing, the drawing takes the file's units,
         # as Rhino would open it; added to one, the file is converted.
-        adopt = {} if replace and not scene.all() else None
+        empty = not scene.all()
+        adopt = {} if replace and empty else None
+        table = []
         items = rhino.import_3dm(path, progress=report.part(0.0, 0.95),
                                  units=scene.units, notes=notes, pages=pages,
-                                 cameras=cameras, adopt=adopt)
+                                 cameras=cameras, adopt=adopt,
+                                 layer_table=table)
         if adopt and adopt.get("units") != scene.units:
             scene.units = adopt["units"]
             # the new units' lettering, as a drawing set to them is given
             scene.annot_style_set = None
-        n = _add_items(scene, items, report.part(0.95, 1.0))
+        made = _file_layers(scene, table, empty)
+        n = _add_items(scene, items, report.part(0.95, 1.0), made,
+                       hatches_in_colour=True)
+        _aim_details_at_model(scene, pages)
         _add_sheets(scene, pages, notes)
         if replace:
             # Opened, not imported: the panes look where Rhino's did
@@ -285,16 +312,38 @@ def _import_file(scene, path: str, ext: str, report, replace: bool = False,
     raise ValueError(f"Unsupported import format: {ext}")
 
 
-def _add_items(scene, items: list, adding) -> int:
+def _file_layers(scene, chains: list, empty: bool) -> dict:
+    """Every layer of the file made, empty ones too, as {path: layer id}.
+
+    Into an empty drawing the layers also take the file's order, the
+    drawing's own Default included where the file has one."""
+    made = {}
+    ids = []
+    for chain in chains:
+        layer_id = _layer_for(scene, {"layer_chain": chain}, made)
+        if layer_id is not None:
+            ids.append(layer_id)
+    if empty and ids:
+        scene.layers.set_order(ids)
+        scene.notify("layers")
+    return made
+
+
+def _add_items(scene, items: list, adding, layer_map=None,
+               hatches_in_colour=False) -> int:
     """Put an importer's (name, shape, meta) into the scene, each on its
     layer, made where the file names one this scene lacks.
+
+    `hatches_in_colour` draws each hatch in its own colour or its layer's,
+    as Rhino does, rather than in the drawing's ink, which on a light
+    ground is near black whatever grey the hatch was.
 
     Adding is the last stretch and it is not free. The bar used to stop
     wherever the converter left it and sit there while thousands of
     objects went into the scene, which read as a hang at 98%.
     """
     count = len(items) or 1
-    layer_map = {}
+    layer_map = {} if layer_map is None else layer_map
     for done, (name, shape, meta) in enumerate(items, 1):
         layer_id = _layer_for(scene, meta, layer_map)
         adopt_hatch_pattern(scene, shape)
@@ -303,6 +352,14 @@ def _add_items(scene, items: list, adding) -> int:
         # layer, the way it does in Rhino.
         if meta.get("color"):
             added.color = meta["color"]
+        own = meta.get("print_width")
+        if own is not None and abs(own - meta.get("layer_print_width",
+                                                  own)) > 1e-9:
+            added.print_width = own        # its own pen, not its layer's
+        if hatches_in_colour and added.kind == "hatch":
+            from ..core.layers import HATCH_LAYER_COLOR, hatch_color_token
+            added.hatch_style = {"color": hatch_color_token(meta["color"])
+                                 if meta.get("color") else HATCH_LAYER_COLOR}
         if meta.get("material"):
             added.material = dict(meta["material"])
         if not meta.get("visible", True):
@@ -382,12 +439,16 @@ def _make_layer(scene, rung: dict, parent_id: str | None) -> str:
         existing = scene.layers.create(rung["name"], rung.get("color"),
                                        parent=parent_id)
     if fresh:
+        if rung.get("color") is not None:
+            scene.layers.set_color(existing.id, tuple(rung["color"]))
         if not rung.get("visible", True):
             scene.layers.set_visible(existing.id, False)
         if rung.get("locked"):
             scene.layers.set_locked(existing.id, True)
         if rung.get("print_width"):
             scene.layers.set_print_width(existing.id, rung["print_width"])
+        if rung.get("print_color") is not None:
+            scene.layers.set_print_color(existing.id, rung["print_color"])
     return existing.id
 
 

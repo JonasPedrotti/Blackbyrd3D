@@ -8,6 +8,11 @@
   longer show through it when seen from a distance.
 - **Hidden selection outlines.** A selected object hidden behind something
   shows its edges through in the selection colour.
+- **Rhino layouts as Rhino prints them.** Layout text keeps Rhino's
+  height, font and justification, page objects take their print colour and
+  width, and layers have a print colour. Text can stand at its top, middle
+  or bottom, sheets zoom in much closer, and a click on paper geometry no
+  longer nudges it onto a nearby snap.
 
 ## 0.5.0
 

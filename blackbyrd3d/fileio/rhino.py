@@ -11,7 +11,9 @@ meshes — Rhino re-imports them fine; exact BREP export goes via STEP).
 
 from __future__ import annotations
 
+import base64
 import os
+import struct
 import sys
 import threading
 
@@ -1290,7 +1292,8 @@ def _worth_parallelising(path: str) -> bool:
 
 # What the appearance of one layer amounts to, and all a reader needs to
 # make it: everything in a row bar the working out about the branch.
-_APPEARANCE = ("name", "path", "color", "visible", "locked", "print_width")
+_APPEARANCE = ("name", "path", "color", "visible", "locked", "print_width",
+               "print_color")
 
 
 def read_layers(model) -> dict:
@@ -1328,6 +1331,8 @@ def read_layers(model) -> dict:
             # is a pen that does not plot, neither of which we carry, so both
             # land on our own default of 0.
             "print_width": max(0.0, float(layer.PlotWeight)),
+            # what Rhino prints the layer in, black unless it was set
+            "print_color": tuple(v / 255.0 for v in layer.PlotColor[:3]),
         }
         index_of[str(layer.Id)] = layer.Index
         parent_of[layer.Index] = str(layer.ParentLayerId)
@@ -1350,6 +1355,11 @@ def read_layers(model) -> dict:
         layers[index]["chain"] = tuple(
             {k: layers[i][k] for k in _APPEARANCE} for i in branch)
     return layers
+
+
+def layer_chains(layers: dict) -> list:
+    """Every layer of read_layers as its chain, in the file's order."""
+    return [layers[index]["chain"] for index in sorted(layers)]
 
 
 def read_materials(model) -> dict:
@@ -1382,6 +1392,29 @@ def _clamp(value: float) -> float:
         return min(1.0, max(0.0, float(value)))
     except (TypeError, ValueError):
         return 0.0
+
+
+def _plot_pen(attrs, layer: dict, color, parent: dict | None) -> tuple:
+    """(print colour, print width in mm) an object plots with in Rhino."""
+    layer_color = layer.get("print_color", (0.0, 0.0, 0.0))
+    layer_width = layer.get("print_width", 0.0)
+    source = str(attrs.PlotColorSource).rsplit(".", 1)[-1]
+    if source == "PlotColorFromObject":
+        plot_color = tuple(v / 255.0 for v in attrs.PlotColor[:3])
+    elif source == "PlotColorFromDisplay":
+        plot_color = tuple(color or layer.get("color") or layer_color)
+    elif source == "PlotColorFromParent" and parent is not None:
+        plot_color = parent.get("print_color", layer_color)
+    else:
+        plot_color = layer_color
+    source = str(attrs.PlotWeightSource).rsplit(".", 1)[-1]
+    if source == "PlotWeightFromObject":
+        plot_width = max(0.0, float(attrs.PlotWeight))
+    elif source == "PlotWeightFromParent" and parent is not None:
+        plot_width = parent.get("print_width", layer_width)
+    else:
+        plot_width = layer_width
+    return tuple(float(v) for v in plot_color), float(plot_width)
 
 
 def object_appearance(attrs, layers: dict, materials: dict,
@@ -1424,7 +1457,11 @@ def object_appearance(attrs, layers: dict, materials: dict,
     if parent is not None:
         visible = visible and parent.get("visible", True)
 
+    plot_color, plot_width = _plot_pen(attrs, layer, color, parent)
     return {"layer": layer.get("name"), "layer_color": layer.get("color"),
+            # what it prints with: Rhino resolves these on their own,
+            # from the layer, the object, its display colour or its block
+            "print_color": plot_color, "print_width": plot_width,
             # The branch the layer sits in, so a reader can make the whole
             # of it. Two layers may share a name (#6); only the path says
             # which one an object is on.
@@ -1689,7 +1726,13 @@ def object_to_shapes(geo, report=None, patterns=None, source=None) -> list:
         return hatch_to_shapes(geo, _HATCH_PATTERNS if patterns is None
                                else patterns)
     if isinstance(geo, r3.Text):
-        text = text_to_shape(geo, _TEXT_STYLES)
+        if source is None:
+            styles, override = _TEXT_STYLES, None
+        else:
+            styles = _TEXT_STYLES_BY_FILE.get(_file_key(source[0]),
+                                              _TEXT_STYLES)
+            override = text_overrides(source[0]).get(source[1])
+        text = text_to_shape(geo, styles, override)
         return [text] if text is not None else []
     if isinstance(geo, r3.Point):
         # A point is an object in Rhino and an object here, so it has to
@@ -1909,33 +1952,176 @@ def read_dim_styles(model) -> dict:
     return out
 
 
+def _lettering(style) -> dict:
+    return {
+        "font_family": _font_name(style),
+        "bold": bool(style.Font.Bold),
+        "italic": bool(style.Font.Italic),
+        "mask": bool(style.DrawTextMask),
+        "text_height": float(style.TextHeight),
+    }
+
+
 def read_text_styles(model) -> dict:
     """{style id: how text drawn in it is lettered}: its font, bold and
     italic, and whether it hides what lies behind it."""
     out = {}
     for style in model.DimStyles:
         try:
-            out[str(style.Id)] = {
-                "font_family": _font_name(style),
-                "bold": bool(style.Font.Bold),
-                "italic": bool(style.Font.Italic),
-                "mask": bool(style.DrawTextMask),
-                "text_height": float(style.TextHeight),
-            }
+            out[str(style.Id)] = _lettering(style)
         except Exception:                                       # noqa: BLE001
             continue
     return out
 
 
+# Each by _file_key, read once per file and process: {style id: lettering}
+# and {object index: lettering}. An import converts in other processes
+# and its hidden objects later, so a file's own are kept with it.
+_TEXT_STYLES_BY_FILE: dict = {}
+_TEXT_OVERRIDES: dict = {}
+# openNURBS chunk codes: an object table record, and a class's whole
+# encoding inside one
+_OBJECT_RECORD = 0x20008070
+_OPENNURBS_CLASS = 0x27FFA
+
+
+def text_overrides(path: str) -> dict:
+    """{object index: lettering} for each object carrying a style of its
+    own, as Rhino's Properties panel sets a text's height or font.
+
+    rhino3dm reads such an object as if it used its style unchanged and
+    measures it so too: Petersbergkirche's levels are 0.12 m high in Rhino
+    and came in at the style's 1 m. The override is in the object's record,
+    a whole dimension style, and is handed to rhino3dm to decode."""
+    key = _file_key(path)
+    if key not in _TEXT_OVERRIDES:
+        try:
+            _TEXT_OVERRIDES[key] = _read_text_overrides(path)
+        except (OSError, ValueError, struct.error):
+            _TEXT_OVERRIDES[key] = {}
+    return _TEXT_OVERRIDES[key]
+
+
+def _file_key(path: str) -> tuple:
+    """A file as it is now: saved again in Rhino, it is another file."""
+    try:
+        st = os.stat(path)
+        return (os.path.abspath(path), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (os.path.abspath(path), None, None)
+
+
+def keep_text_styles(path: str, model) -> dict:
+    """The file's text styles, kept for objects converted from it later."""
+    styles = read_text_styles(model)
+    _TEXT_STYLES_BY_FILE[_file_key(path)] = styles
+    return styles
+
+
+def _read_text_overrides(path: str) -> dict:
+    from .rhino_pages import _OBJECT_TABLE, _SHORT
+    template = r3.DimensionStyle().Encode()
+    own = base64.b64decode(template["data"])
+    style_class = own[24:40]
+    out = {}
+    with open(path, "rb") as f:
+        head = f.read(32)
+        if not head.startswith(b"3D Geometry File Format "):
+            return out
+        while True:
+            hdr = f.read(12)
+            if len(hdr) < 12:
+                return out
+            code, value = struct.unpack("<IQ", hdr)
+            if code == _OBJECT_TABLE:
+                break
+            if not code & _SHORT:
+                f.seek(value, 1)
+        end = f.tell() + value
+        index = -1
+        while f.tell() + 12 <= end:
+            code, value = struct.unpack("<IQ", f.read(12))
+            if code & _SHORT:
+                continue
+            if code != _OBJECT_RECORD:
+                f.seek(value, 1)
+                continue
+            index += 1
+            record = f.read(value)
+            at = record.find(style_class)
+            if at < 24 or struct.unpack_from("<I", record, at - 24)[0] \
+                    != _OPENNURBS_CLASS:
+                continue
+            size = struct.unpack_from("<Q", record, at - 20)[0]
+            blob = record[at - 24:at - 12 + size]
+            try:
+                style = r3.DimensionStyle.Decode(dict(
+                    template, data=base64.b64encode(blob).decode()))
+                lettering = _lettering(style)
+            except Exception:                                   # noqa: BLE001
+                continue
+            lettering.update(style_justification(blob))
+            out[index] = lettering
+    return out
+
+
+# openNURBS's ON::TextVerticalAlignment, as text here stands on its origin:
+# Top, MiddleOfTop, BottomOfTop (the first baseline, how text here was
+# set before there was a choice), Middle, MiddleOfBottom, Bottom and
+# BottomOfBoundingBox
+_RHINO_VERTICAL = ("top", "middle", None, "middle", "middle", "bottom",
+                   "bottom")
+# ON::TextHorizontalAlignment: Left, Center, Right and Auto
+_RHINO_HORIZONTAL = ("left", "center", "right", "left")
+# where openNURBS writes them in a Rhino 7 style: after a 0x02 0x0B, 166
+# bytes from its end, the vertical 72 bytes on and the horizontal 4 more.
+# Petersbergkirche's title block bears it out: Februar 2026 hangs from its
+# origin (0, Top), its label stands on its own (5, Bottom) and the Comune's
+# name ends at the paper's right (2, Right).
+_JUSTIFIED_AT = 166
+_VERTICAL_AT, _HORIZONTAL_AT = 72, 76
+
+
+def style_justification(blob: bytes) -> dict:
+    """{"vertical", "alignment"} of text in an encoded dimension style,
+    empty when they cannot be read: rhino3dm does not offer them, and
+    anything but the layout seen is not trusted."""
+    at = len(blob) - _JUSTIFIED_AT
+    if at < 0 or blob[at:at + 2] != b"":
+        return {}
+    vertical, horizontal = blob[at + _VERTICAL_AT], blob[at + _HORIZONTAL_AT]
+    if vertical >= len(_RHINO_VERTICAL)             or horizontal >= len(_RHINO_HORIZONTAL):
+        return {}
+    return {"vertical": _RHINO_VERTICAL[vertical],
+            "alignment": _RHINO_HORIZONTAL[horizontal]}
+
+
+def rtf_font_family(rich: str) -> str:
+    """The font the first letter of Rhino's rich text is set in, "" when
+    it names none. Not simply the first in the font table: Rhino lists
+    the style's font there and sets the text itself in another."""
+    import re
+    fonts = dict(re.findall(r"\{\\f(\d+)[^ ;]*\s+([^;}]+);\}", rich))
+    body = re.sub(r"\{\\fonttbl(?:\{[^}]*\}|[^{}])*\}", "", rich, count=1)
+    current = re.search(r"\\deff(\d+)", rich)
+    current = current.group(1) if current else None
+    for word, number, letter in re.findall(
+            r"\\([a-z]+)(-?\d*) ?|([^\\{}\s])", body):
+        if word == "f":
+            current = number
+        elif letter:
+            break
+    return fonts.get(current, "").strip()
+
+
 def _font_style(family: str, bold: bool, italic: bool) -> str:
     """The installed style of `family` nearest bold and italic, "" for the
     family's own when it has none of them."""
-    from PySide6.QtGui import QFontDatabase, QGuiApplication
+    from PySide6.QtGui import QFontDatabase
+    from ..core.text import ensure_font_app
     # Without an application Qt aborts the process, which in a parallel
     # import worker left the pool waiting on it forever.
-    if QGuiApplication.instance() is None:
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        _font_style._app = QGuiApplication([])
+    ensure_font_app()
     styles = QFontDatabase.styles(family)
     want = ("Bold Italic" if bold and italic else "Bold" if bold
             else "Italic" if italic else "Regular")
@@ -1946,33 +2132,51 @@ def _font_style(family: str, bold: bool, italic: bool) -> str:
     return ""
 
 
-def text_to_shape(geo, styles: dict):
+def text_to_shape(geo, styles: dict, override: dict | None = None):
     """A Rhino text object as editable text, or None.
 
     rhino3dm gives what the text says, its plane and its style, but not its
-    height or justification, which Rhino keeps as overrides out of reach.
-    What it does give is where the lettering is: the text is set in its font
-    here, scaled to Rhino's width and moved onto Rhino's box, on its plane."""
+    justification, nor the height or font the object sets for itself, which
+    `override` brings (text_overrides). What it does give is where the
+    lettering is, measured in the style: the text is set in its font here,
+    at the object's own height or else scaled to Rhino's width, and moved
+    onto Rhino's box, on its plane."""
     import re
     from ..core.text_object import TextShape
     said = str(geo.PlainText or "").replace("\r\n", "\n").replace("\r", "\n")
     if not said.strip():
         return None
-    style = styles.get(str(geo.DimensionStyleId), {})
+    base = styles.get(str(geo.DimensionStyleId), {})
+    style = {**base, **(override or {})}
     rich = str(geo.RichText or "")
     slash = re.escape(chr(92))                 # an RTF control word's mark
 
     def control(word):
         return re.search(slash + word + r"1?(?=[\s{}]|" + slash + ")", rich)
 
-    named = re.search(r"fonttbl\W*f\d+\s*([^;}]+);", rich)
-    family = (named.group(1).strip() if named else "") or style.get(
-        "font_family", "sans")
+    family = rtf_font_family(rich) or style.get("font_family", "sans")
     bold = style.get("bold", False) or bool(control("b"))
     italic = style.get("italic", False) or bool(control("i"))
     alignment = ("center" if control("qc") else "right" if control("qr")
                  else "left")
     plane = geo.Plane
+    axes = np.eye(4)
+    for column, v in enumerate((plane.XAxis, plane.YAxis, plane.ZAxis,
+                                plane.Origin)):
+        axes[:3, column] = (v.X, v.Y, v.Z)
+    own = (override or {}).get("text_height", 0.0)
+    if own > 0 and "vertical" in override:
+        # Rhino's own height and how it stands on its origin: set here as
+        # Rhino sets it, with nothing measured in a style it does not use
+        try:
+            text = TextShape(said, own, family,
+                             font_style=_font_style(family, bold, italic),
+                             alignment=override.get("alignment", alignment),
+                             vertical=override["vertical"])
+        except Exception:                                       # noqa: BLE001
+            return None
+        text = geometry.apply_matrix(text, axes)
+        return text.with_background(True) if style.get("mask") else text
     try:
         flat = geo.Duplicate()
         flat.Transform(r3.Transform.PlaneToPlane(plane, r3.Plane.WorldXY()))
@@ -1985,7 +2189,14 @@ def text_to_shape(geo, styles: dict):
         return None
     corners = text._local_box()
     (x0, y0), (x1, y1) = corners[0][:2], corners[2][:2]
-    if hi[0] - lo[0] > 1e-9 and x1 - x0 > 1e-9:
+    measured = base.get("text_height", 0.0)
+    if own > 0 and measured > 0 and hi[0] - lo[0] > 1e-9:
+        # rhino3dm laid it out at the style's height, about the plane's
+        # origin, and the object's own height scales that layout
+        k = own / measured
+        lo, hi = (lo[0] * k, lo[1] * k), (hi[0] * k, hi[1] * k)
+        size = own
+    elif hi[0] - lo[0] > 1e-9 and x1 - x0 > 1e-9:
         size = (hi[0] - lo[0]) / (x1 - x0)
     elif hi[1] - lo[1] > 1e-9 and y1 - y0 > 1e-9:
         size = (hi[1] - lo[1]) / (y1 - y0)
@@ -1999,10 +2210,6 @@ def text_to_shape(geo, styles: dict):
     onto = np.eye(4)
     onto[:3, :3] *= size
     onto[:2, 3] = (lo[0] - x0 * size, lo[1] - y0 * size)
-    axes = np.eye(4)
-    for column, v in enumerate((plane.XAxis, plane.YAxis, plane.ZAxis,
-                                plane.Origin)):
-        axes[:3, column] = (v.X, v.Y, v.Z)
     text = geometry.apply_matrix(text, axes @ onto)
     if style.get("mask"):
         text = text.with_background(True)
@@ -2302,6 +2509,8 @@ class PendingFile:
                 self._model = r3.File3dm.Read(self.path)
                 if self._model is None:
                     return None
+                if _file_key(self.path) not in _TEXT_STYLES_BY_FILE:
+                    keep_text_styles(self.path, self._model)
             geo = self._model.Objects[index].Geometry
             self._owed -= 1
             if self._owed <= 0:
@@ -2316,7 +2525,7 @@ def _put_off(geo, patterns, path: str, index: int) -> list:
     if isinstance(geo, r3.Mesh):
         from .rhino_mesh_records import mesh_arrays_at
         return [_r3_mesh_to_shape(geo, arrays=mesh_arrays_at(path, index))]
-    return object_to_shapes(geo, patterns=patterns)
+    return object_to_shapes(geo, patterns=patterns, source=(path, index))
 
 
 def _deferred_from_file(pending: PendingFile, index: int, kind: str):
@@ -2474,9 +2683,13 @@ def in_units(items: list, file_units: str | None, units: str,
 
 def import_3dm(path: str, progress=None, units: str = "mm",
                notes: list | None = None, pages: list | None = None,
-               cameras: dict | None = None, adopt: dict | None = None
+               cameras: dict | None = None, adopt: dict | None = None,
+               layer_table: list | None = None
                ) -> list[tuple[str, object, dict]]:
     """Returns [(name, shape, {layer, color})], scaled into `units`.
+
+    `layer_table`, when given, hears every layer of the file as its chain
+    (see read_layers), in the file's order, empty ones too.
 
     A shape is either geometry or, for an object the file keeps out of
     sight, a `DeferredShape` that will convert it if anything asks.
@@ -2488,7 +2701,7 @@ def import_3dm(path: str, progress=None, units: str = "mm",
         try:
             return fresh_groups(import_3dm_parallel(
                 path, report, units=units, notes=notes, pages=pages,
-                cameras=cameras, adopt=adopt))
+                cameras=cameras, adopt=adopt, layer_table=layer_table))
         except Cancelled:
             raise
         except Exception as exc:                                # noqa: BLE001
@@ -2504,12 +2717,14 @@ def import_3dm(path: str, progress=None, units: str = "mm",
     global _HATCH_PATTERNS, _DIM_STYLES, _TEXT_STYLES, _CLIPPING, _GROUPS
     _HATCH_PATTERNS = patterns = read_hatch_patterns(path)
     _DIM_STYLES = read_dim_styles(model)
-    _TEXT_STYLES = read_text_styles(model)
+    _TEXT_STYLES = keep_text_styles(path, model)
     _CLIPPING = read_clipping_planes(model, path)
     _GROUPS = read_groups(model)
     _IMAGES.clear()
 
     layers = read_layers(model)
+    if layer_table is not None:
+        layer_table.extend(layer_chains(layers))
     materials = read_materials(model)
     blocks = read_blocks(model)
     units = adopted_units(model.Settings.ModelUnitSystem.name, units, adopt)
@@ -2640,6 +2855,7 @@ def export_3dm(scene, path: str, only_ids: list | None = None,
         rl.Locked = bool(scene.layers.is_locked(layer.id))
         rl.SetPersistentLocking(bool(layer.locked))
         rl.PlotWeight = float(layer.print_width)   # mm; 0 = device default
+        rl.PlotColor = (*(int(round(c * 255)) for c in layer.print_color), 255)
         if layer.parent in layer_guid:
             rl.ParentLayerId = layer_guid[layer.parent]
         idx = model.Layers.Add(rl)

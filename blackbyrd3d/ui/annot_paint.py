@@ -75,7 +75,8 @@ def draw_note(painter, to_dev, k, note, scene=None):
     if note.font_family:
         from ..core.text import text_path
         path = text_path(note.text, height, note.font_family,
-                         font_style=note.font_style, alignment=note.alignment)
+                         font_style=note.font_style, alignment=note.alignment,
+                         vertical=note.vertical)
         x, y = to_dev(note.x, note.y)
         # The glyph path and device coordinates both point down from the
         # baseline; the paper mapper supplies the baseline's device position.

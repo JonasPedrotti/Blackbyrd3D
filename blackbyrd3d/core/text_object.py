@@ -28,22 +28,24 @@ class TextShape(TopoDS_Compound):
 
     def __init__(self, text: str, height: float, font_family: str = "sans", *,
                  font_style: str = "", alignment: str = "left",
-                 origin=(0., 0., 0.)):
+                 vertical: str | None = None, origin=(0., 0., 0.)):
         from .text import glyph_layout, text_curves
 
         frame = np.eye(4)
         frame[:3, 3] = origin
         curves = text_curves(text, height, font_family,
-                             font_style=font_style, alignment=alignment)
+                             font_style=font_style, alignment=alignment,
+                             vertical=vertical)
         brep = geometry.apply_matrix(geometry.make_compound(curves), frame)
         self._initialize(text, height, font_family, font_style, alignment,
-                         frame, brep)
+                         frame, brep, vertical=vertical)
         self._glyphs = glyph_layout(text, font_family, font_style=font_style,
-                                    alignment=alignment)
+                                    alignment=alignment, vertical=vertical)
         self._glyphs_match = True
 
     def _initialize(self, text, height, font_family, font_style, alignment,
-                    frame, brep, background=False, margin=DEFAULT_MARGIN):
+                    frame, brep, background=False, margin=DEFAULT_MARGIN,
+                    vertical=None):
         super().__init__()
         self.TShape(brep.TShape())
         self.Location(brep.Location())
@@ -53,6 +55,7 @@ class TextShape(TopoDS_Compound):
         self._font_family = str(font_family)
         self._font_style = str(font_style)
         self._alignment = str(alignment)
+        self._vertical = None if vertical is None else str(vertical)
         self._frame = tuple(tuple(float(v) for v in row) for row in frame)
         self._brep = brep
         self._background = bool(background)
@@ -98,6 +101,12 @@ class TextShape(TopoDS_Compound):
     @property
     def alignment(self):
         return self._alignment
+
+    @property
+    def vertical(self):
+        """"top", "middle" or "bottom" of the lines on the origin, or None
+        for text from before there was a choice (see text.VERTICALS)."""
+        return self._vertical
 
     @property
     def background(self) -> bool:
@@ -146,7 +155,7 @@ class TextShape(TopoDS_Compound):
     def _typography(self):
         return dict(text=self.text, height=self.height,
                     font_family=self.font_family, font_style=self.font_style,
-                    alignment=self.alignment)
+                    alignment=self.alignment, vertical=self.vertical)
 
     def edited(self, **typography):
         """Rebuild lettering at its current placement, preserving prior states."""
@@ -162,7 +171,8 @@ class TextShape(TopoDS_Compound):
         result = self._from_geometry(values, self._frame, brep, self._look())
         result._glyphs = glyph_layout(
             values["text"], values["font_family"],
-            font_style=values["font_style"], alignment=values["alignment"])
+            font_style=values["font_style"], alignment=values["alignment"],
+            vertical=values["vertical"])
         result._glyphs_match = True
         return result
 
@@ -225,7 +235,8 @@ class TextShape(TopoDS_Compound):
             try:
                 self._glyphs = glyph_layout(
                     self._text, self._font_family,
-                    font_style=self._font_style, alignment=self._alignment)
+                    font_style=self._font_style, alignment=self._alignment,
+                    vertical=self._vertical)
             except Exception:                              # noqa: BLE001
                 self._glyphs = None
         if self._glyphs is None or self._glyphs_match is False:
@@ -355,7 +366,11 @@ class TextShape(TopoDS_Compound):
         return self._fill
 
     def to_bytes(self):
-        header = json.dumps(dict(typography=self._typography(), frame=self._frame,
+        typography = self._typography()
+        if typography["vertical"] is None:
+            # what a release from before the choice can still read
+            del typography["vertical"]
+        header = json.dumps(dict(typography=typography, frame=self._frame,
                                  look=self._look()),
                             ensure_ascii=False).encode("utf-8")
         return (TEXT_TAG + struct.pack("<I", len(header)) + header

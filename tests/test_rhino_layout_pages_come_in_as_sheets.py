@@ -78,14 +78,17 @@ def test_its_text_leaders_linework_hatch_and_dimension_come_with_it():
     (note,) = sheet.notes
     assert note.text == "Hello World"
     assert (note.x, note.y) == pytest.approx((155.0, 25.0), abs=0.01)
+    assert (note.alignment, note.vertical) == ("left", "bottom"),         "a style that does not say stands it where Rhino puts new text"
     assert sorted(ld.text for ld in sheet.leaders) == \
         ["Breps", "Curves", "Meshes", "Points"]
     breps = next(ld for ld in sheet.leaders if ld.text == "Breps")
     assert breps.points[0] == pytest.approx([140.76, 81.9], abs=0.01), \
         "the arrow at Rhino's first point"
     assert len(sheet.objects) == 2, "the border line and the title box"
-    red = next(o for o in sheet.objects if o.color is not None)
-    assert red.color == pytest.approx((1.0, 0.0, 0.0))
+    # shown as Rhino prints them, not as it displays them: the red title
+    # box prints in its layer's print colour, black
+    assert all(o.color == pytest.approx((0.0, 0.0, 0.0))
+               for o in sheet.objects)
     (hatch,) = sheet.hatches
     xs, ys = zip(*hatch.points)
     assert (min(xs), min(ys), max(xs), max(ys)) == \
@@ -172,3 +175,52 @@ def test_a_title_block_s_fields_are_filled_in():
     unknown = '%<Date("yyyy")>% %<DocumentText("_Missing")>%'
     assert fill_fields(unknown, "P", doc) == unknown, \
         "what cannot be worked out is left as written"
+
+
+def test_a_note_comes_in_at_the_height_rhino_gave_it(monkeypatch):
+    """Petersbergkirche's title block: 1.25 mm to 2.5 mm in Rhino's
+    Properties over a style of 1 mm, all of it read at the style's 1 mm."""
+    import rhino3dm as r3
+    model = r3.File3dm.Read(PAGED)
+    index = next(i for i, o in enumerate(model.Objects)
+                 if isinstance(o.Geometry, r3.Text)
+                 and rhino.on_a_page(o.Attributes))
+    own = {"text_height": 2.5, "font_family": "Arial", "bold": False,
+           "italic": False, "mask": False, "vertical": "bottom"}
+    monkeypatch.setattr(rhino, "text_overrides", lambda path: {index: own})
+    (sheet,) = _pages()
+    (note,) = sheet.notes
+    assert note.height == pytest.approx(2.5)
+    assert note.vertical == "bottom"
+    assert (note.x, note.y) == pytest.approx((155.0, 25.0), abs=0.01), \
+        "stood on Rhino's own origin"
+
+
+def test_a_note_is_justified_as_rhino_justifies_it(monkeypatch):
+    """Petersbergkirche's Comune ends at the paper's right edge and its
+    date hangs from its origin, as Rhino's Properties set them."""
+    import rhino3dm as r3
+    model = r3.File3dm.Read(PAGED)
+    index = next(i for i, o in enumerate(model.Objects)
+                 if isinstance(o.Geometry, r3.Text)
+                 and rhino.on_a_page(o.Attributes))
+    own = {"text_height": 2.5, "font_family": "Arial", "bold": False,
+           "italic": False, "mask": False, "vertical": "top",
+           "alignment": "right"}
+    monkeypatch.setattr(rhino, "text_overrides", lambda path: {index: own})
+    (sheet,) = _pages()
+    (note,) = sheet.notes
+    assert (note.alignment, note.vertical) == ("right", "top")
+    assert (note.x, note.y) == pytest.approx((155.0, 25.0), abs=0.01)
+
+
+def test_page_objects_print_in_rhino_s_print_colour_and_width():
+    import rhino3dm as r3
+    from blackbyrd3d.fileio.rhino_pages import read_pages
+    model = r3.File3dm.Read(PAGED)
+    layer = model.Layers[0]
+    layer.PlotWeight = 0.5
+    layer.PlotColor = (0, 0, 255, 255)
+    (sheet,) = read_pages(model)
+    assert [(o.color, o.lineweight) for o in sheet.objects] ==         [((0.0, 0.0, 1.0), 0.5)] * 2
+    assert sheet.hatches[0].color == [0.0, 0.0, 1.0]

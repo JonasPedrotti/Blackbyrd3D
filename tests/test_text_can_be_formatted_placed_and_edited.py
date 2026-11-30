@@ -79,6 +79,12 @@ def _properties_content(window):
 
 
 def _choose(combo, value):
+    from blackbyrd3d.ui.text_editor import TextAlignment
+    if isinstance(combo, TextAlignment):
+        from PySide6.QtWidgets import QToolButton
+        combo.findChild(QToolButton, f"text_align_{value}").click()
+        QApplication.processEvents()
+        return
     index = next((i for i in range(combo.count())
                   if str(combo.itemData(i)).lower() == value.lower() or
                   combo.itemText(i).lower() == value.lower()), -1)
@@ -126,7 +132,9 @@ def _configure_live(window, values, *, in_properties=False):
     assert height.minimum() > 0, "Text height must stay positive"
     height.setValue(values["height"])
     QApplication.processEvents()
-    _choose(_control(window, QComboBox, "text_alignment"), values["alignment"])
+    from blackbyrd3d.ui.text_editor import TextAlignment
+    _choose(_control(window, TextAlignment, "text_alignment"),
+            values["alignment"])
 
 
 def _forbid_modal(monkeypatch):

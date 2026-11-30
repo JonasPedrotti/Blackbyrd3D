@@ -322,11 +322,11 @@ class Scene:
             self._batch_depth -= 1
             if not self._batch_depth and self._batched_kinds:
                 kinds, self._batched_kinds = self._batched_kinds, set()
-                if "all" in kinds:
-                    self._fire("all")       # already reaches everyone
-                else:
-                    for kind in sorted(kinds):
-                        self._fire(kind)
+                # each listener once, however many of its kinds changed
+                for fn, wants in list(self._listeners):
+                    if wants is None or "all" in kinds \
+                            or any(kind in wants for kind in kinds):
+                        fn()
 
     def notify(self, kind: str = "all"):
         self.revision += 1
@@ -654,6 +654,11 @@ class Scene:
 
     def color_of(self, obj: SceneObject) -> tuple[float, float, float]:
         return obj.color or self.layers.get(obj.layer_id).color
+
+    def print_color_of(self, obj: SceneObject) -> tuple[float, float, float]:
+        """The colour a plot draws this object in: its layer's print
+        colour, black unless the layer was given another."""
+        return self.layers.get(obj.layer_id).print_color
 
     def print_width_of(self, obj: SceneObject) -> float:
         """The pen width, in mm, a plot draws this object with.

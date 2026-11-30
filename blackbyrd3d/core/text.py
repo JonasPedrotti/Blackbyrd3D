@@ -3,21 +3,38 @@
 from __future__ import annotations
 
 import functools
+import sys
 import threading
 
 from .text_object import TextShape
+
+
+def headless_platform() -> str:
+    """The Qt platform for a process without windows. Qt's offscreen
+    platform finds no fonts on Windows and sets every letter as a blank
+    box, so there the native one is used, which needs no window either."""
+    return "windows" if sys.platform == "win32" else "offscreen"
+
+
+def ensure_font_app():
+    """A Qt application to read fonts with, started headless when the
+    process has none, as an import helper or a script does."""
+    from PySide6.QtGui import QGuiApplication
+    app = QGuiApplication.instance()
+    if app is None:
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", headless_platform())
+        app = ensure_font_app._app = QGuiApplication([])
+    return app
 
 
 @functools.cache
 def _metrics(font_family: str):
     """`font_family`'s metrics at 2048 pixels, enough that rounding them is
     far below anything drawn."""
-    from PySide6.QtGui import QFont, QFontMetricsF, QGuiApplication
+    from PySide6.QtGui import QFont, QFontMetricsF
 
-    if QGuiApplication.instance() is None:      # headless/scripting use
-        import os
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        _metrics._app = QGuiApplication([])
+    ensure_font_app()
     font = QFont(font_family)
     font.setPixelSize(2048)
     return QFontMetricsF(font)
@@ -36,12 +53,9 @@ def text_advance(text: str, font_family: str = "sans") -> float:
 
 
 def _font(font_family: str, bold: bool, font_style: str):
-    from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication
+    from PySide6.QtGui import QFont, QFontDatabase
 
-    if QGuiApplication.instance() is None:      # headless/scripting use
-        import os
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        text_path._app = QGuiApplication([])
+    ensure_font_app()
     if font_style:
         font = QFontDatabase.font(font_family, font_style, 12)
     else:
@@ -52,10 +66,27 @@ def _font(font_family: str, bold: bool, font_style: str):
     return font
 
 
+# How a text's lines stand on its origin: the top of the first line's
+# capitals, halfway between that and the last baseline, or the last
+# baseline. None is how text was set before there was a choice, the first
+# baseline on the origin, kept so that nothing saved then moves.
+VERTICALS = ("top", "middle", "bottom")
+
+
+def _first_baseline(vertical, rows: int, metrics) -> float:
+    """How far below the origin the first baseline sits, in the font's
+    pixels."""
+    cap = metrics.capHeight()
+    drop = (rows - 1) * metrics.lineSpacing()
+    return {None: 0.0, "top": cap, "middle": (cap - drop) / 2,
+            "bottom": -drop}[vertical]
+
+
 def text_path(text: str, height: float, font_family: str = "sans",
               bold: bool = False, *, font_style: str = "",
-              alignment: str = "left"):
-    """Font outlines in model units, with the first baseline at the origin.
+              alignment: str = "left", vertical: str | None = None):
+    """Font outlines in model units, stood on the origin as `vertical`
+    says (VERTICALS), the first baseline on it for None.
 
     The returned Qt path uses downward-positive Y. Each line aligns its font
     advance to the origin, and ``height`` is the font's capital-letter height.
@@ -71,6 +102,8 @@ def text_path(text: str, height: float, font_family: str = "sans",
         raise geometry.GeometryError("Text height must be positive and finite")
     if alignment not in ("left", "center", "right"):
         raise geometry.GeometryError("Text alignment must be left, center or right")
+    if vertical is not None and vertical not in VERTICALS:
+        raise geometry.GeometryError("Text must stand at its top, middle or bottom")
     font = _font(font_family, bold, font_style)
     metrics = QFontMetricsF(font)
     cap_height = metrics.capHeight()
@@ -80,9 +113,10 @@ def text_path(text: str, height: float, font_family: str = "sans",
     path = QPainterPath()
     factor = {"left": 0.0, "center": 0.5, "right": 1.0}[alignment]
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    first = _first_baseline(vertical, len(lines), metrics)
     for row, line in enumerate(lines):
         path.addText(-factor * metrics.horizontalAdvance(line),
-                     row * metrics.lineSpacing(), font, line)
+                     first + row * metrics.lineSpacing(), font, line)
     if path.isEmpty():
         raise geometry.GeometryError("Font produced no outlines")
     scale = float(height) / cap_height
@@ -91,16 +125,18 @@ def text_path(text: str, height: float, font_family: str = "sans",
 
 def text_curves(text: str, height: float, font_family: str = "sans",
                 bold: bool = False, *, font_style: str = "",
-                alignment: str = "left") -> list:
+                alignment: str = "left", vertical: str | None = None) -> list:
     """Closed line/Bezier glyph contours on XY, preserving separate counters.
 
-    The first baseline is at the origin, positive Y points up, and subsequent
-    lines extend down. ``height`` specifies the font's capital-letter height.
+    The lines stand on the origin as `vertical` says (see text_path),
+    positive Y points up, and subsequent lines extend down. ``height``
+    specifies the font's capital-letter height.
     """
     from . import geometry
 
     path = text_path(text, height, font_family, bold,
-                     font_style=font_style, alignment=alignment)
+                     font_style=font_style, alignment=alignment,
+                     vertical=vertical)
     curves = _wires(_elements(path))
     if not curves:
         raise geometry.GeometryError("No text outlines produced")
@@ -181,7 +217,8 @@ GLYPH_DEFLECTION = 4.0
 
 
 def glyph_layout(text: str, font_family: str = "sans", bold: bool = False, *,
-                 font_style: str = "", alignment: str = "left"):
+                 font_style: str = "", alignment: str = "left",
+                 vertical: str | None = None):
     """(cap height, placements) for `text` as `text_path` sets it, before
     scaling: each placement is (glyph key, x, y), the glyph's origin in
     the font's pixels with Y down. None when the glyphs would not add up
@@ -192,15 +229,17 @@ def glyph_layout(text: str, font_family: str = "sans", bold: bool = False, *,
     font = _font(font_family, bold, font_style)
     metrics = QFontMetricsF(font)
     factor = {"left": 0.0, "center": 0.5, "right": 1.0}.get(alignment)
-    if factor is None or metrics.capHeight() <= 0:
+    if factor is None or metrics.capHeight() <= 0 \
+            or (vertical is not None and vertical not in VERTICALS):
         return None
     reference = QPainterPath()
     placements = []
     ink = QRectF()
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    first = _first_baseline(vertical, len(lines), metrics)
     for row, line in enumerate(lines):
         x0 = -factor * metrics.horizontalAdvance(line)
-        y0 = row * metrics.lineSpacing()
+        y0 = first + row * metrics.lineSpacing()
         reference.addText(x0, y0, font, line)
         layout = QTextLayout(line, font)
         layout.beginLayout()

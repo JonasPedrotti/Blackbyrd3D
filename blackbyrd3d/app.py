@@ -1491,6 +1491,18 @@ class MainWindow(QMainWindow):
             return
         self.processor.run(text)
 
+    def _leave_details(self) -> bool:
+        """Step out of the detail a sheet pane is inside, if one is: what
+        Escape gives up once nothing in it is picked any more."""
+        left = False
+        for vp in self.all_viewports():
+            lv = vp.layout_view
+            if vp.space != "model" and lv.entered_detail is not None:
+                lv.leave_detail()
+                vp.update()
+                left = True
+        return left
+
     def _cancel(self):
         self._pending_import_paths.clear()
         relocating = [vp.gumball for vp in self.all_viewports()
@@ -1518,6 +1530,8 @@ class MainWindow(QMainWindow):
         elif self.properties.subjects() == ["objects", "sheets"] \
                 and self.properties.shown() == "sheets":
             self.sheets_panel.clear_picked()       # the same, for a sheet
+        elif not self.selection.ids and self._leave_details():
+            pass
         else:
             self.selection.clear()
         for vp in self.all_viewports():

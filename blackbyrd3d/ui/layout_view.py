@@ -15,7 +15,7 @@ from PySide6.QtGui import (QColor, QFont, QPainter, QPainterPath, QPen,
                            QPolygonF)
 
 from ..core import hlr, linetype
-from ..core.layers import screen_width_for
+from ..core.layout import PLOT_HATCH_MM, PLOT_HIDDEN_MM, PLOT_LINE_MM
 from ..core.snaps import SNAP_RADIUS_PX
 from ..utils.math3d import look_at, ortho, perspective
 from . import section_caps as _caps
@@ -23,7 +23,6 @@ from . import theme
 
 PAPER_COLOR = (0.94, 0.94, 0.92, 1.0)
 PAPER_SHADOW = (0.05, 0.05, 0.06, 0.5)
-MARGIN_COLOR = (0.55, 0.55, 0.58, 0.8)
 BORDER_COLOR = (0.25, 0.28, 0.32, 1.0)
 BORDER_ACTIVE = (0.85, 0.64, 0.25, 1.0)
 LINE_VISIBLE = (0.10, 0.10, 0.12, 1.0)
@@ -33,6 +32,13 @@ CUT_OUTLINE = (0.05, 0.05, 0.07, 1.0)     # the line round a cut face, in ink
 DIM_COLOR = (0.20, 0.30, 0.55, 1.0)
 POINT_MARK_PX = 4.0                     # half a point's cross, on screen
 ZOOM_PAD = 1.05                         # air around what a zoom was asked for
+# How close the paper can be looked at, in pixels a millimetre: a 1:200
+# plan's 12 cm level mark is 0.6 mm on it, and at the old 100 it stopped
+# at the size of a thumbnail. A detail draws only what is on screen, so
+# zooming in costs nothing past it.
+MIN_PX_PER_MM, MAX_PX_PER_MM = 0.05, 2000.0
+# how far a press must go, in screen pixels, to drag; the model's own
+DRAG_SLOP_PX = 4
 # The modes that draw the model itself rather than a hidden-line pass over
 # it. Named, because anything that wants what the hidden-line pass worked
 # out has to skip the same details, or it makes the pass happen anyway.
@@ -70,14 +76,17 @@ def point_marks(points, size: float) -> np.ndarray:
     return np.asarray(segs, float).reshape(-1, 2, 3)
 
 
-def sheet_line_width(print_mm: float, default: float) -> float:
-    """The pixels a line on a sheet is drawn with: its print width the way
-    a layer's is on screen, or `default` for one left to the printer."""
-    return screen_width_for(print_mm) if print_mm > 0 else default
+def sheet_line_px(print_mm: float, default_mm: float,
+                  px_per_mm: float) -> float:
+    """The pixels a line on a sheet is drawn with: the millimetres it
+    plots at, at the zoom the sheet is seen at, so the sheet on screen is
+    the plot it prints as (see core.layout.plot_mm)."""
+    from ..core.layout import plot_mm
+    return plot_mm(print_mm, default_mm) * px_per_mm
 
 
 def hlr_visible_segments(by_obj, to_paper, is_picked,
-                         picked_ink=None) -> list:
+                         picked_ink=None, ink_of=None) -> list:
     """A detail's visible line work as (ink, segments), in the order to draw.
 
     `by_obj` is what the hidden-line pass carried out: one (object id,
@@ -93,10 +102,16 @@ def hlr_visible_segments(by_obj, to_paper, is_picked,
     """
     from ..core import linetype as _lt
 
-    plain, gold = [], []
+    plain: dict = {}
+    gold: list = []
     for oid, name, polys in by_obj:
         pattern = _lt.pattern_for(name)
-        into = gold if oid is not None and is_picked(oid) else plain
+        if oid is not None and is_picked(oid):
+            into = gold
+        else:
+            ink = (ink_of(oid) if ink_of is not None and oid is not None
+                   else LINE_VISIBLE)
+            into = plain.setdefault(ink, [])
         for poly in polys:
             p = to_paper(poly[:, :2])
             if len(p) < 2:
@@ -108,11 +123,24 @@ def hlr_visible_segments(by_obj, to_paper, is_picked,
             else:
                 into.append(np.stack([p[:-1], p[1:]], axis=1))
     out = []
-    for segs, ink in ((plain, LINE_VISIBLE),
-                      (gold, picked_ink or (*theme.SELECTION_COLOR, 1.0))):
+    for segs, ink in [*((segs, ink) for ink, segs in plain.items()),
+                      (gold, picked_ink or (*theme.SELECTION_COLOR, 1.0))]:
         if segs:
             out.append((ink, np.concatenate(segs).astype(np.float32)))
     return out
+
+
+def detail_crop(px, py, pw, ph, vx, vy, vw, vh) -> np.ndarray:
+    """The matrix that takes a detail's projection, made for its whole
+    rectangle (px, py, pw, ph), to the part of it (vx, vy, vw, vh) a
+    viewport is given, all in device pixels: what lands in that part fills
+    the viewport at the same size it would have had."""
+    x0, x1 = 2 * (vx - px) / pw - 1, 2 * (vx + vw - px) / pw - 1
+    y0, y1 = 2 * (vy - py) / ph - 1, 2 * (vy + vh - py) / ph - 1
+    return np.array([[2 / (x1 - x0), 0, 0, -(x1 + x0) / (x1 - x0)],
+                     [0, 2 / (y1 - y0), 0, -(y1 + y0) / (y1 - y0)],
+                     [0, 0, 1, 0],
+                     [0, 0, 0, 1]], float)
 
 
 def detail_direction(detail) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -248,6 +276,7 @@ class LayoutView:
         self._press_corner: tuple | None = None
         self._drag_last: tuple | None = None
         self._drag_moved = False
+        self._press_at: tuple | None = None      # screen px of the press
         self._drag_checkpoint: str | None = None
         self._fitted_for: str | None = None
         self._hlr_cache: dict = {}
@@ -317,7 +346,8 @@ class LayoutView:
         rw = max(abs(x1 - x0), 1e-3)
         rh = max(abs(y1 - y0), 1e-3)
         self.px_per_mm = float(np.clip(min(w / (rw * ZOOM_PAD),
-                                           h / (rh * ZOOM_PAD)), 0.05, 100))
+                                           h / (rh * ZOOM_PAD)),
+                                           MIN_PX_PER_MM, MAX_PX_PER_MM))
         self.pan = np.array([(x0 + x1) / 2, (y0 + y1) / 2])
         lay = self.layout
         if lay is not None and self.vp.isVisible():
@@ -505,9 +535,6 @@ class LayoutView:
         # paper sheet + shadow
         self._fill_rect(mvp, 3, -3, lay.paper_w, lay.paper_h, PAPER_SHADOW)
         self._fill_rect(mvp, 0, 0, lay.paper_w, lay.paper_h, PAPER_COLOR)
-        m = lay.margin
-        self._stroke_rect(mvp, m, m, lay.paper_w - 2 * m,
-                          lay.paper_h - 2 * m, MARGIN_COLOR, dashed=True)
 
         for detail in lay.details:
             self._paint_detail(lay, detail, mvp)
@@ -655,14 +682,26 @@ class LayoutView:
         py = int((vp.height() - max(y0, y1)) * ratio)
         pw = max(int(abs(x1 - x0) * ratio), 1)
         ph = max(int(abs(y0 - y1) * ratio), 1)
+        # Only the part of the detail on screen is drawn, through a
+        # projection cut down to it. A detail zoomed into is far wider than
+        # the pane, past what GL lets a viewport be (16384 pixels on many
+        # cards), and a viewport cut short there drew the model squeezed
+        # and shifted: zooming in further only moved the picture.
+        sw, sh = int(vp.width() * ratio), int(vp.height() * ratio)
+        vx0, vy0 = max(px, 0), max(py, 0)
+        vx1, vy1 = min(px + pw, sw), min(py + ph, sh)
+        if vx1 <= vx0 or vy1 <= vy0:
+            return
+        vw, vh = vx1 - vx0, vy1 - vy0
         GL.glEnable(GL.GL_SCISSOR_TEST)
-        GL.glScissor(px, py, pw, ph)
-        GL.glViewport(px, py, pw, ph)
+        GL.glScissor(vx0, vy0, vw, vh)
+        GL.glViewport(vx0, vy0, vw, vh)
         GL.glClearColor(0.98, 0.98, 0.97, 1.0)
         GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
         proj, view = self.detail_matrices(detail, pw, ph)
+        proj = detail_crop(px, py, pw, ph, vx0, vy0, vw, vh) @ proj
         mvp64 = proj @ view
-        with vp._into_detail(pw / ratio, ph / ratio, ratio,
+        with vp._into_detail(vw / ratio, vh / ratio, ratio,
                              None if detail.perspective
                              else detail.scale_denom,
                              self.px_per_mm, detail.id):
@@ -844,7 +883,8 @@ class LayoutView:
             segs_h = [s for s in segs_h if len(s)]
             if segs_h:
                 allh = np.concatenate(segs_h)
-                self._draw_segs(paper_mvp, allh, LINE_HIDDEN, 1.0)
+                self._draw_segs(paper_mvp, allh, LINE_HIDDEN,
+                                PLOT_HIDDEN_MM * self.px_per_mm)
         # Visible edges, in the inks they take: a hidden-line detail has no
         # faces to tint, so ink is the only way it can show what is picked.
         picked = self.vp.selection.is_selected
@@ -858,11 +898,21 @@ class LayoutView:
             obj = scene.get(entry[0]) if entry[0] is not None else None
             mm = scene.print_width_of(obj) if obj is not None else 0.0
             by_width.setdefault(mm, []).append(entry)
+        def print_ink(oid):
+            # a sheet shows what it prints; black stays the near-black
+            # the sheet has always drawn
+            obj = scene.get(oid)
+            if obj is None:
+                return LINE_VISIBLE
+            rgb = tuple(scene.print_color_of(obj))
+            return LINE_VISIBLE if rgb == (0.0, 0.0, 0.0) else (*rgb, 1.0)
+
         for mm, entries in by_width.items():
             for ink, segs in hlr_visible_segments(entries, to_paper, picked,
-                                                  held):
+                                                  held, print_ink):
                 self._draw_segs(paper_mvp, segs, ink,
-                                sheet_line_width(mm, 1.6))
+                                sheet_line_px(mm, PLOT_LINE_MM,
+                                              self.px_per_mm))
         # section-cut faces: each hatched and outlined the way whatever it
         # was cut from says
         regions = data.get("cut") or []
@@ -877,7 +927,8 @@ class LayoutView:
                 self._draw_segs(paper_mvp, np.asarray(
                     [[[a[0], a[1], 0], [b[0], b[1], 0]] for a, b in segs],
                     np.float32),
-                    HATCH_INK if color is None else (*color, 1.0), 1.0)
+                    HATCH_INK if color is None else (*color, 1.0),
+                    PLOT_HATCH_MM * self.px_per_mm)
             for color, width_mm, rings in outlines:
                 outline = []
                 for loop in rings:
@@ -886,7 +937,7 @@ class LayoutView:
                                       np.float32)
                     outline.append(np.stack([ring[:-1], ring[1:]], axis=1))
                 self._draw_segs(paper_mvp, np.concatenate(outline),
-                                _cut_ink(color), screen_width_for(width_mm))
+                                _cut_ink(color), width_mm * self.px_per_mm)
             picked = self._picked_cuts(data, cx, cy, s)
             if picked:
                 gold = (*theme.SELECTION_COLOR, 1.0)
@@ -1001,7 +1052,8 @@ class LayoutView:
             painter.setBrush(Qt.BrushStyle.NoBrush)
             for color, segs in lines:
                 painter.setPen(QPen(QColor.fromRgbF(
-                    *(HATCH_INK[:3] if color is None else color[:3])), 1.0))
+                    *(HATCH_INK[:3] if color is None else color[:3])),
+                    PLOT_HATCH_MM * self.px_per_mm))
                 for a, b in segs:
                     painter.drawLine(QPointF(*self.paper_to_screen(*a)),
                                      QPointF(*self.paper_to_screen(*b)))
@@ -1013,7 +1065,7 @@ class LayoutView:
                          for x, y in ring]))
                     path.closeSubpath()
                 painter.setPen(QPen(QColor.fromRgbF(*_cut_ink(color)[:3]),
-                                    screen_width_for(width_mm)))
+                                    width_mm * self.px_per_mm))
                 painter.drawPath(path)
             picked = self._picked_cuts(
                 data, detail.x + detail.w / 2, detail.y + detail.h / 2,
@@ -1043,11 +1095,13 @@ class LayoutView:
                        for ring in region if len(ring) >= 3)
         return out
 
-    def hatch_looks(self, data, key="hatches") -> list:
+    def hatch_looks(self, data, key="hatches", printing=False) -> list:
         """(colour, background, solid) for each of a detail's hatches,
         aligned with its `hatches` (or `texts`), as the scene says now; a
         hatch that has gone draws in ink on nothing. Text is a solid one in
-        ink, and its background a solid one in paper white."""
+        ink, and its background a solid one in paper white. `printing`
+        draws every hatch and text in its layer's print colour, as a sheet
+        and its plot show them."""
         from ..core.text_object import TextShape
         scene = self.vp.scene
         out = []
@@ -1059,10 +1113,13 @@ class LayoutView:
             if obj is None:
                 out.append((None, None, False, 0.0))
                 continue
+            ink = scene.print_color_of(obj) if printing else None
             if isinstance(obj.shape, TextShape):
-                out.append((None, None, True, scene.print_width_of(obj)))
+                out.append((ink, None, True, scene.print_width_of(obj)))
                 continue
             color, ground = scene.hatch_look_of(obj)
+            if printing:
+                color = ink         # every hatch as it prints
             out.append((color, ground,
                         bool(getattr(obj.shape, "solid", False)),
                         scene.print_width_of(obj)))
@@ -1074,7 +1131,9 @@ class LayoutView:
         hatches = data.get(key) or []
         if not hatches:
             return
-        floods, lines = detail_hatches(hatches, self.hatch_looks(data, key),
+        floods, lines = detail_hatches(hatches,
+                                       self.hatch_looks(data, key,
+                                                        printing=True),
                                        cx, cy, s, min_dot=self._min_dot(),
                                        snap=self._snap_dot)
         picked = self.vp.selection.is_selected
@@ -1089,7 +1148,7 @@ class LayoutView:
             flat[:, :, :2] = segs
             self._draw_segs(paper_mvp, flat, (
                 *(HATCH_INK[:3] if color is None else color), 1.0),
-                sheet_line_width(width, 1.0))
+                sheet_line_px(width, PLOT_HATCH_MM, self.px_per_mm))
         if gold:
             from ..core.text_object import dotted_frame
             from .viewport import TEXT_FRAME_DOT_GAP_PX, TEXT_FRAME_DOT_PX
@@ -1280,14 +1339,12 @@ class LayoutView:
             self._draw_segs(mvp, np.concatenate(segs), color, width)
 
     def _draw_segs(self, mvp, segs, color, width):
-        vp = self.vp
+        """Segments on the sheet `width` pixels wide, through the smooth
+        line shader: a pen plotted in millimetres grows with the zoom past
+        any width a driver's glLineWidth would stop at."""
         GL.glDisable(GL.GL_DEPTH_TEST)
-        pts = segs.reshape(-1, 3).astype(np.float32)
-        vp._preview.update(pts)
-        vp._set_line_uniforms(mvp.astype(np.float32), color)
-        vp._line_width(width)
-        GL.glBindVertexArray(vp._preview.vao)
-        GL.glDrawArrays(GL.GL_LINES, 0, len(pts))
+        segs = np.asarray(segs, np.float32).reshape(-1, 2, 3)
+        self.vp._draw_thick_segments(segs, mvp, color, width)
         GL.glEnable(GL.GL_DEPTH_TEST)
 
     # ------------------------------------------------------------ interaction
@@ -1303,7 +1360,7 @@ class LayoutView:
         # zoom the paper around the cursor
         before = self.screen_to_paper(sx, sy)
         self.px_per_mm = float(np.clip(self.px_per_mm * (1.1 ** steps),
-                                       0.05, 100))
+                                       MIN_PX_PER_MM, MAX_PX_PER_MM))
         after = self.screen_to_paper(sx, sy)
         self.pan += np.array(before) - np.array(after)
         return True
@@ -1345,9 +1402,11 @@ class LayoutView:
             self.vp.layoutSelectionChanged.emit()
             return hit[1]
         detail = lay.detail_at(px, py)
-        if detail is not None:
+        if detail is not None and detail.id != self.entered_detail:
             self._go_into(detail)
         else:
+            # a second double-click in the detail you are in leaves it, as
+            # one outside it always did
             self._come_out()
         return None
 
@@ -1372,6 +1431,10 @@ class LayoutView:
             return
         self.entered_detail = None
         self.vp.layoutSelectionChanged.emit()
+
+    def leave_detail(self):
+        """Leave the detail you are inside, as Escape does."""
+        self._come_out()
 
     def step_into_detail(self, sx: float, sy: float):
         """Enter the detail under the cursor, and say which one, or None.
@@ -1450,6 +1513,7 @@ class LayoutView:
         lay = self.layout
         if lay is None or self.entered_detail is not None:
             return False
+        self._press_at = (sx, sy)
         px, py = self.screen_to_paper(sx, sy)
         tol = max(7.0 / self.px_per_mm, 0.8)
         self._prune()
@@ -1505,6 +1569,11 @@ class LayoutView:
             return True
         if self._drag is None:
             return False
+        if not self._drag_moved and self._press_at is not None and                 abs(sx - self._press_at[0]) + abs(sy - self._press_at[1])                 <= DRAG_SLOP_PX:
+            # a hand trembling through a click is no drag: snapped, it
+            # jumped what was clicked onto the nearest snap (a frame onto
+            # the paper's edge 2.5 mm off)
+            return True
         mode, corners, picks = self._drag
         self._snaps().leave_out = {obj.id for _kind, obj in picks}
         px, py = self._point_at(sx, sy)
