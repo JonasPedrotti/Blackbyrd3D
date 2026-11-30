@@ -841,7 +841,9 @@ class SnapIndex:
         it is going, but the rest of the shape it was can.
 
         `hidden` says of a point whether something in front of it covers
-        it on screen: what cannot be seen is not snapped to.
+        it on screen: what cannot be seen is not snapped to. The ids in its
+        `seen` attribute are objects whose points snap even when covered,
+        as the selected ones do.
 
         `along` is (base, direction), a line the point is held to: where it
         crosses the edges near the cursor counts as an intersection too."""
@@ -922,6 +924,19 @@ class SnapIndex:
                               np.asarray(pts, float).reshape(-1, 3)])
         kinds = np.concatenate([np.array(head_kinds, object), fixed_kinds,
                                 np.array(kinds, object)])
+        seen = {obj.id for obj in objects
+                if obj.id in getattr(hidden, "seen", ())}
+        spared = []
+
+        def covered(point) -> bool:
+            if not hidden(point):
+                return False
+            if seen and not spared:
+                spared.append({_point_key(p) for obj in objects
+                               if obj.id in seen
+                               for p, _kind in self._points(obj)})
+            return not spared or _point_key(point) not in spared[0]
+
         best = None
         if len(arr):
             scr = camera.project(arr, width, height)
@@ -938,7 +953,7 @@ class SnapIndex:
                 scr[i, 2]))
             for i in ranked:
                 # what is being drawn sits over the model, never behind it
-                if i >= pending and hidden is not None and hidden(arr[i]):
+                if i >= pending and hidden is not None and covered(arr[i]):
                     continue
                 best = (tuple(arr[i]), kinds[i])
                 break
@@ -947,7 +962,7 @@ class SnapIndex:
             # what reaches the cursor: over empty space, which is when this
             # runs, every edge in the drawing was looked at on every move
             near = self._near(close, camera, px, py, width, height,
-                              radius_px, clip, hidden)
+                              radius_px, clip, hidden, seen)
             if near is not None:
                 best = (near, "near")
         return best
@@ -1132,7 +1147,7 @@ class SnapIndex:
         return feet
 
     def _near(self, objects, camera, px, py, width, height, radius_px,
-              clip=(), hidden=None):
+              clip=(), hidden=None, seen=()):
         """Closest point on any curve's tessellation, in screen space.
 
         Not on a mesh: its edges are every triangle of a terrain or a scan,
@@ -1172,11 +1187,16 @@ class SnapIndex:
                 # cursor
                 flat = getattr(camera, "projection", "") == "parallel"
                 w = float(_world_param(t[i], sa[i, 2], sb[i, 2], flat))
-                found.append((d2[i], tuple(a3[i] + (b3[i] - a3[i]) * w)))
-        for _d2, world in sorted(found, key=lambda f: f[0]):
-            if hidden is None or not hidden(world):
+                found.append((d2[i], tuple(a3[i] + (b3[i] - a3[i]) * w),
+                              obj.id in seen))
+        for _d2, world, spared in sorted(found, key=lambda f: f[0]):
+            if spared or hidden is None or not hidden(world):
                 return world
         return None
+
+
+def _point_key(p) -> tuple:
+    return tuple(round(float(c), 6) for c in p)
 
 
 # kept for backward compatibility with existing tests

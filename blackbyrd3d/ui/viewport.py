@@ -6295,9 +6295,13 @@ class Viewport(QOpenGLWidget):
     def snap_hider(self, clip=(), exclude_ids=None):
         """A test of whether a snap point is covered by a face in front of
         it, or None where nothing covers anything: wireframe and ghosted
-        show every edge, so every edge snaps."""
-        return self._cover_test(self._eye(), self._pick_mode(), clip,
-                                exclude_ids)
+        show every edge, so every edge snaps. What is selected snaps even
+        behind another object."""
+        hidden = self._cover_test(self._eye(), self._pick_mode(), clip,
+                                  exclude_ids)
+        if hidden is not None:
+            hidden.seen = set(self.selection.ids)
+        return hidden
 
     def _occluders(self) -> tuple:
         """The objects whose faces hide what lies behind them, with their
