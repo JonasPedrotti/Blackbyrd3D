@@ -12,11 +12,11 @@
 - **Meshtobrep rebuilds real geometry.** A closed mesh becomes a solid,
   flat triangles merge into faces, and holes, countersinks, domes and
   fillets come back as exact cylinders, cones, spheres and tori.
+- **Stacked objects in the top view.** Clicking where objects lie on top
+  of each other opens a list to pick from, also when zoomed in, and each
+  row shows the object's kind and layer.
 - **Snapping to the selection.** What is selected snaps even where
   another object stands in front of it.
-- **Choosing in the top view.** A click on objects lying over each other
-  in the top view asks which one you mean, zoomed in too; the list shows
-  each object's kind and layer.
 
 ## 0.6.0
 
