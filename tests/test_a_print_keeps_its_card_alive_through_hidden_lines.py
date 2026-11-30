@@ -22,6 +22,13 @@ def _ask():
     return hlr.hlr_project_safe([_box()], (0, 0, 0), (1, 1, 1), (1, -1, 0))
 
 
+@pytest.fixture(autouse=True)
+def worker():
+    """Only the helper process is waited on; without one there is no wait."""
+    if not hlr._worker._ensure():
+        pytest.skip("no hidden-line worker to wait on here")
+
+
 def test_the_wait_ticks():
     ticks = []
     with hlr.while_waiting(lambda: ticks.append(1)):
