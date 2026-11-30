@@ -4802,7 +4802,7 @@ class Viewport(QOpenGLWidget):
         held = (self._locked_axis()
                 if self.point_mode and self.space == "model" else None)
         guides = (self.snaps.guides if self.point_mode and self.space == "model"
-                  and self.snaps.tracking else [])
+                  else [])
         if (len(pts) == 0 and not markers and snap is None and held is None
                 and not guides):
             return
@@ -5739,7 +5739,7 @@ class Viewport(QOpenGLWidget):
         line is on that end. Returns whether anything changed.
         """
         snaps = self.snaps
-        if not self.point_mode or self.space != "model" or not snaps.tracking:
+        if not self.point_mode or self.space != "model":
             return False
         near = snaps.near_guide(self.camera, px, py, self.width(),
                                 self.height())

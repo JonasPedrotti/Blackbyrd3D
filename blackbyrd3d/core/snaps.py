@@ -628,14 +628,12 @@ class SnapIndex:
         # coordinates. They are here because this index is the one thing
         # every pane shares, and a guide dropped in Top is wanted in Front.
         self.guides: list[tuple] = []
-        self.tracking = True
         if config is not None:
             osnaps = config.get("osnaps", default={}) or {}
             self.enabled = bool(osnaps.get("enabled", True))
             for t in SNAP_TYPES:
                 if t in osnaps:
                     self.types[t] = bool(osnaps[t])
-            self.tracking = bool(config.get("smart_track", default=True))
 
     def projected(self, point):
         """`point` at the Project height when Project is on."""
@@ -961,7 +959,7 @@ class SnapIndex:
         Apart from `find`, because a guide is something you put there for
         this drawing: it answers even with the object snaps switched off.
         """
-        if not self.tracking or not self.guides:
+        if not self.guides:
             return None
         scr = camera.project(np.asarray(self.guides, float), width, height)
         d2 = (scr[:, 0] - px) ** 2 + (scr[:, 1] - py) ** 2
@@ -982,7 +980,7 @@ class SnapIndex:
         guides it lands where the rails cross. Each rail comes back as a
         (guide, point) pair for the viewport to draw.
         """
-        if not self.tracking or not self.guides:
+        if not self.guides:
             return hit, []
         ru, rv, rw = cplane.from_world(cursor)
         coords = [cplane.from_world(g) for g in self.guides]
@@ -1010,7 +1008,7 @@ class SnapIndex:
     def _guide_line_points(self, base_point) -> list:
         """Mid between every two guides, and the foot of the perpendicular
         from `base_point` on the line through them."""
-        if not self.tracking or len(self.guides) < 2:
+        if len(self.guides) < 2:
             return []
         out = []
         pts = [np.asarray(g, float) for g in self.guides]
@@ -1032,7 +1030,7 @@ class SnapIndex:
 
     def guide_line_through(self, point):
         """The pair of guides whose line `point` lies on, or None."""
-        if not self.tracking or len(self.guides) < 2:
+        if len(self.guides) < 2:
             return None
         p = np.asarray(point, float)
         for i in range(len(self.guides)):
@@ -1053,7 +1051,7 @@ class SnapIndex:
         """The point on a line through two guides under the pixel, as
         (point, (a, b)), or None. Every pair of guides makes a line, and
         it runs on past both of them."""
-        if not self.tracking or len(self.guides) < 2:
+        if len(self.guides) < 2:
             return None
         from ..utils.math3d import ray_line_parameter
         origin, direction = camera.ray_through(px, py, width, height)
@@ -1093,7 +1091,7 @@ class SnapIndex:
         however far off the axis it has wandered. The answer is the distance
         along the axis, with the rail as `align` gives them.
         """
-        if not self.tracking or not self.guides:
+        if not self.guides:
             return None, []
         guides = np.asarray(self.guides, float)
         along = (guides - base) @ unit

@@ -80,15 +80,6 @@ def test_no_guide_without_a_point_being_picked():
     assert vp.snaps.guides == []
 
 
-def test_switched_off_the_guides_do_nothing():
-    vp = _viewport()
-    vp.snaps.guides.append((5.0, 3.0, 0.0))
-    vp.snaps.tracking = False
-    px, py = _pixel(vp, (5.0, 3.0, 0.0))
-    assert not np.allclose(vp.world_point_at(px + 6, py - 5), (5.0, 3.0, 0.0))
-    assert not vp.tap_guide(400, 300)
-
-
 def test_guides_and_the_rail_in_use_are_drawn(monkeypatch):
     """Asked of the drawing code, since the tests may have no OpenGL."""
     from blackbyrd3d.ui import viewport as module
@@ -343,15 +334,6 @@ def test_cancelling_the_command_clears_them(window):
     _tap(vp)
     window.processor.cancel()
     assert vp.snaps.guides == []
-
-
-def test_the_bar_switch_clears_them_and_is_remembered(window):
-    vp = window.viewport
-    window.run_command("polyline")
-    _tap(vp)
-    window.osnap_bar._track.setChecked(False)
-    assert vp.snaps.guides == [] and not vp.snaps.tracking
-    assert window.cfg.get("smart_track") is False
 
 
 # -- the lines between guides --
