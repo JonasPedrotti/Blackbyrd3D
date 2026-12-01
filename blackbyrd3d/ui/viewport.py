@@ -2546,7 +2546,7 @@ class Viewport(QOpenGLWidget):
                 self._draw_readout.setVisible(False)
             return
         snap = self._marked_snap() if self._readout_wanted else None
-        snap_name = _SNAP_LABELS.get(snap[1]) if snap is not None else None
+        snap_name = _snap_name(snap) if snap is not None else None
         if not length and ghost is None and frame is None and not snap_name:
             if not self._draw_readout.isHidden():
                 self._draw_readout.setVisible(False)
@@ -8689,6 +8689,16 @@ _SNAP_LABELS = {
     "quad": "Quad", "int": "Int", "appint": "AppInt", "perp": "Perp",
     "track": "Track", "guide": "Guide",
 }
+
+
+def _snap_name(snap) -> str | None:
+    """Every snap that lands on the point, as "Mid, Perp"."""
+    names = []
+    for kind in getattr(snap, "kinds", None) or [snap[1]]:
+        name = _SNAP_LABELS.get(kind)
+        if name and name not in names:
+            names.append(name)
+    return ", ".join(names) or None
 
 
 def _guide_marker(c: np.ndarray, right: np.ndarray, up: np.ndarray,

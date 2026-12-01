@@ -19,6 +19,16 @@ SNAP_TYPES = ("end", "point", "mid", "center", "quad", "int", "appint", "perp",
               "near")
 
 # priority when several candidates fall inside the pick radius
+class SnapHit(tuple):
+    """(point, kind) as before, and `kinds`: every snap that lands on that
+    same point, best first, as a midpoint that is also a perpendicular."""
+
+    def __new__(cls, point, kind, kinds=None):
+        hit = super().__new__(cls, (point, kind))
+        hit.kinds = list(kinds or [kind])
+        return hit
+
+
 _PRIORITY = {"end": 0, "point": 0, "int": 1, "appint": 2, "quad": 3, "mid": 4,
              "center": 5, "perp": 6, "near": 7}
 
@@ -955,7 +965,8 @@ class SnapIndex:
                 # what is being drawn sits over the model, never behind it
                 if i >= pending and hidden is not None and covered(arr[i]):
                     continue
-                best = (tuple(arr[i]), kinds[i])
+                best = SnapHit(tuple(arr[i]), kinds[i],
+                               _kinds_at(arr, kinds, ranked, i))
                 break
 
         if best is None and self.types.get("near"):
@@ -964,7 +975,7 @@ class SnapIndex:
             near = self._near(close, camera, px, py, width, height,
                               radius_px, clip, hidden, seen)
             if near is not None:
-                best = (near, "near")
+                best = SnapHit(near, "near")
         return best
 
     def near_guide(self, camera, px: float, py: float, width: int,
@@ -1203,3 +1214,17 @@ def _point_key(p) -> tuple:
 def snap_points_for(shape) -> list[tuple[tuple, str]]:
     return [(p, k) for p, k in _static_snap_points(shape)
             if k in ("point", "end", "mid", "center")]
+
+
+def _kinds_at(arr, kinds, ranked, best) -> list:
+    """The kinds of every candidate in range that is the same point as
+    the best one, the best's own kind first and the rest by priority."""
+    from .tolerance import tol
+    here = arr[best]
+    same = [i for i in ranked
+            if float(np.linalg.norm(arr[i] - here)) <= tol()]
+    out = [kinds[best]]
+    for i in sorted(same, key=lambda i: _PRIORITY.get(kinds[i], 99)):
+        if kinds[i] not in out:
+            out.append(kinds[i])
+    return out
