@@ -7076,7 +7076,8 @@ class Viewport(QOpenGLWidget):
 
     def pick_subobject(self, px: float, py: float, only: str | None = None):
         """(obj_id, "vertex"|"edge"|"face", index) under the pixel, or None.
-        `only="face"` looks past points and edges to the face."""
+        `only="face"` looks past points and edges to the face, and
+        `only="edge"` past points to an edge, None where a face is nearer."""
         w, h = self.width(), self.height()
         eye = self._eye()
         origin, direction = eye.ray_through(px, py, w, h)
@@ -7085,7 +7086,7 @@ class Viewport(QOpenGLWidget):
                       if self.scene.is_selectable(obj.id)]
         near_cursor = self._pick_candidates(selectable, px - r, py - r,
                                             px + r, py + r, w, h)
-        point = (None if only == "face"
+        point = (None if only in ("face", "edge")
                  else self._pick_point(near_cursor, px, py, w, h))
         if point is not None:
             return point
@@ -7186,7 +7187,7 @@ class Viewport(QOpenGLWidget):
         if best_edge is not None and not seen_at_depth(best_edge_depth):
             best_edge = None
         if best_edge is None:
-            return best_face
+            return None if only == "edge" else best_face
         if best_face is None:
             return best_edge
         # Both are under the cursor, so the nearer one wins. The two are
@@ -7195,7 +7196,7 @@ class Viewport(QOpenGLWidget):
         # the hit point went through the same projection above.
         if best_edge_depth * EDGE_PICK_BIAS <= face_depth:
             return best_edge
-        return best_face
+        return None if only == "edge" else best_face
 
     # ---------------------------------------------------------------- events
 

@@ -140,8 +140,14 @@ class Replayer:
         self._apply_ctx(e)
         v = e["v"]
         if v is not None and "ids" in v:
-            from ..commands.base import SelectReq
-            if isinstance(self.proc.request, SelectReq):
+            from ..commands.base import EdgeReq, SelectReq
+            if isinstance(self.proc.request, EdgeReq):
+                self.selection.set_subobjects(
+                    [s for s in ((self.idmap.get(s[0], s[0]), s[1], s[2])
+                                 for s in e.get("sub", []))
+                     if s[0] in self.scene.objects])
+                self.proc._advance(self._mapped(v["ids"]))
+            elif isinstance(self.proc.request, SelectReq):
                 objs = [self.scene.objects[x]
                         for x in self._mapped(v["ids"])
                         if x in self.scene.objects]

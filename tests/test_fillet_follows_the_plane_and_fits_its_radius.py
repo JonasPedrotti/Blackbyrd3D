@@ -316,7 +316,6 @@ def test_filletedge_variable_law_answers_its_prompts_in_order(env):
     box = scene.add(g.make_box((0, 0, 0), 10, 10, 10))
     sel.toggle_subobject(box.id, "edge", 0)
     proc.run("filletedge")
-    proc.provide_text("No")            # no chain expansion
     proc.provide_text("0:1;1:3")       # the law, straight from text
     proc.provide_text("Smooth")
     assert not proc.busy
@@ -344,7 +343,6 @@ def test_a_picked_edge_that_failed_stays_selected_for_the_next_try(env):
     box = scene.add(g.make_box((0, 0, 0), 10, 10, 10))
     sel.toggle_subobject(box.id, "edge", 0)
     proc.run("filletedge")
-    proc.provide_text("No")
     proc.provide_text("1000")
     # the processor moves result_subobjects into the selection on finish
     assert sel.subobjects == [(box.id, "edge", 0)]

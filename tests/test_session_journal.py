@@ -637,3 +637,24 @@ def test_a_recorder_that_fails_does_not_take_the_command_with_it(rig,
     assert proc.run("box 0,0,0 10,10,0 10") is True
     assert len(scene.all()) == 2
     assert journal.broken is True
+
+
+@pytest.mark.parametrize("command", ["fillet", "chamferedge"])
+def test_clicked_edges_are_journalled_and_replayed(rig, command):
+    """Clicking edges for Fillet or Chamfer stopped the journal: the edge
+    prompt answered with edges where the journal writes object ids."""
+    scene, _sel, _hist, _ctx, proc, journal = rig
+    box = scene.add(g.make_box((0, 0, 0), 10, 10, 10), name="Box")
+    proc.run(command)
+    proc.click_edge(box.id, 0)
+    proc.click_edge(box.id, 3)
+    proc.provide_text("")
+    proc.provide_text("1")
+    assert not proc.busy
+    live = g.volume(scene.get(box.id).shape)
+    assert live < 1000
+    assert journal.failure is None
+    r = _replay(journal)
+    replayed = [o for o in r.scene.all() if o.kind == "solid"]
+    assert len(replayed) == 1
+    assert g.volume(replayed[0].shape) == pytest.approx(live, rel=1e-6)

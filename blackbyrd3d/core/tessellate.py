@@ -427,6 +427,16 @@ def _face_mesh(face) -> tuple | None:
     if reversed_face:
         idx = idx[:, ::-1].copy()
     normals = _smooth_normals(verts, idx)
+    exact = _surface_normals(face, tri, n, loc)
+    if exact is not None:
+        # The surface's own normals: averaged over long thin triangles,
+        # as a variable fillet is meshed, the light comes out blotchy.
+        # Where the surface has none to give, at a pole or a fillet's
+        # vanishing end, the averaged one stays.
+        if float(np.einsum("ij,ij->", exact, normals)) < 0:
+            exact = -exact
+        agree = np.einsum("ij,ij->i", exact, normals) > 0.5
+        normals = np.where(agree[:, None], exact, normals).astype(np.float32)
     # the per-vertex curvature loop is pure Python (~17% of tessellation)
     # and only the curvature display mode reads it — skip unless latched
     if _CURVATURE:
@@ -467,6 +477,34 @@ def _vertex_curvature(face, tri, n: int, reversed_face: bool) -> np.ndarray:
     except Exception:
         pass
     return curv
+
+
+def _surface_normals(face, tri, n: int, loc) -> np.ndarray | None:
+    """Unit normals of the surface itself at the mesh's nodes, or None."""
+    if not tri.HasUVNodes():
+        return None
+    try:
+        from OCP.BRepAdaptor import BRepAdaptor_Surface
+        from OCP.GeomAbs import GeomAbs_SurfaceType
+        if (BRepAdaptor_Surface(face, False).GetType()
+                == GeomAbs_SurfaceType.GeomAbs_Plane):
+            return None                 # averaging a plane is exact already
+        from OCP.BRepLib import BRepLib_ToolTriangulatedShape
+        BRepLib_ToolTriangulatedShape.ComputeNormals_s(face, tri)
+        normal = tri.Normal
+        out = np.array([normal(i).Coord() for i in range(1, n + 1)],
+                       np.float64).reshape(-1, 3)
+    except Exception:                                   # noqa: BLE001
+        return None
+    if not loc.IsIdentity():
+        trsf = loc.Transformation()
+        rot = np.array([[trsf.Value(r, c) for c in range(1, 4)]
+                        for r in range(1, 4)])
+        out = out @ rot.T
+    lens = np.linalg.norm(out, axis=1, keepdims=True)
+    if not np.all(np.isfinite(out)) or np.any(lens < 1e-9):
+        return None
+    return out / lens
 
 
 def _smooth_normals(verts: np.ndarray, tris: np.ndarray) -> np.ndarray:

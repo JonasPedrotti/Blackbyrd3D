@@ -45,7 +45,7 @@ def _echo_largest_fit(ctx, obj, radius, edges=None):
                  f"{best:.3g}.")
 
 
-def _edge_size_req(ctx, objs, prompt, build):
+def _edge_size_req(ctx, objs, prompt, build, base=None):
     """A radius/chamfer distance dragged off the side of what is selected.
 
     `build(size)` returns the shape to ghost. The drag starts on the surface
@@ -54,7 +54,8 @@ def _edge_size_req(ctx, objs, prompt, build):
     from . import dragging
     from .base import PointReq
     side = tuple(ctx.cplane.xdir)
-    base = dragging.edge_point(objs, side)
+    if base is None:
+        base = dragging.edge_point(objs, side)
     read = dragging.distance_from(base)
 
     def _ghost(p):
@@ -87,87 +88,32 @@ def _subobject_edge_map(ctx):
 
 @command("filletedge", aliases=("fe",))
 def cmd_filletedge(ctx, objs=None):
-    """Fillet edges. Ctrl+Shift-click edges first to fillet only those;
-    otherwise fillets every edge of the selected solids."""
+    """Fillet edges: click the edges to round, Enter, then the radius.
+    Edges Ctrl+Shift-picked beforehand are taken as they are, and a solid
+    picked whole has every edge rounded."""
+    # edges held before the command are taken as they are; one clicked
+    # at its prompt (here or Fillet's/Chamfer's own) starts the picking
+    asked = objs is not None
+    if objs is None and not _subobject_edge_map(ctx):
+        objs = yield SelectReq("Select edges to fillet, or solids to "
+                               "round every edge of",
+                               kinds=("solid", "surface"),
+                               want_edge=True)
+        asked = True
     picked = _subobject_edge_map(ctx)
+    if asked and picked:
+        yield from _more_edges(ctx, "fillet")
+        picked = _subobject_edge_map(ctx)
     if picked:
-        held_picks = list(ctx.selection.subobjects)
-        chain = yield OptionReq("Extend picks to smooth chains?",
-                                options=["No", "Yes"], default="No")
-        from .base import TextReq
-        r_text = yield TextReq("Fillet radius (start,end or u:r;u:r for "
-                               "variable)",
-                               default="1")
-        radius = _parse_radius(ctx, r_text)
-        if radius is None:
-            ctx.echo("Could not parse the radius.")
-            return
-        transition = "smooth"
-        if isinstance(radius, list):
-            transition = yield OptionReq(
-                "Straight lines between the radius points?",
-                options=["Smooth", "Straight"], default="Smooth")
-        done = 0
-        succeeded = set()
-        blamed_picks = {}
-        for obj_id, edges in picked.items():
-            obj = ctx.scene.get(obj_id)
-            if chain == "Yes":
-                all_edges = g.edges_of(obj.shape)
-                idx_set = set()
-                for (oid, kind, idx) in ctx.selection.subobjects:
-                    if oid == obj_id and kind == "edge":
-                        idx_set.update(g.edge_chain(obj.shape, idx))
-                span = sorted(idx_set)
-                edges = [all_edges[i] for i in span]
-            else:
-                span = [idx for (oid, kind, idx) in ctx.selection.subobjects
-                        if oid == obj_id and kind == "edge"]
-            try:
-                ctx.scene.replace_shape(
-                    obj_id, g.fillet_edges(obj.shape, radius, edges=edges,
-                                           transition=transition))
-                done += len(edges)
-                succeeded.add(obj_id)
-            except g.GeometryError as exc:
-                ctx.echo(f"{obj.name}: {exc}")
-                _echo_largest_fit(ctx, obj, radius, edges=edges)
-                blamed = getattr(exc, "blamed", None)
-                if blamed:
-                    # the kernel says which chains it choked on: keep
-                    # exactly those edges selected for the next try
-                    blamed_picks[obj_id] = [span[k] for k in blamed
-                                            if 0 <= k < len(span)]
-        ctx.selection.clear()
-        remaining = []
-        seen = set()
-        for s in held_picks:
-            if s[0] in succeeded:
-                continue
-            keep = [(s[0], "edge", i)
-                    for i in blamed_picks.get(s[0], [])]
-            for t in (keep or [s]):
-                if t not in seen:
-                    seen.add(t)
-                    remaining.append(t)
-        ctx.result_subobjects = remaining
-        ctx.echo(f"Filleted {done} edge(s).")
-        if blamed_picks:
-            ctx.echo("The edges the kernel blamed stay selected.")
+        yield from _fillet_picked_edges(ctx, picked)
         return
-    if objs is None:
-        objs = yield SelectReq("Select solids to fillet (Ctrl+Shift-click "
-                               "edges beforehand to fillet specific ones)",
-                               kinds=("solid", "surface"))
-    ctx.echo("Filleting all edges. Ctrl+Shift-click specific edges before "
-             "running Fillet to round only those.")
     read, req = _edge_size_req(
         ctx, objs, "Fillet radius for all edges (click, or type a number)",
         lambda r: g.make_compound(
             [g.fillet_edges(o.shape, r) for o in objs]))
     radius = read((yield req))
     if radius < 1e-9:
-        ctx.echo("Zero radius — nothing filleted.")
+        ctx.echo("Zero radius, nothing filleted.")
         return
     done = 0
     for o in objs:
@@ -177,17 +123,131 @@ def cmd_filletedge(ctx, objs=None):
         except g.GeometryError as exc:
             ctx.echo(f"{o.name}: {exc}")
             _echo_largest_fit(ctx, o, radius)
-            ctx.echo("Try a smaller radius, or Ctrl+Shift-click specific "
-                     "edges before running Fillet again.")
+            ctx.echo("Try a smaller radius, or click only the edges to "
+                     "round.")
     if done:
         ctx.echo(f"Filleted all edges of {done} object(s) at r={radius:g}.")
 
 
+def _last_picked_edge_middle(ctx):
+    """Where a size for picked edges is measured from: on the edge picked
+    last, not off the side of the whole object."""
+    from . import dragging
+    for oid, kind, idx in reversed(ctx.selection.subobjects):
+        obj = ctx.scene.get(oid)
+        if kind != "edge" or obj is None:
+            continue
+        edges = g.edges_of(obj.shape)
+        if 0 <= idx < len(edges):
+            return dragging.curve_middle(edges[idx])
+    return None
+
+
+def _more_edges(ctx, verb: str):
+    """After a click took one edge: click more, Enter when done.
+    SelectChain adds the rest of the chain each picked edge is in."""
+    from .base import EdgeReq
+
+    def select_chain():
+        grown = []
+        for oid, kind, idx in ctx.selection.subobjects:
+            grown.append((oid, kind, idx))
+            obj = ctx.scene.get(oid)
+            if kind == "edge" and obj is not None:
+                grown += [(oid, "edge", i)
+                          for i in g.edge_chain(obj.shape, idx)]
+        ctx.selection.set_subobjects(list(dict.fromkeys(grown)))
+
+    yield EdgeReq(f"Select more edges to {verb}, Enter when done",
+                  actions={"SelectChain": select_chain})
+
+
+def _fillet_picked_edges(ctx, picked):
+    from .base import TextReq
+    held_picks = list(ctx.selection.subobjects)
+
+    def ghost(text):
+        radius = _parse_radius(ctx, text)
+        if radius is None:
+            return None
+        return g.make_compound(
+            [g.fillet_edges(ctx.scene.get(oid).shape, radius, edges=edges)
+             for oid, edges in picked.items()])
+
+    req = TextReq("Fillet radius (start,end or u:r;u:r for variable)",
+                  default="0")
+    req.preview_fn = ghost
+    r_text = yield req
+    radius = _parse_radius(ctx, r_text)
+    if radius is None:
+        ctx.echo("Could not parse the radius.")
+        return
+    if isinstance(radius, (int, float)) and radius <= 0:
+        ctx.echo("Zero radius, nothing filleted.")
+        return
+    transition = "smooth"
+    if isinstance(radius, list):
+        transition = yield OptionReq(
+            "Straight lines between the radius points?",
+            options=["Smooth", "Straight"], default="Smooth")
+    done = 0
+    succeeded = set()
+    blamed_picks = {}
+    for obj_id, edges in picked.items():
+        obj = ctx.scene.get(obj_id)
+        span = [idx for (oid, kind, idx) in ctx.selection.subobjects
+                if oid == obj_id and kind == "edge"]
+        try:
+            ctx.scene.replace_shape(
+                obj_id, g.fillet_edges(obj.shape, radius, edges=edges,
+                                       transition=transition))
+            done += len(edges)
+            succeeded.add(obj_id)
+        except g.GeometryError as exc:
+            ctx.echo(f"{obj.name}: {exc}")
+            _echo_largest_fit(ctx, obj, radius, edges=edges)
+            blamed = getattr(exc, "blamed", None)
+            if blamed:
+                # the kernel says which chains it choked on: keep
+                # exactly those edges selected for the next try
+                blamed_picks[obj_id] = [span[k] for k in blamed
+                                        if 0 <= k < len(span)]
+    ctx.selection.clear()
+    remaining = []
+    seen = set()
+    for s in held_picks:
+        if s[0] in succeeded:
+            continue
+        keep = [(s[0], "edge", i)
+                for i in blamed_picks.get(s[0], [])]
+        for t in (keep or [s]):
+            if t not in seen:
+                seen.add(t)
+                remaining.append(t)
+    ctx.result_subobjects = remaining
+    ctx.echo(f"Filleted {done} edge(s).")
+    if blamed_picks:
+        ctx.echo("The edges the kernel blamed stay selected.")
+
+
 @command("chamferedge", aliases=("che",))
-def cmd_chamferedge(ctx):
-    """Chamfer edges. Ctrl+Shift-click edges first to chamfer only those;
-    otherwise every edge of the selected solids."""
+def cmd_chamferedge(ctx, objs=None):
+    """Chamfer edges: click the edges to bevel, Enter, then the distance.
+    Edges Ctrl+Shift-picked beforehand are taken as they are, and a solid
+    picked whole has every edge bevelled."""
+    # edges held before the command are taken as they are; one clicked
+    # at its prompt (here or Fillet's/Chamfer's own) starts the picking
+    asked = objs is not None
+    if objs is None and not _subobject_edge_map(ctx):
+        objs = yield SelectReq("Select edges to chamfer, or solids to "
+                               "bevel every edge of",
+                               kinds=("solid", "surface"),
+                               want_edge=True)
+        asked = True
     picked = _subobject_edge_map(ctx)
+    if asked and picked:
+        yield from _more_edges(ctx, "chamfer")
+        picked = _subobject_edge_map(ctx)
     if picked:
         chosen = [ctx.scene.get(oid) for oid in picked]
         read, req = _edge_size_req(
@@ -196,10 +256,11 @@ def cmd_chamferedge(ctx):
             lambda d: g.make_compound(
                 [g.fillet_edges(ctx.scene.get(oid).shape, d, edges=edges,
                                 chamfer=True)
-                 for oid, edges in picked.items()]))
+                 for oid, edges in picked.items()]),
+            base=_last_picked_edge_middle(ctx))
         dist = read((yield req))
         if dist < 1e-9:
-            ctx.echo("Zero distance — nothing chamfered.")
+            ctx.echo("Zero distance, nothing chamfered.")
             return
         done = 0
         for obj_id, edges in picked.items():
@@ -214,15 +275,13 @@ def cmd_chamferedge(ctx):
         ctx.selection.clear()
         ctx.echo(f"Chamfered {done} picked edge(s) at {dist:g}.")
         return
-    objs = yield SelectReq("Select solids to chamfer",
-                           kinds=("solid", "surface"))
     read, req = _edge_size_req(
         ctx, objs, "Chamfer distance (click, or type a number)",
         lambda d: g.make_compound(
             [g.fillet_edges(o.shape, d, chamfer=True) for o in objs]))
     dist = read((yield req))
     if dist < 1e-9:
-        ctx.echo("Zero distance — nothing chamfered.")
+        ctx.echo("Zero distance, nothing chamfered.")
         return
     done = 0
     for o in objs:

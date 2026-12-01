@@ -4,6 +4,18 @@
 
 - **Updates on the welcome screen.** A newer release shows as a band on the
   welcome screen; without it, it stays a popup of its own.
+- **Fillet inside a polyline.** Clicking two sides of one rectangle, star
+  or polyline rounds that corner in place. Ported from Serpentine3D.
+- **Chamfer inside a polyline, `chamfercorners`.** Chamfer bevels a corner
+  between two sides of one polyline, previews the typed distance, and has
+  a toolbar button. Ported from Serpentine3D.
+- **Fillet and Chamfer pick edges by clicking.** Click edges of a solid one
+  after another, SelectChain adds their smooth chains, Enter asks for one
+  size. No Ctrl+Shift needed; filletedge and chamferedge work the same.
+- **Straight start,end fillets.** A fillet from one radius to another
+  changes at an even rate instead of in an S.
+- **Smoother shading.** Curved faces are lit by their true normals, so a
+  variable fillet no longer looks blotchy.
 
 ## 0.7.1
 

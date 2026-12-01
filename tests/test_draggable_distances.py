@@ -452,7 +452,9 @@ def test_chamferedge_on_picked_edges_is_dragged_too(env):
     proc.run("chamferedge")
     assert proc.request.number_from is not None, (
         "picking edges first should not cost you the drag")
-    assert proc.preview_for((11, 5, 5)) is not None
+    base, side = proc.request.number_from
+    one_off = tuple(b + s for b, s in zip(base, side))
+    assert proc.preview_for(one_off) is not None
 
 
 def test_contour_spacing_is_dragged_along_the_contour_axis(env):
