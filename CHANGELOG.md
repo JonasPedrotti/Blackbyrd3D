@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
 - **Updates on the welcome screen.** A newer release shows as a band on the
   welcome screen; without it, it stays a popup of its own.
