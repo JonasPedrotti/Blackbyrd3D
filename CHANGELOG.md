@@ -4,6 +4,8 @@
 
 - **Updates on the welcome screen.** A newer release shows as a band on the
   welcome screen; without it, it stays a popup of its own.
+- **Fillet inside a polyline.** Clicking two sides of one rectangle, star
+  or polyline rounds that corner in place. Ported from Serpentine3D.
 
 ## 0.7.1
 

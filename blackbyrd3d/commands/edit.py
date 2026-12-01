@@ -349,9 +349,39 @@ def cmd_fillet(ctx):
                         want_point=True)
     near_b = ctx.pick_points.get(b[0].id)
     if b[0].id == a[0].id:
-        ctx.echo("A curve cannot be filleted with itself.")
+        _fillet_same_curve(ctx, a[0], near_a, near_b)
         return
     _fillet_the_corner(ctx, a[0], b[0], near_a, near_b)
+
+
+def _fillet_same_curve(ctx, obj, near_a, near_b):
+    """Round the corner between two meeting sides of one polyline,
+    rectangle or star, in place."""
+    if near_a is None or near_b is None or len(g.edges_of(obj.shape)) < 2:
+        ctx.echo("A curve cannot be filleted with itself.")
+        return
+    radius = _fillet_radius(ctx)
+    trim = ctx.opt("Trim", "Yes") == "Yes"
+    if radius <= 0:
+        ctx.echo("Radius 0 with Trim=No leaves the curves as they are."
+                 if not trim else
+                 "Radius is 0, that corner is already sharp. Type a radius "
+                 "to round it.")
+        return
+    try:
+        joined, arc = g.fillet_polyline_corner(
+            obj.shape, radius, near_a, near_b, plane=ctx.cplane)
+    except g.GeometryError as exc:
+        ctx.echo(f"{exc}")
+        return
+    if trim:
+        new = ctx.scene.replace_shape(obj.id, joined)
+        ctx.select_result([new])
+        ctx.echo(f"Filleted into {new.name} (r={radius:g}).")
+        return
+    added = ctx.scene.add(arc, layer_id=obj.layer_id)
+    ctx.select_result([added])
+    ctx.echo(f"Fillet arc added (r={radius:g}).")
 
 
 def _fillet_the_corner(ctx, first, second, near_a, near_b):
@@ -370,7 +400,8 @@ def _fillet_the_corner(ctx, first, second, near_a, near_b):
         else:
             ea, arc, eb = g.fillet_curves(first.shape, second.shape, radius,
                                           near_a, plane=ctx.cplane)
-            pieces = [ea, arc, eb]
+            # a curve the radius used all of has nothing left to join
+            pieces = [p for p in (ea, arc, eb) if p is not None]
     except g.GeometryError as exc:
         ctx.echo(f"{exc}")
         return
