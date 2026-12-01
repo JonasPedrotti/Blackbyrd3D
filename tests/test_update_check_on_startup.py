@@ -107,22 +107,54 @@ def test_a_found_release_pops_up_with_download_and_cancel(monkeypatch):
     assert opened == ["https://setup.exe"]
 
 
-def test_the_popup_stays_behind_the_welcome_screen(monkeypatch):
+def _welcome_window(tmp_path):
     win = _Main()
-    raised = []
+    win.cfg = Config(path=str(tmp_path / "settings.json"))
+    win.recent_files = lambda: []
+    return win
 
-    class _Welcome:
-        def isVisible(self):
-            return True
 
-        def raise_(self):
-            raised.append("raise")
+def test_on_the_welcome_screen_the_release_is_a_band(monkeypatch, tmp_path):
+    from PySide6.QtGui import QDesktopServices
+    from PySide6.QtWidgets import QFrame, QLabel
 
-        def activateWindow(self):
-            raised.append("activate")
-    win._welcome = _Welcome()
+    from blackbyrd3d import __version__
+    from blackbyrd3d.ui.welcome import WelcomeScreen
+    opened = []
+    monkeypatch.setattr(QDesktopServices, "openUrl",
+                        staticmethod(lambda url: opened.append(url.toString())))
+    win = _welcome_window(tmp_path)
+    win._welcome = WelcomeScreen(win)
+    win._welcome.show()
+    try:
+        before = win._welcome.height()
+        rel = {"version": "9.9.9", "url": "https://notes",
+               "download": "https://setup.exe"}
+        win._on_update_available(rel)
+        assert getattr(win, "_update_box", None) is None
+        band = win._welcome.findChild(QFrame, "update")
+        assert "Blackbyrd3D 9.9.9 is available" in \
+            band.findChild(QLabel, "newsText").text()
+        assert __version__ in band.findChild(QLabel, "newsText").text()
+        assert win._welcome.height() > before
+        win._on_update_available(rel)
+        assert len(win._welcome.findChildren(QFrame, "update")) == 1
+        assert "Download" in band.link.text()
+        band.link.linkActivated.emit("#")
+        assert opened == ["https://setup.exe"]
+        assert not win._welcome.isVisible()
+    finally:
+        win._welcome.close()
+
+
+def test_without_the_welcome_screen_it_stays_a_popup(tmp_path):
+    from blackbyrd3d.ui.welcome import WelcomeScreen
+    win = _welcome_window(tmp_path)
+    win._welcome = WelcomeScreen(win)
+    win._welcome.close()
     win._on_update_available({"version": "9.9.9", "url": "", "download": ""})
-    assert raised == ["raise", "activate"]
+    assert win._update_box.isVisible()
+    win._update_box.close()
 
 
 def test_installer_applies_a_ticked_task_to_an_existing_file():
