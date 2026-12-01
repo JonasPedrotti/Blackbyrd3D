@@ -1,5 +1,7 @@
 """Solid editing: edge fillets/chamfers, capping, intersection, contours."""
 
+from functools import reduce
+
 from ..core import geometry as g
 from .base import OptionReq, SelectReq, command
 
@@ -479,12 +481,49 @@ def cmd_section(ctx):
 
 @command("booleansplit", aliases=("bsplit",))
 def cmd_booleansplit(ctx):
-    """Split solids with cutters, keeping every piece."""
-    targets = yield SelectReq("Select solids to split", kinds=("solid",))
+    """Split solids with cutters, keeping every piece.
+
+    Closed planar curves and flat surfaces split too, when the cutters are
+    closed curves or flat surfaces on the same plane: the part inside the
+    cutters and the part outside become separate objects. A curve splits
+    into curves, a surface into surfaces.
+    """
+    from ..core import flat_boolean as flat
+    targets = yield SelectReq(
+        "Select solids, flat surfaces or closed curves to split",
+        kinds=("solid", "surface", "compound", "curve"))
     cutters = yield SelectReq("Select cutting objects",
                               allow_preselected=False)
     made = []
     for t in targets:
+        faces = flat.regions_of([t] + cutters)
+        if faces is not None:
+            on_plane = {o.id for o in flat.coplanar([t] + cutters, faces)}
+            tools = [c for c in cutters if c.id in on_plane]
+            if not tools:
+                ctx.echo(f"{t.name}: no cutter on its plane.")
+                continue
+            try:
+                tool = reduce(g.boolean_union, (faces[c.id] for c in tools))
+                as_curves = t.kind == "curve"
+                pieces = (flat.pieces(g.boolean_intersection(faces[t.id],
+                                                             tool), as_curves)
+                          + flat.pieces(g.boolean_difference(faces[t.id],
+                                                             tool), as_curves))
+            except g.GeometryError as exc:
+                ctx.echo(f"{t.name}: {exc}")
+                continue
+            if not pieces:
+                ctx.echo(f"{t.name}: the cutters do not reach it.")
+                continue
+            for p in pieces:
+                made.append(ctx.scene.add(p, layer_id=t.layer_id))
+            ctx.scene.remove(t.id)
+            continue
+        if t.kind != "solid":
+            ctx.echo(f"Skipped {t.name}, a flat object splits with closed "
+                     "curves or flat surfaces on its plane.")
+            continue
         try:
             pieces = g.split_shape(t.shape, [c.shape for c in cutters],
                                    direction=tuple(ctx.cplane.normal))

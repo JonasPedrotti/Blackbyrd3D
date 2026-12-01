@@ -145,7 +145,9 @@ def serp_create_surface(operation: str, curves: list[str],
 def serp_boolean(operation: str, targets: list[str],
                  tools: list[str]) -> str:
     """Boolean operation between solids: 'union', 'difference' (targets
-    minus tools), or 'intersection'. Tools are consumed."""
+    minus tools), or 'intersection'. Closed planar curves and flat
+    surfaces on one plane work too; only curves in gives curves back.
+    Tools are consumed."""
     return _call("boolean", operation=operation, targets=targets,
                  tools=tools)
 
