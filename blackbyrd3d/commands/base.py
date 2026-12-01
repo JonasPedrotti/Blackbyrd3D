@@ -162,6 +162,24 @@ class IntReq(Req):
 
 
 @dataclass
+class EdgeReq(Req):
+    """Edges of solids and surfaces, picked by clicking them: a click on a
+    picked one lets it go again, and Enter takes them. They stay in the
+    selection as sub-objects; the answer is the ids of the objects they
+    are on, which is what a journal can write down.
+
+    `actions` are words that do something to the picks and leave the
+    prompt standing, such as SelectChain: {word: callable()}."""
+    prompt: str
+    choices: dict | None = None
+    actions: dict = field(default_factory=dict)
+
+    @property
+    def extra_options(self) -> tuple:
+        return tuple(self.actions)
+
+
+@dataclass
 class TextReq(Req):
     prompt: str
     default: str | None = None
@@ -263,6 +281,9 @@ class SelectReq(Req):
     # Ask for a face: a plain click takes the face under the cursor, no
     # Ctrl+Shift needed, and its index lands in ctx.pick_faces.
     want_face: bool = False
+    # Ask for an edge: a click on a solid or surface takes the edge under
+    # the cursor, and its index lands in ctx.pick_edges.
+    want_edge: bool = False
     # Leave the answer selected rather than letting go of it: what a
     # transform moves stays lit while you place it.
     keep: bool = False
@@ -397,6 +418,7 @@ class CommandContext:
         self.pick_points: dict = {}
         # object id -> the face index a click picked (see SelectReq.want_face)
         self.pick_faces: dict = {}
+        self.pick_edges: dict = {}
         self.result_subobjects: list = []
         # set by the replay engine: the plane and aim a headless replay
         # answers with, standing in for the viewport that recorded them
@@ -1189,6 +1211,7 @@ class CommandProcessor:
             self._select_buffer = []
             self.ctx.pick_points = {}
             self.ctx.pick_faces = {}
+            self.ctx.pick_edges = {}
             if req.want_face:
                 self.ctx.selection.clear()
             if req.shown and not req.allow_preselected:
@@ -1447,6 +1470,9 @@ class CommandProcessor:
         if isinstance(req, SelectReq):
             self._select_text(text)
             return
+        if isinstance(req, EdgeReq):
+            self._finish_edges(text)
+            return
         ok, result = parse_value(req, text, self.ctx)
         if not ok and not text.strip() and not isinstance(req, TextReq):
             # Enter, Space or a right-click on a prompt with nothing to
@@ -1496,6 +1522,48 @@ class CommandProcessor:
             return
         self.ctx.pick_faces[obj_id] = int(face_index)
         self.click_object(obj_id)
+
+    def click_edge(self, obj_id: str, edge_index: int):
+        """Pick an edge: toggled at an edge prompt, or the object it is on
+        at a selection prompt that wants one."""
+        req = self.request
+        if isinstance(req, EdgeReq):
+            self.ctx.selection.toggle_subobject(obj_id, "edge",
+                                                int(edge_index))
+            self._notify()
+            return
+        if not isinstance(req, SelectReq) or not req.want_edge:
+            return
+        # an edge click means those edges, not the whole objects picked
+        # so far: it ends the picking there
+        self.ctx.pick_edges = {obj_id: int(edge_index)}
+        self._select_buffer = [obj_id]
+        self._show_picks()
+        # held in the selection, the edge goes with the answer, journal
+        # and replay included
+        self.ctx.selection.set_subobjects([(obj_id, "edge", int(edge_index))])
+        self.finish_selection()
+
+    def picked_edges(self) -> list:
+        return [s for s in self.ctx.selection.subobjects if s[1] == "edge"]
+
+    def _finish_edges(self, text: str):
+        word = text.strip().replace(" ", "").lower()
+        action = next((act for w, act in self.request.actions.items()
+                       if word and w.lower().startswith(word)), None)
+        if action is not None:
+            action()
+            self._notify()
+            return
+        if text.strip():
+            self.ctx.echo("Click edges to pick them, Enter when done.")
+            self._notify()
+            return
+        edges = self.picked_edges()
+        if not edges:
+            self.cancel()
+            return
+        self.provide(list(dict.fromkeys(oid for oid, _k, _i in edges)))
 
     def _show_picks(self):
         """Light what is picked so far, and what the prompt keeps shown."""
@@ -1637,6 +1705,10 @@ class CommandProcessor:
         if self.request is None:
             return "Command"
         base = format_prompt(self.request, self.ctx)
+        if isinstance(self.request, EdgeReq):
+            n = len(self.picked_edges())
+            if n:
+                base += f"  [{n} edge(s), Enter to accept]"
         if isinstance(self.request, SelectReq):
             n = len(self._select_buffer)
             if n:

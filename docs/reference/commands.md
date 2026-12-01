@@ -170,7 +170,8 @@ Commands that need a file open a filtered chooser by default. Append
 | Command | Does |
 |---|---|
 | `boundingbox` (`bb`) | Create the world-aligned bounding box of the selection. |
-| `chamfer` | Bevel the corner between two curves with straight cut-offs. |
+| `chamfer` | Bevel the corner between two curves, or inside a polyline, with a straight cut-off, or bevel the edges of a solid clicked one by one. |
+| `chamfercorners` | Bevel every sharp corner of a polyline at once with one distance. |
 | `delete` (`del`, `erase`) | Delete the selected objects, or held control points, faces or curve segments; on a sheet, the picked sheet items. |
 | `dir` | Show which way curves run and which way surfaces face. |
 | `explode` (`x`) | Break objects into their parts: polysurfaces into surfaces, polycurves into segments. |
@@ -278,9 +279,9 @@ Commands that need a file open a filtered chooser by default. Append
 |---|---|
 | `booleansplit` (`bsplit`) | Split solids with cutters, keeping every piece. |
 | `cap` | Close the planar holes of open surfaces to make solids. |
-| `chamferedge` (`che`) | Chamfer edges. Ctrl+Shift-click edges first to chamfer only those; otherwise every edge of the selected solids. |
+| `chamferedge` (`che`) | Chamfer edges: click the edges to bevel, Enter, then the distance. Edges Ctrl+Shift-picked beforehand are taken as they are, and a solid picked whole has every edge bevelled. |
 | `contour` | Section curves through objects at even spacing along Z, X, Y or the CPlane normal. |
-| `filletedge` (`fe`) | Fillet edges. Ctrl+Shift-click edges first to fillet only those; otherwise fillets every edge of the selected solids. |
+| `filletedge` (`fe`) | Fillet edges: click the edges to round, Enter, then the radius. Edges Ctrl+Shift-picked beforehand are taken as they are, and a solid picked whole has every edge rounded. |
 | `intersect` (`int`) | Curves where two surfaces or solids meet. |
 | `mergeallcoplanarfaces` (`mergeallfaces`) | Fuse coplanar neighbouring faces of each selected polysurface. |
 | `pushpull` (`pp`, `moveface`) | SketchUp-style push/pull: click a face, then drag or type how far. Positive pushes the face outward, negative carves inward. |

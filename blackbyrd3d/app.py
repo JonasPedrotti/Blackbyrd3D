@@ -22,8 +22,8 @@ from PySide6.QtWidgets import (
 from . import commands as cmd_pkg
 from . import fileio
 from .commands.base import (
-    CommandContext, CommandProcessor, FileReq, OptionReq, PointReq, SelectReq,
-    TextReq, resolve,
+    CommandContext, CommandProcessor, EdgeReq, FileReq, OptionReq, PointReq,
+    SelectReq, TextReq, resolve,
 )
 from .core.history import History
 from .core.layout import sheet_label
@@ -1247,7 +1247,7 @@ class MainWindow(QMainWindow):
               ("from 3 points", "rectangle 3point"))],
             [("Trim", "trim"), ("Split", "split", ("Split with points", "splitpoints")),
              ("Offset", "offset"),
-             ("Fillet", "fillet")],
+             ("Fillet", "fillet"), ("Chamfer", "chamfer")],
             [("Plane, corner to corner", "plane"),
              ("Plane from 3 points", "plane3pt"),
              ("Surface from 3 or 4 corners", "srfpt")],
@@ -2024,6 +2024,17 @@ class MainWindow(QMainWindow):
                 return
             self.processor.click_face(hit[0], hit[2])
             return
+        if (isinstance(req, EdgeReq)
+                or (isinstance(req, SelectReq) and req.want_edge
+                    and self._has_edges_to_pick(obj_id))):
+            px = getattr(pane, "last_click_px", None)
+            hit = (pane.pick_subobject(*px, only="edge")
+                   if px is not None else None)
+            if hit is None or not self._has_edges_to_pick(hit[0]):
+                self.ctx.echo("Click on an edge.")
+                return
+            self.processor.click_edge(hit[0], hit[2])
+            return
         if isinstance(req, SelectReq):
             at = None
             px = getattr(pane, "last_click_px", None)
@@ -2050,6 +2061,10 @@ class MainWindow(QMainWindow):
                                       if i not in self.selection.ids])
         else:
             self.selection.set(ids)
+
+    def _has_edges_to_pick(self, obj_id) -> bool:
+        obj = self.scene.get(obj_id)
+        return obj is not None and obj.kind in ("solid", "surface")
 
     def _on_empty_clicked(self, modifiers):
         if isinstance(self.processor.request, SelectReq):

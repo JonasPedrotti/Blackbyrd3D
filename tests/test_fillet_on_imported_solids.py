@@ -69,7 +69,7 @@ def test_fillet_rounds_only_the_picked_step_edge(tmp_path, command):
     obj = doc.objects()[0]
     volume = g.volume(obj.shape)
     doc.selection.toggle_subobject(obj.id, "edge", 0)
-    messages = doc.run(command, ["No", "1"])
+    messages = doc.run(command, ["1"])
     result = doc.get(obj.id).shape
     assert "Filleted 1 edge(s)." in messages
     assert g.is_valid(result)
@@ -100,7 +100,7 @@ def test_whole_part_failure_explains_how_to_choose_edges(tmp_path, command):
     volume = g.volume(obj.shape)
     doc.selection.set([obj.id])
     messages = doc.run(command, ["1"])
-    assert "Ctrl+Shift" in messages[-1] and "specific edges" in messages[-1]
+    assert "click only the edges" in messages[-1]
     assert not any("Command failed" in m for m in messages)
     assert g.volume(doc.get(obj.id).shape) == pytest.approx(volume)
 
@@ -132,7 +132,7 @@ def test_partial_success_keeps_only_the_failed_parts_edges(tmp_path):
     small, large = doc.objects()
     doc.selection.toggle_subobject(small.id, "edge", 0)
     doc.selection.toggle_subobject(large.id, "edge", 0)
-    messages = doc.run("fillet", ["No", "2"])
+    messages = doc.run("fillet", ["2"])
     assert "Filleted 1 edge(s)." in messages
     assert g.volume(doc.get(small.id).shape) == pytest.approx(1)
     assert g.volume(doc.get(large.id).shape) < 8000
@@ -145,8 +145,8 @@ def test_a_failed_picked_edge_stays_selected_for_a_smaller_radius(tmp_path,
     doc = Document(str(_step(tmp_path, g.make_box((0, 0, 0), 20, 20, 20))))
     obj = doc.objects()[0]
     doc.selection.toggle_subobject(obj.id, "edge", 0)
-    messages = doc.run(command, ["No", "999"])
+    messages = doc.run(command, ["999"])
     assert not any("Command failed" in m for m in messages)
     assert g.volume(doc.get(obj.id).shape) == pytest.approx(8000)
     assert doc.selection.subobjects == [(obj.id, "edge", 0)]
-    assert "Filleted 1 edge(s)." in doc.run(command, ["No", "1"])
+    assert "Filleted 1 edge(s)." in doc.run(command, ["1"])
