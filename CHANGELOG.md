@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Updates on the welcome screen.** A newer release shows as a band on the
+  welcome screen; without it, it stays a popup of its own.
+
 ## 0.7.1
 
 - **What's new.** The first launch after an update shows the new

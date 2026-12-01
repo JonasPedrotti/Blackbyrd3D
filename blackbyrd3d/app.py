@@ -3665,19 +3665,20 @@ class MainWindow(QMainWindow):
         """Main-thread slot: a newer release was found on launch."""
         from . import __version__
         self._pending_update = rel
+        installs = _can_install_update(rel)
+        # the launch stays one window: on the welcome screen it is a band
+        welcome = getattr(self, "_welcome", None)
+        if welcome is not None and welcome.isVisible():
+            welcome.show_update(rel["version"], __version__, installs,
+                                self._download_update)
+            return
         box = getattr(self, "_update_box", None)
         if box is None:
             from .ui.update_prompt import UpdatePrompt
             box = self._update_box = UpdatePrompt(self)
             box.downloadRequested.connect(self._download_update)
-        box.set_release(rel["version"], __version__,
-                        installs=_can_install_update(rel))
+        box.set_release(rel["version"], __version__, installs=installs)
         box.show()
-        # behind the welcome screen, which is what the launch is about
-        welcome = getattr(self, "_welcome", None)
-        if welcome is not None and welcome.isVisible():
-            welcome.raise_()
-            welcome.activateWindow()
 
     def _download_update(self):
         rel = self._pending_update or {}

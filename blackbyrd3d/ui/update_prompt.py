@@ -9,7 +9,8 @@ from .card_dialog import CardDialog
 
 
 class UpdatePrompt(CardDialog):
-    """Not modal: it waits behind the welcome screen and blocks nothing."""
+    """Not modal, it blocks nothing. Only shown without the welcome screen,
+    which takes the news as a band instead."""
 
     downloadRequested = Signal()
 

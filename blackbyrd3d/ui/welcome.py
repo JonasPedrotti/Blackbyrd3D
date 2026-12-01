@@ -48,7 +48,7 @@ QLabel#cardDetail {{ color: #85868a; font-size: 11px; }}
 QComboBox#units {{ padding: 2px 8px; }}
 QLabel#link {{ color: {theme.ACCENT}; }}
 QCheckBox {{ color: #8d8e93; background: transparent; }}
-QFrame#news {{ background: #27282c; border: 1px solid #3d3e44;
+QFrame#news, QFrame#update {{ background: #27282c; border: 1px solid #3d3e44;
               border-left: 3px solid {theme.ACCENT}; border-radius: 6px; }}
 QLabel#newsText {{ color: #a9aaae; }}
 """
@@ -375,6 +375,52 @@ class WelcomeScreen(CardDialog):
             "All changes ›", lambda: self.win._show_whats_new(notes)),
             0, Qt.AlignmentFlag.AlignVCenter)
         return band
+
+    def show_update(self, version: str, current: str, installs: bool,
+                    act) -> QFrame:
+        """A newer release found while the screen is up, as a band under
+        the header instead of a popup of its own."""
+        import html
+        band = self.findChild(QFrame, "update")
+        if band is None:
+            band = QFrame()
+            band.setObjectName("update")
+            row = QHBoxLayout(band)
+            row.setContentsMargins(12, 8, 12, 8)
+            band.text = QLabel()
+            band.text.setObjectName("newsText")
+            band.text.setWordWrap(True)
+            row.addWidget(band.text, 1)
+            band.link = self._action_link("", lambda: None)
+            row.addWidget(band.link, 0, Qt.AlignmentFlag.AlignVCenter)
+            # under the hidden heading and the header
+            self.column.insertWidget(2, band)
+            band.show()
+        band.text.setText(
+            f"<b style='color:{theme.ACCENT}'>Blackbyrd3D "
+            f"{html.escape(version)} is available.</b> "
+            f"You have version {html.escape(current)}.")
+        label = "Update now ›" if installs else "Download ›"
+        band.link.setText(
+            f'<a style="color:{theme.ACCENT};text-decoration:none" '
+            f'href="#">{label}</a>')
+        band.link.linkActivated.disconnect()
+
+        def go(_u):
+            self.accept()
+            act()
+        band.link.linkActivated.connect(go)
+        self._refit()
+        return band
+
+    def _refit(self):
+        self.setMinimumSize(0, 0)
+        self.setMaximumSize(16777215, 16777215)
+        self.column.activate()
+        self.layout().activate()
+        self.adjustSize()
+        self.setFixedSize(self.size())
+        self._center()
 
     def _action_link(self, text: str, act) -> QLabel:
         lab = QLabel(f'<a style="color:{theme.ACCENT};text-decoration:none" '
