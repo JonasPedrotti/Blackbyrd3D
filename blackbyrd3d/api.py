@@ -344,6 +344,13 @@ class SerpApi:
         t_objs = self._objs(targets)
         tool_objs = self._objs(tools)
         from functools import reduce
+        from .core import flat_boolean as flat
+        faces = flat.regions_of(t_objs + tool_objs)
+        if faces is not None:
+            return self._flat_boolean(operation, t_objs, tool_objs, faces)
+        if any(o.kind == "curve" for o in t_objs + tool_objs):
+            raise ApiError("curves boolean only with closed planar curves "
+                           "and flat surfaces on one plane")
         self.history.checkpoint(f"boolean:{operation}")
         try:
             ops = {"union": g.boolean_union,
@@ -369,6 +376,50 @@ class SerpApi:
             self.scene.remove(o.id)
         new = self.scene.replace_shape(keep.id, result)
         return self._obj_info(new)
+
+    def _flat_boolean(self, operation, t_objs, tool_objs, faces) -> dict:
+        """A boolean of closed planar curves and flat surfaces on one
+        plane. Curves come back as curves, anything with a surface in it
+        as a surface; the difference keeps the first target's kind."""
+        from functools import reduce
+        from .core import flat_boolean as flat
+        objs = t_objs + tool_objs
+        if len(flat.coplanar(objs, faces)) != len(objs):
+            raise ApiError("the curves and surfaces are not on one plane")
+        ops = {"union": g.boolean_union,
+               "difference": g.boolean_difference,
+               "intersection": g.boolean_intersection}
+        if operation not in ops:
+            raise ApiError("operation must be union|difference|intersection")
+        self.history.checkpoint(f"boolean:{operation}")
+        try:
+            if operation == "difference":
+                keep = t_objs[0]
+                as_curves = keep.kind == "curve"
+                result = g.boolean_difference(
+                    faces[keep.id],
+                    reduce(g.boolean_union, (faces[o.id] for o in tool_objs)))
+            else:
+                as_curves = all(o.kind == "curve" for o in objs)
+                keep = next(o for o in objs
+                            if (o.kind == "curve") == as_curves)
+                result = reduce(ops[operation], (faces[o.id] for o in objs))
+            pieces = flat.pieces(result, as_curves)
+        except g.GeometryError as exc:
+            self.history.discard_checkpoint()
+            raise ApiError(str(exc)) from exc
+        if not pieces:
+            self.history.discard_checkpoint()
+            raise ApiError("the boolean leaves nothing")
+        for o in objs:
+            if o.id != keep.id:
+                self.scene.remove(o.id)
+        new = self.scene.replace_shape(keep.id, pieces[0])
+        info = self._obj_info(new)
+        extra = [self.scene.add(p, layer_id=keep.layer_id) for p in pieces[1:]]
+        if info is not None and extra:
+            info["also"] = [o.id for o in extra]
+        return info
 
     # ------------------------------------------------------------- transform
 

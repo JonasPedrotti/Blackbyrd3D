@@ -2,6 +2,7 @@
 
 from functools import reduce
 
+from ..core import flat_boolean as flat
 from ..core import geometry as g
 from .base import CancelCommand, SelectReq, command
 from .regions import coplanar_curves, pick_regions
@@ -35,10 +36,84 @@ def _place(ctx, obj, shape) -> list:
 # cut in place either way, so no copy of it is left standing.
 _DELETE_INPUT = {"DeleteInput": ["No", "Yes"]}
 
+# Closed curves and flat surfaces boolean too, with each other, so a hole
+# can be cut in a plate with a circle without making a surface first.
+_OPERANDS = _SOLIDISH + ("curve",)
+
+
+def _on_one_plane(ctx, objs, faces):
+    """The objects lying on the first one's plane, the rest skipped."""
+    kept = flat.coplanar(objs, faces)
+    ids = {o.id for o in kept}
+    for o in objs:
+        if o.id not in ids:
+            ctx.echo(f"Skipped {o.name}, not on the plane of the others.")
+    return kept
+
+
+def _without_curves(ctx, objs):
+    """A solid boolean has no use for curves: say so and leave them out."""
+    kept = []
+    for o in objs:
+        if o.kind == "curve":
+            ctx.echo(f"Skipped {o.name}, curves only boolean with closed "
+                     "curves and flat surfaces.")
+        else:
+            kept.append(o)
+    return kept
+
+
+def _place_flat(ctx, obj, shape, as_curves: bool) -> list:
+    """A flat result where `obj` was: one surface per separate face, or
+    with `as_curves` one curve per outline, holes included. `obj` is
+    removed when nothing of it is left."""
+    pieces = flat.pieces(shape, as_curves)
+    if not pieces:
+        ctx.scene.remove(obj.id)
+        return []
+    out = [ctx.scene.replace_shape(obj.id, pieces[0])]
+    out.extend(ctx.scene.add(p, layer_id=obj.layer_id) for p in pieces[1:])
+    return out
+
+
+def _flat_fold(ctx, op, objs, faces, verb: str):
+    """Union or intersection of flat objects on one plane, in place of the
+    first. Curves come back as curves, anything with a surface in it as a
+    surface."""
+    objs = _on_one_plane(ctx, objs, faces)
+    if len(objs) < 2:
+        ctx.echo(f"Need 2 or more objects on one plane to {verb}.")
+        raise CancelCommand
+    try:
+        result = reduce(op, (faces[o.id] for o in objs))
+    except g.GeometryError as exc:
+        ctx.echo(f"{exc}")
+        raise CancelCommand
+    if not g.faces_of(result):
+        ctx.echo("The objects do not overlap, nothing to keep.")
+        raise CancelCommand
+    as_curves = all(o.kind == "curve" for o in objs)
+    target = next(o for o in objs if (o.kind == "curve") == as_curves)
+    for o in objs:
+        if o.id != target.id:
+            ctx.scene.remove(o.id)
+    return _place_flat(ctx, target, result, as_curves), len(objs)
+
 
 def _union(ctx, merge: bool):
-    objs = yield SelectReq("Select 2 or more solids to union",
-                           kinds=_SOLIDISH, min_count=2)
+    objs = yield SelectReq(
+        "Select 2 or more solids, surfaces or closed curves to union",
+        kinds=_OPERANDS, min_count=2)
+    faces = flat.regions_of(objs)
+    if faces is not None:
+        made, count = _flat_fold(ctx, g.boolean_union, objs, faces, "union")
+        ctx.select_result(made)
+        ctx.echo(f"Union of {count} objects -> "
+                 f"{', '.join(o.name for o in made)}.")
+        return
+    objs = _without_curves(ctx, objs)
+    if len(objs) < 2:
+        raise CancelCommand
     result = reduce(lambda a, b: g.boolean_union(a, b),
                     (o.shape for o in objs))
     if merge:
@@ -53,31 +128,74 @@ def _union(ctx, merge: bool):
 
 @command("booleanunion", aliases=("union", "bu"))
 def cmd_union(ctx):
-    """Merge two or more solids into one."""
+    """Merge two or more solids into one.
+
+    Closed planar curves and flat surfaces work too, when they lie on one
+    plane: they merge into one outline and the seams between them go.
+    Curves come back as curves; once a surface is among them the result
+    is a surface.
+    """
     yield from _union(ctx, merge=False)
 
 
 @command("booleanunionmerge", aliases=("unionmerge",))
 def cmd_union_merge(ctx):
-    """Boolean union, then MergeAllCoplanarFaces on the result."""
+    """Boolean union, then MergeAllCoplanarFaces on the result.
+
+    Closed planar curves and flat surfaces merge as in BooleanUnion.
+    """
     yield from _union(ctx, merge=True)
 
 
 @command("booleandifference", aliases=("difference", "bd"))
 def cmd_difference(ctx):
     """Subtract solids from solids, in place. DeleteInput=No, the
-    default, keeps what they were cut with; Yes removes it too."""
-    keep = yield SelectReq("Select solids to subtract FROM",
-                           kinds=_SOLIDISH, choices=_DELETE_INPUT)
-    cut = yield SelectReq("Select solids to subtract WITH",
-                          kinds=_SOLIDISH, allow_preselected=False,
-                          choices=_DELETE_INPUT)
+    default, keeps what they were cut with; Yes removes it too.
+
+    Closed planar curves and flat surfaces on one plane can be cut from
+    each other as well, so a circle cuts a hole in a plate or in a closed
+    outline. What is cut keeps its kind: a curve stays a curve, a surface
+    a surface.
+    """
+    keep = yield SelectReq(
+        "Select solids, surfaces or closed curves to subtract FROM",
+        kinds=_OPERANDS, choices=_DELETE_INPUT)
+    cut = yield SelectReq(
+        "Select solids, surfaces or closed curves to subtract WITH",
+        kinds=_OPERANDS, allow_preselected=False, choices=_DELETE_INPUT)
+    keep_ids = {o.id for o in keep}
+    cut = [o for o in cut if o.id not in keep_ids]
+    if not cut:
+        ctx.echo("Nothing left to subtract with.")
+        raise CancelCommand
     delete = ctx.opt("DeleteInput", "No") == "Yes"
-    cut_union = reduce(lambda a, b: g.boolean_union(a, b),
-                       (o.shape for o in cut))
+    faces = flat.regions_of(keep + cut)
     made = []
-    for o in keep:
-        made += _place(ctx, o, g.boolean_difference(o.shape, cut_union))
+    if faces is not None:
+        on_plane = {o.id for o in _on_one_plane(ctx, keep + cut, faces)}
+        keep = [o for o in keep if o.id in on_plane]
+        cut = [o for o in cut if o.id in on_plane]
+        if not keep or not cut:
+            ctx.echo("Nothing to subtract on one plane.")
+            raise CancelCommand
+        try:
+            cut_union = reduce(g.boolean_union, (faces[o.id] for o in cut))
+            for o in keep:
+                made += _place_flat(
+                    ctx, o, g.boolean_difference(faces[o.id], cut_union),
+                    as_curves=o.kind == "curve")
+        except g.GeometryError as exc:
+            ctx.echo(f"{exc}")
+            raise CancelCommand
+    else:
+        keep = _without_curves(ctx, keep)
+        cut = _without_curves(ctx, cut)
+        if not keep or not cut:
+            raise CancelCommand
+        cut_union = reduce(lambda a, b: g.boolean_union(a, b),
+                           (o.shape for o in cut))
+        for o in keep:
+            made += _place(ctx, o, g.boolean_difference(o.shape, cut_union))
     if delete:
         for o in cut:
             ctx.scene.remove(o.id)
@@ -89,9 +207,25 @@ def cmd_difference(ctx):
 
 @command("booleanintersection", aliases=("intersection", "bi"))
 def cmd_intersection(ctx):
-    """Keep only the volume two or more solids share."""
-    objs = yield SelectReq("Select 2 or more solids to intersect",
-                           kinds=_SOLIDISH, min_count=2)
+    """Keep only the volume two or more solids share.
+
+    Closed planar curves and flat surfaces on one plane keep the area
+    they all share. Curves come back as curves; once a surface is among
+    them the result is a surface.
+    """
+    objs = yield SelectReq(
+        "Select 2 or more solids, surfaces or closed curves to intersect",
+        kinds=_OPERANDS, min_count=2)
+    faces = flat.regions_of(objs)
+    if faces is not None:
+        made, _count = _flat_fold(ctx, g.boolean_intersection, objs, faces,
+                                  "intersect")
+        ctx.select_result(made)
+        ctx.echo(f"Intersection -> {', '.join(o.name for o in made)}.")
+        return
+    objs = _without_curves(ctx, objs)
+    if len(objs) < 2:
+        raise CancelCommand
     result = reduce(lambda a, b: g.boolean_intersection(a, b),
                     (o.shape for o in objs))
     for o in objs[1:]:

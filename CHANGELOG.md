@@ -18,6 +18,9 @@
   variable fillet no longer looks blotchy.
 - **Every snap at a point.** The snap readout names all snaps that land on
   the same point, such as "Mid, Perp".
+- **Booleans on curves and flat surfaces.** BooleanUnion, Difference,
+  Intersection and BooleanSplit also take closed planar curves and flat
+  surfaces on one plane; curves come back as curves.
 
 ## 0.7.1
 

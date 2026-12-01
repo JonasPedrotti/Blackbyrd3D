@@ -100,7 +100,9 @@ TOOLS: list[dict] = [
         "name": "boolean",
         "description": (
             "Boolean between solids: 'union', 'difference' (targets minus "
-            "tools) or 'intersection'. Tool objects are consumed."),
+            "tools) or 'intersection'. Closed planar curves and flat "
+            "surfaces on one plane work too; only curves in gives curves "
+            "back. Tool objects are consumed."),
         "input_schema": _s(operation={"type": "string", "enum": [
                                "union", "difference", "intersection"]},
                            targets=_NAMES, tools=_NAMES,
