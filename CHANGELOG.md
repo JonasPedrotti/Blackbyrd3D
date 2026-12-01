@@ -16,6 +16,8 @@
   changes at an even rate instead of in an S.
 - **Smoother shading.** Curved faces are lit by their true normals, so a
   variable fillet no longer looks blotchy.
+- **Every snap at a point.** The snap readout names all snaps that land on
+  the same point, such as "Mid, Perp".
 
 ## 0.7.1
 
