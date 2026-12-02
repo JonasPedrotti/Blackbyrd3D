@@ -40,6 +40,24 @@ def test_preselected_cutters_stay_selected_while_trimming(env):
     assert not proc.busy
 
 
+def test_cutters_stay_selected_once_trim_is_over(env):
+    scene, sel, proc, cutter, other, line = env
+    sel.set([cutter.id, other.id])
+    proc.run("trim")
+    proc.click_object(line.id, at=(8, 0, 0))
+    proc.provide_text("")
+    assert not proc.busy
+    assert set(sel.ids) == {cutter.id, other.id}
+
+
+def test_cutters_stay_selected_when_nothing_was_trimmed(env):
+    _scene, sel, proc, cutter, _other, _line = env
+    sel.set([cutter.id])
+    proc.run("trim")
+    proc.cancel()
+    assert sel.ids == [cutter.id]
+
+
 def test_clicked_cutters_stay_selected_too(env):
     _scene, sel, proc, cutter, _other, _line = env
     proc.run("trim")
@@ -81,3 +99,20 @@ def test_no_gumball_on_the_cutters(window):
     assert not window.viewport.gumball.active()
     window.processor.cancel()
     assert window.viewport.gumball.active(), "back once trim is over"
+
+
+def test_the_part_left_touching_the_cutter_can_be_trimmed_too():
+    scene = Scene()
+    sel = SelectionManager(scene)
+    proc = CommandProcessor(CommandContext(scene, sel, History(scene)))
+    cutter = scene.add(g.make_line((5, -5, 0), (5, 15, 0)))
+    plane = scene.add(g.planar_face(g.make_rectangle(
+        (0, 0, 0), (10, 10, 0))))
+    sel.set([cutter.id])
+    proc.run("trim")
+    proc.click_object(plane.id, at=(2, 5, 0))
+    (rest,) = [o for o in scene.all() if o.id != cutter.id]
+    proc.click_object(rest.id, at=(8, 5, 0))
+    assert [o.id for o in scene.all()] == [cutter.id]
+    proc.provide_text("")
+    assert sel.ids == [cutter.id]
