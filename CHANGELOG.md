@@ -9,6 +9,8 @@
   part that only touches a cutter can still be trimmed away.
 - **Grid crash guard.** A freed vertex array is skipped and logged to
   `crash.log` instead of crashing the driver.
+- **Edge picks just off the face.** A click slightly beside an edge still
+  picks that edge, for untrim and the other edge commands.
 - **Level marks (`level`).** Click points to mark their height, as a plan
   mark or a side mark in elevations; suffix, second line, unit, decimals,
   comma and reference height in Properties. Files with level marks need

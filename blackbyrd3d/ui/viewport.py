@@ -8104,8 +8104,8 @@ class Viewport(QOpenGLWidget):
                 # and the hold do, without having to know about either.
                 self._offer_the_stack(together, pos, mods)
                 return
+            self.last_click_px = (pos.x(), pos.y())
             if hits:
-                self.last_click_px = (pos.x(), pos.y())
                 self.objectClicked.emit(hits[0][1], ev.modifiers())
             else:
                 self.emptyClicked.emit(ev.modifiers())

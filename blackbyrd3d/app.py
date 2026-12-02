@@ -966,7 +966,8 @@ class MainWindow(QMainWindow):
         vp.objectClicked.connect(
             lambda obj_id, mods, pane=vp: self._on_object_clicked(
                 obj_id, mods, pane))
-        vp.emptyClicked.connect(self._on_empty_clicked)
+        vp.emptyClicked.connect(
+            lambda mods, pane=vp: self._on_empty_clicked(mods, pane))
         vp.boxSelected.connect(self._on_box_selected)
         vp.alignRequested.connect(
             lambda how, pane=vp: self._align_in(pane, how))
@@ -2073,8 +2074,20 @@ class MainWindow(QMainWindow):
         obj = self.scene.get(obj_id)
         return obj is not None and obj.kind in ("solid", "surface")
 
-    def _on_empty_clicked(self, modifiers):
-        if isinstance(self.processor.request, SelectReq):
+    def _on_empty_clicked(self, modifiers, pane=None):
+        req = self.processor.request
+        if (isinstance(req, EdgeReq)
+                or (isinstance(req, SelectReq) and req.want_edge)):
+            # just off a face, past its border or in a hole, the click
+            # still reaches the edge it was aimed at
+            px = getattr(pane, "last_click_px", None)
+            hit = (pane.pick_subobject(*px, only="edge",
+                                       kinds=("solid", "surface"))
+                   if px is not None else None)
+            if hit is not None:
+                self._on_object_clicked(hit[0], modifiers, pane)
+                return
+        if isinstance(req, SelectReq):
             return
         additive = bool(modifiers & (Qt.KeyboardModifier.ShiftModifier
                                      | Qt.KeyboardModifier.ControlModifier))
