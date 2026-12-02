@@ -327,7 +327,10 @@ Commands that need a file open a filtered chooser by default. Append
 | `sweep1` (`sweep`) | Sweep a profile curve along one rail. |
 | `sweep2` | Sweep a profile curve along two rails. |
 | `unrollsrf` (`unroll`) | Unroll planar, cylindrical or conical faces flat onto an Unrolled layer. |
-| `untrim` | Remove trims from surfaces: only the holes, or All. |
+| `untrim` | Remove trims: click trim edges and each loop they are on goes, a hole or the outer border. On a polysurface or solid the hole, boss or pocket in the loop is closed. Picked whole, it loses its holes. |
+| `untrimall` | Remove every trim from surfaces, border and holes. |
+| `untrimborder` | Reset the outer border of surfaces, keep the holes. |
+| `untrimholes` (`untrimhole`) | Remove every hole from surfaces, keep the outer border. Polysurfaces and solids get every hole, boss and pocket closed. |
 
 ## Transforms
 

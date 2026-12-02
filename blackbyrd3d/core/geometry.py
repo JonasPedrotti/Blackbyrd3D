@@ -6262,37 +6262,150 @@ def untrim(shape, holes_only: bool = True) -> TopoDS_Shape:
     holes_only keeps the outer boundary and drops interior holes; otherwise
     the face is rebuilt over the surface's natural bounds (infinite
     directions clamped to the current trimmed range)."""
+    return untrim_loops(shape, "holes" if holes_only else "all")
+
+
+def trim_loops(shape) -> tuple:
+    """(outer wire, [inner wires]) of a single face."""
+    from OCP.BRepTools import BRepTools
     faces = faces_of(shape)
     if len(faces) != 1:
         raise GeometryError("Untrim works on a single face")
     face = faces[0]
+    outer = BRepTools.OuterWire_s(face)
+    inner = []
+    exp = TopExp_Explorer(face, occ.WIRE)
+    while exp.More():
+        w = occ.to_wire(exp.Current())
+        if not w.IsSame(outer):
+            inner.append(w)
+        exp.Next()
+    return outer, inner
+
+
+def loops_of_edges(shape, edges) -> list:
+    """The trim loops of a single face that hold any of `edges`."""
+    outer, inner = trim_loops(shape)
+    hit = []
+    for w in [outer] + inner:
+        exp = TopExp_Explorer(w, occ.EDGE)
+        while exp.More():
+            if any(exp.Current().IsSame(e) for e in edges):
+                hit.append(w)
+                break
+            exp.Next()
+    return hit
+
+
+def untrim_loops(shape, mode="holes", loops=()) -> TopoDS_Shape:
+    """Rebuild a single face without some of its trim loops.
+
+    mode "holes" drops every inner loop, "border" only the outer one,
+    "all" both; "picked" drops the wires in `loops`. A dropped outer loop
+    falls back to the surface's natural bounds (infinite directions
+    clamped to the current trimmed range)."""
+    outer, inner = trim_loops(shape)
+    if mode == "picked":
+        drop_outer = any(outer.IsSame(w) for w in loops)
+        keep = [w for w in inner if not any(w.IsSame(x) for x in loops)]
+    else:
+        drop_outer = mode in ("border", "all")
+        keep = inner if mode == "border" else []
+    face = faces_of(shape)[0]
     from OCP.BRep import BRep_Tool
-    from OCP.BRepTools import BRepTools
     surf = BRep_Tool.Surface_s(face)
-    if holes_only:
-        outer = BRepTools.OuterWire_s(face)
+    if not drop_outer:
         mk = BRepBuilderAPI_MakeFace(surf, outer)
-        if not mk.IsDone():
-            raise GeometryError("Untrim failed")
-        return mk.Face()
-    from OCP.BRepAdaptor import BRepAdaptor_Surface
-    from OCP.GeomAdaptor import GeomAdaptor_Surface
-    ga = GeomAdaptor_Surface(surf)
-    ba = BRepAdaptor_Surface(face)
+    else:
+        from OCP.BRepAdaptor import BRepAdaptor_Surface
+        from OCP.GeomAdaptor import GeomAdaptor_Surface
+        ga = GeomAdaptor_Surface(surf)
+        ba = BRepAdaptor_Surface(face)
 
-    def _rng(nat_lo, nat_hi, trim_lo, trim_hi):
-        big = 1e50
-        return (nat_lo if abs(nat_lo) < big else trim_lo,
-                nat_hi if abs(nat_hi) < big else trim_hi)
+        def _rng(nat_lo, nat_hi, trim_lo, trim_hi):
+            big = 1e50
+            return (nat_lo if abs(nat_lo) < big else trim_lo,
+                    nat_hi if abs(nat_hi) < big else trim_hi)
 
-    u1, u2 = _rng(ga.FirstUParameter(), ga.LastUParameter(),
-                  ba.FirstUParameter(), ba.LastUParameter())
-    v1, v2 = _rng(ga.FirstVParameter(), ga.LastVParameter(),
-                  ba.FirstVParameter(), ba.LastVParameter())
-    mk = BRepBuilderAPI_MakeFace(surf, u1, u2, v1, v2, 1e-7)
+        u1, u2 = _rng(ga.FirstUParameter(), ga.LastUParameter(),
+                      ba.FirstUParameter(), ba.LastUParameter())
+        v1, v2 = _rng(ga.FirstVParameter(), ga.LastVParameter(),
+                      ba.FirstVParameter(), ba.LastVParameter())
+        mk = BRepBuilderAPI_MakeFace(surf, u1, u2, v1, v2, 1e-7)
     if not mk.IsDone():
         raise GeometryError("Untrim failed")
+    if keep:
+        base = mk.Face()
+        mk = BRepBuilderAPI_MakeFace(base)
+        for w in keep:
+            mk.Add(w)
+        if not mk.IsDone():
+            raise GeometryError("Untrim failed")
+        from OCP.ShapeFix import ShapeFix_Face
+        fix = ShapeFix_Face(mk.Face())
+        fix.FixOrientation()
+        fix.Perform()
+        return fix.Face()
     return mk.Face()
+
+
+def _inner_loops_holding(face, edges) -> list:
+    _outer, inner = trim_loops(face)
+    return [w for w in inner
+            if any(e.IsSame(x) for e in edges_of(w) for x in edges)]
+
+
+def close_holes(shape, edges=None) -> tuple:
+    """Remove the features behind hole loops of a polysurface or solid:
+    a hole is filled, a boss or pocket sitting in the loop goes, and the
+    faces around it are extended to close the gap.
+
+    `edges` picks the loops by an edge of each; None takes every inner
+    loop. Returns (new shape, [removed loops])."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Defeaturing
+    from OCP.TopExp import TopExp
+    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
+    faces = faces_of(shape)
+    amap = TopTools_IndexedDataMapOfShapeListOfShape()
+    TopExp.MapShapesAndAncestors_s(shape, occ.EDGE, occ.FACE, amap)
+
+    def neighbours(edge):
+        return list(amap.FindFromKey(edge)) if amap.Contains(edge) else []
+
+    loops = []
+    for f in faces:
+        hit = (trim_loops(f)[1] if edges is None
+               else _inner_loops_holding(f, edges))
+        loops += [(f, w) for w in hit]
+    if not loops:
+        raise GeometryError("No hole found" if edges is None
+                            else "Click an edge of a hole")
+    feature = []
+    for host, loop in loops:
+        todo = [n for e in edges_of(loop) for n in neighbours(e)
+                if not n.IsSame(host)]
+        while todo:
+            f = todo.pop()
+            if any(f.IsSame(x) for x in feature):
+                continue
+            feature.append(f)
+            for e in edges_of(f):
+                for n in neighbours(e):
+                    if (n.IsSame(f) or n.IsSame(host)
+                            or _inner_loops_holding(n, [e])):
+                        continue
+                    todo.append(n)
+    if not feature or len(feature) >= len(faces) - 1:
+        raise GeometryError("The hole could not be told from the rest")
+    d = BRepAlgoAPI_Defeaturing()
+    d.SetShape(shape)
+    for f in feature:
+        d.AddFaceToRemove(f)
+    d.SetRunParallel(True)
+    d.Build()
+    if not d.IsDone():
+        raise GeometryError("Closing the hole failed")
+    return d.Shape(), [w for _h, w in loops]
 
 
 def _order_loop(curves: list) -> list:

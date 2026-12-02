@@ -7074,16 +7074,20 @@ class Viewport(QOpenGLWidget):
             return (oid, "vertex", i)
         return None
 
-    def pick_subobject(self, px: float, py: float, only: str | None = None):
+    def pick_subobject(self, px: float, py: float, only: str | None = None,
+                       kinds: tuple | None = None):
         """(obj_id, "vertex"|"edge"|"face", index) under the pixel, or None.
         `only="face"` looks past points and edges to the face, and
-        `only="edge"` past points to an edge, None where a face is nearer."""
+        `only="edge"` past points to an edge, None where a face is nearer.
+        `kinds` looks past objects of any other kind, such as a trim curve
+        lying on the edge wanted."""
         w, h = self.width(), self.height()
         eye = self._eye()
         origin, direction = eye.ray_through(px, py, w, h)
         r = PICK_RADIUS_PX
         selectable = [obj for obj in self._shown_here()
-                      if self.scene.is_selectable(obj.id)]
+                      if self.scene.is_selectable(obj.id)
+                      and (kinds is None or obj.kind in kinds)]
         near_cursor = self._pick_candidates(selectable, px - r, py - r,
                                             px + r, py + r, w, h)
         point = (None if only in ("face", "edge")
