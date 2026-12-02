@@ -33,7 +33,7 @@ from . import section_caps as _caps
 from ..utils.math3d import (ANCHOR_NEAR, normalize,
                             ray_line_parameter, ray_plane, ray_plane_any,
                             ray_triangle_hits)
-from . import gpu_share, theme
+from . import gpu_share, theme, vao_guard
 from .camera import (
     STANDARD_VIEWS,
     Camera,
@@ -949,7 +949,7 @@ class _CapQuad:
 
     def __init__(self):
         self._extent = None
-        self.vao = GL.glGenVertexArrays(1)
+        self.vao = vao_guard.gen(GL)
         GL.glBindVertexArray(self.vao)
         self.vbo = GL.glGenBuffers(1)
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.vbo)
@@ -1441,6 +1441,7 @@ class _GpuObject:
         self.cloud_vao = self.cloud_count = 0
         self.cloud_levels = buf.cloud_levels
         self.cloud_colored = buf.cloud_colored
+        self._vao_ctx = vao_guard.context_key()
         self.anchor = buf.anchor      # the drawer folds this back in
         # the same as plain floats, for comparing anchors without numpy
         self.anchor_xyz = (None if buf.anchor is None
@@ -1473,7 +1474,7 @@ class _GpuObject:
         The array records the bindings, not the data, so every viewport
         needs one even though they all point at the same vertices.
         """
-        vao = GL.glGenVertexArrays(1)
+        vao = vao_guard.gen(GL)
         GL.glBindVertexArray(vao)
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, vbo)
         for loc, size, stride, offset in attrs:
@@ -1488,7 +1489,7 @@ class _GpuObject:
     def _cloud_vertex_array(vbo) -> int:
         """Position as floats, colour as bytes: 16 bytes a point, so a
         million points is 16 MB on the card rather than 24."""
-        vao = GL.glGenVertexArrays(1)
+        vao = vao_guard.gen(GL)
         GL.glBindVertexArray(vao)
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, vbo)
         GL.glEnableVertexAttribArray(0)
@@ -1507,8 +1508,7 @@ class _GpuObject:
                     getattr(self, "thick_vao", 0),
                     getattr(self, "iso_thick_vao", 0),
                     getattr(self, "cloud_vao", 0)):
-            if vao:
-                GL.glDeleteVertexArrays(1, [vao])
+            vao_guard.delete(GL, vao, getattr(self, "_vao_ctx", 0))
         self.forget()
 
     def forget(self):
@@ -1592,7 +1592,8 @@ class _LineBatch:
 
     def __init__(self, points: np.ndarray, dynamic: bool = False):
         self.count = len(points)
-        self.vao = GL.glGenVertexArrays(1)
+        self._ctx = vao_guard.context_key()
+        self.vao = vao_guard.gen(GL)
         GL.glBindVertexArray(self.vao)
         self.vbo = GL.glGenBuffers(1)
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.vbo)
@@ -1628,7 +1629,7 @@ class _LineBatch:
         return self._wide
 
     def release(self):
-        GL.glDeleteVertexArrays(1, [self.vao])
+        vao_guard.delete(GL, self.vao, self._ctx)
         GL.glDeleteBuffers(1, [self.vbo])
         if self._wide is not None:
             self._wide.release()
@@ -1645,7 +1646,8 @@ class _ThickBatch:
 
     def __init__(self):
         self.count = 0
-        self.vao = GL.glGenVertexArrays(1)
+        self._ctx = vao_guard.context_key()
+        self.vao = vao_guard.gen(GL)
         GL.glBindVertexArray(self.vao)
         self.vbo = GL.glGenBuffers(1)
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.vbo)
@@ -1674,7 +1676,7 @@ class _ThickBatch:
         self.count = len(idx)
 
     def release(self):
-        GL.glDeleteVertexArrays(1, [self.vao])
+        vao_guard.delete(GL, self.vao, self._ctx)
         GL.glDeleteBuffers(2, [self.vbo, self.ebo])
 
 
@@ -1964,6 +1966,7 @@ class Viewport(QOpenGLWidget):
         # runs again after reparenting (dock/undock) destroys the context:
         # every GPU-side cache from the old context is stale, drop it all
         self._drop_gpu_cache()
+        vao_guard.reset_context()
         self._grid = None
         self._ao = None
         self._ao_failed = False
@@ -1978,7 +1981,7 @@ class Viewport(QOpenGLWidget):
         self._count_prog = _compile(_caps.COUNT_VERT, _caps.COUNT_FRAG)
         self._cap_prog = _compile(_caps.CAP_VERT, _caps.CAP_FRAG)
         self._cap_quad = _CapQuad()
-        self._tex_vao = GL.glGenVertexArrays(1)
+        self._tex_vao = vao_guard.gen(GL)
         GL.glBindVertexArray(self._tex_vao)
         self._tex_vbo = GL.glGenBuffers(1)
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self._tex_vbo)
@@ -1993,7 +1996,7 @@ class Viewport(QOpenGLWidget):
         GL.glBindVertexArray(0)
         self._image_textures = {}
         quad = np.array([-1, -1, 1, -1, -1, 1, 1, 1], np.float32)
-        self._bg_vao = GL.glGenVertexArrays(1)
+        self._bg_vao = vao_guard.gen(GL)
         GL.glBindVertexArray(self._bg_vao)
         vbo = GL.glGenBuffers(1)
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, vbo)
@@ -2103,6 +2106,7 @@ class Viewport(QOpenGLWidget):
     def _paint_frame(self):
         # Every way of moving the camera ends up here, so this is where the
         # view history is told the view moved.
+        vao_guard.begin_frame(self)
         self.note_view_change()
         # QPainter overlays (dots, layout text) reset GL state behind our
         # back — re-assert what every frame relies on.
@@ -2276,6 +2280,8 @@ class Viewport(QOpenGLWidget):
                     self._set_clip_uniforms(prog, clips)
                     bound = clips
                 self._set_mvp(prog, mvp)
+                if not vao_guard.valid(vao, "occlusion"):
+                    continue
                 GL.glBindVertexArray(vao)
                 GL.glDrawElements(GL.GL_TRIANGLES, count,
                                   GL.GL_UNSIGNED_INT, ctypes.c_void_p(0))
@@ -3768,7 +3774,9 @@ class Viewport(QOpenGLWidget):
                     # _drawn_objects), not the depth buffer's rounding
                     GL.glDepthMask(False)
                 GL.glBindVertexArray(gpu.tri_vao)
-                if obj.kind == "hatch" and not solid_hatch and dotted:
+                if not vao_guard.valid(gpu.tri_vao, obj.kind):
+                    pass
+                elif obj.kind == "hatch" and not solid_hatch and dotted:
                     # its face, the background, only if it has one; then
                     # its dots, which follow it, in the hatch's ink
                     lead = self._lead_indices(obj, gpu)
@@ -4049,9 +4057,10 @@ class Viewport(QOpenGLWidget):
             GL.glUniform1f(self._uloc(prog, "uRoughness"), 0.55)
             GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
             GL.glPolygonOffset(1.0, 1.0)
-            GL.glBindVertexArray(gpu.tri_vao)
-            GL.glDrawElements(GL.GL_TRIANGLES, gpu.tri_count,
-                              GL.GL_UNSIGNED_INT, ctypes.c_void_p(0))
+            if vao_guard.valid(gpu.tri_vao, "batch"):
+                GL.glBindVertexArray(gpu.tri_vao)
+                GL.glDrawElements(GL.GL_TRIANGLES, gpu.tri_count,
+                                  GL.GL_UNSIGNED_INT, ctypes.c_void_p(0))
             GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
             if self._ao_draws is not None and fill_alpha >= 1.0:
                 self._ao_draws.append((gpu.tri_vao, gpu.tri_count, mvp,
@@ -4185,6 +4194,8 @@ class Viewport(QOpenGLWidget):
                                   anchored(mvp, gpu.anchor))
             GL.glUniform4fv(self._uloc(prog, "uClips"), 1, np.asarray(
                 anchored_clips([plane.equation], gpu.anchor), np.float32))
+            if not vao_guard.valid(gpu.tri_vao, "section count"):
+                continue
             GL.glBindVertexArray(gpu.tri_vao)
             GL.glDrawElements(GL.GL_TRIANGLES, gpu.tri_count,
                               GL.GL_UNSIGNED_INT, ctypes.c_void_p(0))
@@ -4428,6 +4439,8 @@ class Viewport(QOpenGLWidget):
             self._set_mvp(self._line_prog,
                           smvp if gpu.anchor is None
                           else anchored(base, gpu.anchor))
+            if not vao_guard.valid(gpu.tri_vao, "shadow stamp"):
+                continue
             GL.glBindVertexArray(gpu.tri_vao)
             GL.glDrawElements(GL.GL_TRIANGLES, gpu.tri_count,
                               GL.GL_UNSIGNED_INT, ctypes.c_void_p(0))
@@ -4491,6 +4504,8 @@ class Viewport(QOpenGLWidget):
         self._set_uniform(prog, "uWidthPx", GL.glUniform1f, float(width))
         self._set_uniform(prog, "uPixel", GL.glUniform1f, self._pixel_size())
         self._set_color4(prog, color)
+        if not vao_guard.valid(vao, "wide lines"):
+            return
         GL.glBindVertexArray(vao)
         GL.glDrawElements(GL.GL_TRIANGLES, count, GL.GL_UNSIGNED_INT,
                           ctypes.c_void_p(0))
@@ -4529,6 +4544,8 @@ class Viewport(QOpenGLWidget):
                 if clips:
                     self._want_clips(oclips)
                 self._set_mvp(self._mesh_prog, omvp)
+                if not vao_guard.valid(vao, "hatch fill"):
+                    continue
                 GL.glBindVertexArray(vao)
                 GL.glDrawElements(GL.GL_TRIANGLES, count,
                                   GL.GL_UNSIGNED_INT, ctypes.c_void_p(0))
@@ -6189,6 +6206,7 @@ class Viewport(QOpenGLWidget):
                 QOpenGLFramebufferObject.Attachment.CombinedDepthStencil)
             fbo.bind()
             GL.glViewport(0, 0, px_w, px_h)
+            vao_guard.begin_frame(self)
             self._reset_gl_state()
             GL.glEnable(GL.GL_BLEND)
             _blend_over()
@@ -6224,6 +6242,7 @@ class Viewport(QOpenGLWidget):
             GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
             GL.glEnable(GL.GL_DEPTH_TEST)
             self._reset_gl_state()        # a different target, a fresh start
+            vao_guard.begin_frame(self)
             self._sync_gpu()
             proj, view = self.layout_view.detail_matrices(detail, px_w, px_h)
             mvp64 = proj @ view

@@ -39,6 +39,17 @@ def enable() -> Path | None:
     return path
 
 
+def record_message(text: str):
+    """Save a diagnostic line, and print it to stderr as well."""
+    print(text, file=sys.stderr)
+    if _stream is not None:
+        try:
+            _stream.write(f"{time.strftime('%H:%M:%S')} {text}\n")
+            _stream.flush()
+        except OSError:
+            pass
+
+
 def record_exception():
     """Save a caught paint failure as well as printing it to stderr."""
     if _stream is not None:
