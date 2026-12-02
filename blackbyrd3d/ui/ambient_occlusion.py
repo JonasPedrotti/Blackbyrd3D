@@ -19,6 +19,8 @@ import numpy as np
 from OpenGL import GL
 from OpenGL.raw.GL.VERSION.GL_1_0 import glTexImage2D as _raw_tex_image_2d
 
+from . import vao_guard
+
 KERNEL_SIZE = 24
 #: How far round a point is searched for what hides it, in screen pixels,
 #: so the shading reads the same at any zoom.
@@ -162,7 +164,7 @@ class AmbientOcclusion:
         self.ssao_prog = _compile(QUAD_VERT, SSAO_FRAG)
         self.blur_prog = _compile(QUAD_VERT, BLUR_FRAG)
         quad = np.array([-1, -1, 1, -1, -1, 1, 1, 1], np.float32)
-        self.vao = GL.glGenVertexArrays(1)
+        self.vao = vao_guard.gen(GL)
         GL.glBindVertexArray(self.vao)
         self.vbo = GL.glGenBuffers(1)
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self.vbo)
