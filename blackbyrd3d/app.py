@@ -2025,16 +2025,17 @@ class MainWindow(QMainWindow):
             self.processor.click_face(hit[0], hit[2])
             return
         if (isinstance(req, EdgeReq)
-                or (isinstance(req, SelectReq) and req.want_edge
-                    and self._has_edges_to_pick(obj_id))):
+                or (isinstance(req, SelectReq) and req.want_edge)):
             px = getattr(pane, "last_click_px", None)
-            hit = (pane.pick_subobject(*px, only="edge")
+            hit = (pane.pick_subobject(*px, only="edge",
+                                       kinds=("solid", "surface"))
                    if px is not None else None)
-            if hit is None or not self._has_edges_to_pick(hit[0]):
+            if hit is not None:
+                self.processor.click_edge(hit[0], hit[2])
+                return
+            if isinstance(req, EdgeReq) or self._has_edges_to_pick(obj_id):
                 self.ctx.echo("Click on an edge.")
                 return
-            self.processor.click_edge(hit[0], hit[2])
-            return
         if isinstance(req, SelectReq):
             at = None
             px = getattr(pane, "last_click_px", None)

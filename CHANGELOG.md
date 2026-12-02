@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Untrim by clicking the trim edge.** Each click removes that loop and
+  the command stays open; on solids the hole or boss closes. New
+  `untrimholes`, `untrimall` and `untrimborder`, plus `KeepTrimObjects`.
+
 ## 0.8.0
 
 - **Updates on the welcome screen.** A newer release shows as a band on the

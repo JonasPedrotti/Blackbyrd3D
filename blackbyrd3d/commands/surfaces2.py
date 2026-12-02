@@ -371,22 +371,97 @@ def cmd_dupedge(ctx):
 
 @command("untrim")
 def cmd_untrim(ctx):
-    """Remove trims from surfaces: only the holes, or All."""
-    objs = yield SelectReq(
-        "Select trimmed surfaces",
-        kinds=("surface",),
-        choices={"Mode": ["Holes", "All"]})
-    holes_only = ctx.opt("Mode", "Holes") == "Holes"
+    """Remove trims: click trim edges and each loop they are on goes,
+    a hole or the outer border. On a polysurface or solid the hole, boss
+    or pocket in the loop is closed. Picked whole, it loses its holes."""
+    from .solids_edit import _subobject_edge_map
+    picked = _subobject_edge_map(ctx)
+    while True:
+        if picked:
+            _untrim_picked(ctx, picked)
+        objs = yield SelectReq("Select a trim edge to remove, or surfaces "
+                               "(Enter when done)",
+                               kinds=("surface", "solid"), want_edge=True,
+                               allow_preselected=False, min_count=0,
+                               choices={"KeepTrimObjects": ["No", "Yes"]})
+        picked = _subobject_edge_map(ctx)
+        if not picked:
+            if not objs:
+                return
+            _untrim_whole(ctx, objs, "holes")
+
+
+def _untrim_picked(ctx, picked):
+    keep_curves = ctx.opt("KeepTrimObjects", "No") == "Yes"
+    n = 0
+    for obj_id, edges in picked.items():
+        obj = ctx.scene.get(obj_id)
+        if obj is None or obj.kind not in ("surface", "solid"):
+            continue
+        try:
+            if len(g.faces_of(obj.shape)) > 1:
+                shape, loops = g.close_holes(obj.shape, edges)
+            else:
+                loops = g.loops_of_edges(obj.shape, edges)
+                shape = g.untrim_loops(obj.shape, "picked", loops)
+        except g.GeometryError as exc:
+            ctx.echo(f"{obj.name}: {exc}")
+            continue
+        if keep_curves:
+            for w in loops:
+                ctx.scene.add(g.copy_shape(w), layer_id=obj.layer_id)
+        ctx.scene.replace_shape(obj.id, shape)
+        n += len(loops)
+    ctx.selection.set_subobjects([])
+    if n:
+        ctx.echo(f"Removed {n} trim loop(s).")
+
+
+def _untrim_whole(ctx, objs, mode):
+    keep_curves = ctx.opt("KeepTrimObjects", "No") == "Yes"
     n = 0
     for o in objs:
         try:
-            ctx.scene.replace_shape(o.id,
-                                    g.untrim(o.shape, holes_only=holes_only))
-            n += 1
+            if len(g.faces_of(o.shape)) > 1 and mode == "holes":
+                shape, dropped = g.close_holes(o.shape)
+            else:
+                outer, inner = g.trim_loops(o.shape)
+                shape = g.untrim_loops(o.shape, mode)
+                dropped = {"holes": inner, "border": [outer],
+                           "all": [outer] + inner}[mode]
         except g.GeometryError as exc:
             ctx.echo(f"{o.name}: {exc}")
-    ctx.echo(f"Untrimmed {n} surface(s)"
-             + (" (holes removed)." if holes_only else " (all trims)."))
+            continue
+        if keep_curves:
+            for w in dropped:
+                ctx.scene.add(g.copy_shape(w), layer_id=o.layer_id)
+        ctx.scene.replace_shape(o.id, shape)
+        n += 1
+    what = {"holes": "holes removed", "border": "border removed",
+            "all": "all trims"}[mode]
+    ctx.echo(f"Untrimmed {n} surface(s) ({what}).")
+
+
+def _untrim_mode(mode, prompt, doc, kinds=("surface",)):
+    def run(ctx):
+        objs = yield SelectReq(prompt, kinds=kinds,
+                               choices={"KeepTrimObjects": ["No", "Yes"]})
+        _untrim_whole(ctx, objs, mode)
+    run.__doc__ = doc
+    return run
+
+
+command("untrimholes", aliases=("untrimhole",), label="UntrimHoles")(
+    _untrim_mode("holes", "Select surfaces or solids to remove all holes "
+                 "from", "Remove every hole from surfaces, keep the outer "
+                 "border. Polysurfaces and solids get every hole, boss and "
+                 "pocket closed.", kinds=("surface", "solid")))
+command("untrimall", label="UntrimAll")(
+    _untrim_mode("all", "Select surfaces to remove all trims from",
+                 "Remove every trim from surfaces, border and holes."))
+command("untrimborder", label="UntrimBorder")(
+    _untrim_mode("border", "Select surfaces to reset the outer border of",
+                 "Reset the outer border of surfaces, keep the holes."))
 
 
 @command("extractisocurve", aliases=("isocurve",))
