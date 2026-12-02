@@ -1047,6 +1047,22 @@ def _contour(p):
         p.drawEllipse(QPointF(11, 12), rx, ry)
     _dot(p, 11, 12, r=1.2)
 
+
+def _level(p):
+    """A plan level mark: a circle on a cross, two quarters filled."""
+    c, r = QPointF(11, 11), 6.5
+    box = QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r)
+    p.save()
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QBrush(_STROKE))
+    for start in (90, 270):
+        p.drawPie(box, start * 16, 90 * 16)
+    p.restore()
+    p.drawEllipse(box)
+    p.drawLine(QPointF(1.5, 11), QPointF(20.5, 11))
+    p.drawLine(QPointF(11, 1.5), QPointF(11, 20.5))
+
+
 _DRAWERS = {
     "point": _point, "points": _point, "line": _line, "polyline": _polyline, "curve": _curve, "circle": _circle, "ellipse": _ellipse,
     "arc": _arc, "rectangle": _rect, "text": _text, "extrude": _extrude, "revolve": _revolve,
@@ -1072,7 +1088,7 @@ _DRAWERS = {
     "division": _division, "series": _series, "range": _range,
     "random": _random, "unitx": _unit_drawer("x"),
     "unity": _unit_drawer("y"), "unitz": _unit_drawer("z"),
-    "contour": _contour, "round": _round, "concatenate": _concatenate,
+    "contour": _contour, "level": _level, "round": _round, "concatenate": _concatenate,
     "texttag": _text_tag, "deconstructpoint": _deconstruct_point,
     "pointoncurve": _point_on_curve, "group": _group, "ungroup": _ungroup,
     "custompreview": _custom_preview,

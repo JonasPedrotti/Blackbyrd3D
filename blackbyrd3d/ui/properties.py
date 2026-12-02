@@ -38,6 +38,7 @@ from ..core.layout import (DETAIL_VIEWS, PAPER_SIZES, SECTION_FILLS,
                            hatch_patterns_of, parse_scale, pattern_label,
                            scale_presets, section_fills_of, sheet_label)
 from ..core.dimension import DimensionShape
+from ..core.level import LevelShape
 from ..core.text import TextShape
 from ..core.linetype import LINETYPES
 from ..utils.units import (TO_MM, format_paper_length, format_paper_size,
@@ -1018,6 +1019,7 @@ class PropertiesPanel(QWidget):
     modelTextChanged = Signal(str, str)
     textTypographyChanged = Signal(str, object)
     lookAtTextRequested = Signal()
+    levelReferenceRequested = Signal()
     # What is live, or which of it is shown, may have changed: the title bar
     # redraws its tabs from subjects() and shown().
     subjectsChanged = Signal()
@@ -1364,6 +1366,82 @@ class PropertiesPanel(QWidget):
         form.addRow("Arrow size", self.dim_arrow_size)
         self._dim_checkpoint_id = None
 
+        # Level marks in the model, one or several at once: a change here
+        # sets that one value on every selected mark.
+        self.level_kind = QComboBox()
+        self.level_kind.setObjectName("level_kind")
+        self.level_kind.addItem("Plan", "plan")
+        self.level_kind.addItem("Side (elevation, section)", "side")
+        self.level_kind.currentIndexChanged.connect(
+            lambda *_: self._change_level(
+                "kind", self.level_kind.currentData()))
+        form.addRow("Level type", self.level_kind)
+        self.level_symbol = QComboBox()
+        self.level_symbol.setObjectName("level_symbol")
+        self.level_symbol.currentIndexChanged.connect(
+            self._change_level_symbol)
+        form.addRow("Symbol", self.level_symbol)
+        self.level_suffix = QLineEdit()
+        self.level_suffix.setObjectName("level_suffix")
+        self.level_suffix.setToolTip(
+            "Written after the height, such as OKFF or FFL")
+        self.level_suffix.editingFinished.connect(
+            lambda: self._change_level("suffix", self.level_suffix.text()))
+        form.addRow("Suffix", self.level_suffix)
+        self.level_second = QLineEdit()
+        self.level_second.setObjectName("level_second")
+        self.level_second.setToolTip("A line of text below the height")
+        self.level_second.editingFinished.connect(
+            lambda: self._change_level("second_line",
+                                       self.level_second.text()))
+        form.addRow("Second line", self.level_second)
+        self.level_unit = QComboBox()
+        self.level_unit.setObjectName("level_unit")
+        for label, unit in (("Metres", "m"), ("Centimetres", "cm"),
+                            ("Millimetres", "mm"), ("Model unit", "model")):
+            self.level_unit.addItem(label, unit)
+        self.level_unit.currentIndexChanged.connect(
+            lambda *_: self._change_level(
+                "unit", self.level_unit.currentData()))
+        form.addRow("Height in", self.level_unit)
+        self.level_decimals = QSpinBox()
+        self.level_decimals.setObjectName("level_decimals")
+        self.level_decimals.setRange(0, 8)
+        self.level_decimals.valueChanged.connect(
+            lambda value: self._change_level("decimals", value))
+        form.addRow("Decimal places", self.level_decimals)
+        self.level_separator = QComboBox()
+        self.level_separator.setObjectName("level_separator")
+        self.level_separator.addItem("Point  2.80", ".")
+        self.level_separator.addItem("Comma  2,80", ",")
+        self.level_separator.currentIndexChanged.connect(
+            lambda *_: self._change_level(
+                "separator", self.level_separator.currentData()))
+        form.addRow("Decimal separator", self.level_separator)
+        self.level_reference = _SizeBox()
+        self.level_reference.setObjectName("level_reference")
+        self.level_reference.setRange(-1e9, 1e9)
+        self.level_reference.setToolTip("The height that reads ±0")
+        self.level_reference.valueChanged.connect(
+            lambda value: self._change_level("reference", value))
+        form.addRow("Reference height", self.level_reference)
+        self.level_pick_reference = QPushButton("Pick reference point")
+        self.level_pick_reference.setObjectName("level_pick_reference")
+        self.level_pick_reference.setToolTip(
+            "Click a point: its height becomes ±0 for the selected marks")
+        self.level_pick_reference.clicked.connect(
+            self.levelReferenceRequested)
+        form.addRow(self.level_pick_reference)
+        self.level_text_height = _SizeBox()
+        self.level_text_height.setObjectName("level_text_height")
+        self.level_text_height.setRange(.01, 1e9)
+        self.level_text_height.setToolTip(
+            "Height of a capital letter; the symbol grows with it")
+        self.level_text_height.valueChanged.connect(
+            lambda value: self._change_level("text_height", value))
+        form.addRow("Text height", self.level_text_height)
+        self._level_checkpoint_ids = None
+
         # The keys and values a model object carries, Rhino's Attribute User
         # Text: what a .3dm brings in and takes back out, edited here the way
         # Rhino's own panel edits it. Last, so it pushes no editor down.
@@ -1522,6 +1600,7 @@ class PropertiesPanel(QWidget):
             self._show_detail_clips(detail)
         self._show_hatch()
         self._show_dim()
+        self._show_level()
         editable = self._editable_text()
         editable_id = editable.id if editable is not None else None
         selection_changed = editable_id != self._text_edit_selection_id
@@ -1703,6 +1782,7 @@ class PropertiesPanel(QWidget):
             obj = objs[0]
             kind = ("Editable text" if isinstance(obj.shape, TextShape)
                     else "Dimension" if isinstance(obj.shape, DimensionShape)
+                    else "Level" if isinstance(obj.shape, LevelShape)
                     else kind_label(obj.kind, obj.shape))
             return said("Object", obj.name, f"{kind} {where}")
         kinds = [kind_label(o.kind, o.shape) for o in objs]
@@ -3035,6 +3115,108 @@ class PropertiesPanel(QWidget):
             self.history.checkpoint("edit hatch")
             self._hatch_checkpoint_id = obj.id
         self.scene.replace_shape(obj.id, edited)
+
+    def _editable_levels(self) -> list:
+        """The selected level marks, when level marks in the model are all
+        that is selected."""
+        if self._paper_picks():
+            return []
+        objs = self.selection.objects()
+        if objs and all(isinstance(o.shape, LevelShape) for o in objs):
+            return objs
+        return []
+
+    def _level_rows(self):
+        return (self.level_kind, self.level_symbol, self.level_suffix,
+                self.level_second, self.level_unit, self.level_decimals,
+                self.level_separator, self.level_reference,
+                self.level_pick_reference, self.level_text_height)
+
+    def _show_level(self):
+        objs = self._editable_levels()
+        ids = [o.id for o in objs]
+        if ids != self._level_checkpoint_ids:
+            self._level_checkpoint_ids = None
+        for row in self._level_rows():
+            self.form.setRowVisible(row, bool(objs))
+        if not objs:
+            return
+        level = objs[0].shape
+        same = len({o.shape.suffix for o in objs}) == 1
+        for widget in self._level_rows():
+            widget.blockSignals(True)
+        try:
+            self.level_kind.setCurrentIndex(
+                self.level_kind.findData(level.kind))
+            self._fill_level_symbols(level.kind)
+            self.level_symbol.setCurrentIndex(
+                self.level_symbol.findData(level.symbol))
+            suffix = level.suffix if same else ""
+            if self.level_suffix.text() != suffix:
+                self.level_suffix.setText(suffix)
+            self.level_suffix.setPlaceholderText("" if same else "(varies)")
+            second = level.second_line if len(objs) == 1 else ""
+            if self.level_second.text() != second:
+                self.level_second.setText(second)
+            self.level_second.setPlaceholderText(
+                "" if len(objs) == 1 else "(each its own)")
+            self.level_unit.setCurrentIndex(
+                self.level_unit.findData(level.unit))
+            self.level_decimals.setValue(int(level.decimals))
+            self.level_separator.setCurrentIndex(
+                self.level_separator.findData(level.separator))
+            self.level_reference.setValue(level.reference)
+            self.level_text_height.setValue(level.text_height)
+        finally:
+            for widget in self._level_rows():
+                widget.blockSignals(False)
+        self.level_reference.setSuffix(f" {self.scene.units}")
+        self.level_text_height.setSuffix(f" {self.scene.units}")
+
+    def _fill_level_symbols(self, kind):
+        items = ((("Quartered circle", "quarters"),
+                  ("Circle and cross", "cross")) if kind == "plan" else
+                 (("Half filled triangle", "half"),
+                  ("Filled triangle", "filled"),
+                  ("Open triangle", "open")))
+        if [self.level_symbol.itemData(i)
+                for i in range(self.level_symbol.count())] == \
+                [data for _label, data in items]:
+            return
+        self.level_symbol.clear()
+        for label, data in items:
+            self.level_symbol.addItem(label, data)
+
+    def _change_level_symbol(self, *_):
+        key = ("plan_symbol" if self.level_kind.currentData() == "plan"
+               else "side_symbol")
+        self._change_level(key, self.level_symbol.currentData())
+
+    def _change_level(self, key, value):
+        """Set one value on every selected level mark."""
+        if self._updating or value is None:
+            return
+        objs = self._editable_levels()
+        if key == "second_line" and len(objs) != 1:
+            return
+        changed = [o for o in objs if getattr(o.shape, key) != value]
+        if not changed:
+            return
+        try:
+            edited = [(o.id, o.shape.edited(**{key: value}))
+                      for o in changed]
+        except g.GeometryError as exc:
+            self.measure_label.setText(str(exc))
+            return
+        # one undo step for a run of edits to the same marks
+        ids = [o.id for o in objs]
+        if self._level_checkpoint_ids != ids:
+            self.history.checkpoint("edit level")
+            self._level_checkpoint_ids = ids
+        for obj_id, shape in edited:
+            self.scene.replace_shape(obj_id, shape)
+        if key == "kind":
+            self.refresh()
 
     def _editable_dim(self):
         obj, paper = self._current()

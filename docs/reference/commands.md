@@ -157,6 +157,8 @@ Commands that need a file open a filtered chooser by default. Append
 | `hatchpatterns` (`loadpat`, `loadhatchpatterns`) | Hatch patterns from .pat files (#92): Load installs the patterns in one, Delete takes one off again. The app's own are always there. |
 | `layout` | Manage paper layouts: New (with paper size), Rename, Delete, Duplicate or List. |
 | `leader` | Leader on a layout: an arrow, a bent line and a text. |
+| `level` (`kote`, `spotelevation`, `levelmark`) | Level marks (Kote): click points and each gets its height written beside it, read from its z and kept up to date when it moves. Type=Auto makes a plan mark in a top view and a side mark (triangle under a line) in a front, back, left or right view; Plan and Side force one. Suffix, a second line, unit, decimals, decimal separator, symbol and reference height are edited in Properties. |
+| `levelreference` (`levelref`) | Set the reference height of level marks by picking a point: that point's height reads ±0 and every selected mark measures from it. |
 | `make2d` | Project the picked objects (or everything visible) to 2D curves as seen from the current view, hidden lines on their own layer. |
 | `printsheets` (`print`, `plot`) | Print sheets, or save them as PDF, SVG, DXF, PNG or JPG, choosing them from the set. |
 | `revision` | Add a row to this sheet's revision table (drawn by the title block). |

@@ -799,9 +799,12 @@ def _face_isocurves(face) -> list[np.ndarray]:
 
 
 def _dimension_fill(shape):
-    """A dimension's figures as faces, when it has any to fill."""
+    """A dimension's or level mark's figures as faces, when it has any to
+    fill."""
     from .dimension import DimensionShape
-    return shape.fill() if isinstance(shape, DimensionShape) else None
+    from .level import LevelShape
+    return (shape.fill() if isinstance(shape, (DimensionShape, LevelShape))
+            else None)
 
 
 def _hatch_outline(shape):
@@ -959,7 +962,8 @@ def tessellate(shape, deflection: float | None = None,
     if isinstance(shape, TextShape) and outline is not None:
         shape = shape.fill()
     from .dimension import DimensionShape
-    if isinstance(shape, DimensionShape):
+    from .level import LevelShape
+    if isinstance(shape, (DimensionShape, LevelShape)):
         # its lines as they are, its figures filled like text
         shape = shape.drawn()
     if outline is None and dots is None:

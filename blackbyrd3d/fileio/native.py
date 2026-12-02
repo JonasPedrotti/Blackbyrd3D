@@ -22,7 +22,7 @@ from ..core.layers import (DEFAULT_CUT_LINE_WIDTH, DEFAULT_LAYER_ID,
 
 # The newest version this reader understands. Anything newer is refused
 # with the version it asks for, never a traceback.
-FORMAT_VERSION = 11
+FORMAT_VERSION = 12
 # What a document with none of the version-3 kinds is written as.
 PLAIN_VERSION = 2
 # The Blackbyrd3D release a version-3 file asks its reader to be.
@@ -276,6 +276,11 @@ def _save_scene(scene, path, thumbnail, progress):
                    for la in scene.layers.all())):
         doc["version"] = 11
         doc["requires"] = "0.6.0"
+    # A release before level marks cannot read one back.
+    from ..core.level import LevelShape
+    if any(isinstance(shape, LevelShape) for shape in new_shapes + in_blocks):
+        doc["version"] = 12
+        doc["requires"] = "0.9.0"
     _write_container(doc, path, thumbnail, blobs)
 
 

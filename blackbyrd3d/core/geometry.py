@@ -556,9 +556,10 @@ def apply_matrix(shape, matrix):
     from .text_object import TextShape
     from .hatch import HatchShape
     from .dimension import DimensionShape
+    from .level import LevelShape
     m = np.asarray(matrix, float)
     if isinstance(shape, (MeshShape, PointCloudShape, TextShape, HatchShape,
-                          DimensionShape)):
+                          DimensionShape, LevelShape)):
         return shape.transformed(m)
     a = m[:3, :3]
     # a similarity is a rotation times a single scale, so A@A.T is that
@@ -783,9 +784,11 @@ def extrude_profiles(shapes: list, direction: Point, distance: float,
     """Extrude several curves, treating nested capped curves as one profile."""
     from .text_object import TextShape
     from .dimension import DimensionShape
+    from .level import LevelShape
     shapes = [curve for shape in shapes
               for curve in (shape.to_curves()
-                            if isinstance(shape, (TextShape, DimensionShape))
+                            if isinstance(shape, (TextShape, DimensionShape,
+                                                  LevelShape))
                             else [shape])]
     if not cap:
         return [extrude(shape, direction, distance, cap=False)
@@ -4664,8 +4667,10 @@ def has_control_points(shape) -> bool:
     does not."""
     from .dimension import DimensionShape
     from .hatch import HatchShape
+    from .level import LevelShape
     from .text_object import TextShape
-    return not isinstance(shape, (DimensionShape, HatchShape, TextShape))
+    return not isinstance(shape, (DimensionShape, HatchShape, TextShape,
+                                  LevelShape))
 
 
 def get_control_points(shape) -> list[Point]:
@@ -4674,7 +4679,8 @@ def get_control_points(shape) -> list[Point]:
         # a mesh's are its corners, each place counted once
         return [tuple(float(c) for c in p) for p in shape.points()]
     from .dimension import DimensionShape
-    if isinstance(shape, DimensionShape):
+    from .level import LevelShape
+    if isinstance(shape, (DimensionShape, LevelShape)):
         return shape.control_points()
     if not has_control_points(shape):
         raise GeometryError("This object has no control points")
@@ -4847,7 +4853,8 @@ def move_control_point(shape, index: int, new_point: Point) -> TopoDS_Shape:
             raise GeometryError(f"Control point index {index} out of range")
         return shape.points_moved([index], lambda _p: new_point)
     from .dimension import DimensionShape
-    if isinstance(shape, DimensionShape):
+    from .level import LevelShape
+    if isinstance(shape, (DimensionShape, LevelShape)):
         return shape.with_control_point(index, new_point)
     _require_curve_points(shape)
     splines, pts, owners = _control_point_map(shape)
@@ -5617,7 +5624,8 @@ def _apply_trsf(shape, trsf: gp_Trsf, copy: bool = True) -> TopoDS_Shape:
     from .text_object import TextShape
     from .hatch import HatchShape
     from .dimension import DimensionShape
-    if isinstance(shape, (TextShape, HatchShape, DimensionShape)):
+    from .level import LevelShape
+    if isinstance(shape, (TextShape, HatchShape, DimensionShape, LevelShape)):
         return shape.transformed(_transform_matrix(trsf))
     return BRepBuilderAPI_Transform(shape, trsf, copy).Shape()
 
@@ -5669,7 +5677,8 @@ def _gtransform(shape, gtrsf) -> TopoDS_Shape:
     from .text_object import TextShape
     from .hatch import HatchShape
     from .dimension import DimensionShape
-    if isinstance(shape, (TextShape, HatchShape, DimensionShape)):
+    from .level import LevelShape
+    if isinstance(shape, (TextShape, HatchShape, DimensionShape, LevelShape)):
         return shape.transformed(_transform_matrix(gtrsf))
     from OCP.BRepTools import BRepTools
     BRepTools.Clean_s(shape)
@@ -5824,8 +5833,9 @@ def copy_shape(shape) -> TopoDS_Shape:
     from .text_object import TextShape
     from .hatch import HatchShape
     from .dimension import DimensionShape
+    from .level import LevelShape
     if isinstance(shape, (MeshShape, PointCloudShape, TextShape, HatchShape,
-                          DimensionShape)):
+                          DimensionShape, LevelShape)):
         return shape.copy()
     return BRepBuilderAPI_Copy(shape).Shape()
 
@@ -6010,7 +6020,8 @@ def shape_to_bytes(shape) -> bytes:
     from .text_object import TextShape
     from .hatch import HatchShape
     from .dimension import DimensionShape
-    if isinstance(shape, (TextShape, HatchShape, DimensionShape)):
+    from .level import LevelShape
+    if isinstance(shape, (TextShape, HatchShape, DimensionShape, LevelShape)):
         return shape.to_bytes()
     from .picture import PictureShape
     if isinstance(shape, PictureShape):
@@ -6093,6 +6104,9 @@ def shape_from_bytes(data: bytes):
     from .dimension import DIMENSION_TAG, DimensionShape
     if data.startswith(DIMENSION_TAG):
         return DimensionShape.from_bytes(data)
+    from .level import LEVEL_TAG, LevelShape
+    if data.startswith(LEVEL_TAG):
+        return LevelShape.from_bytes(data)
     from .picture import PICTURE_TAG, PictureShape
     if data.startswith(PICTURE_TAG):
         return PictureShape.from_bytes(data)

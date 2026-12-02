@@ -210,6 +210,8 @@ class MainWindow(QMainWindow):
         self.properties.textTypographyChanged.connect(
             self._text_typography_changed_from_properties)
         self.properties.lookAtTextRequested.connect(self._look_at_text)
+        self.properties.levelReferenceRequested.connect(
+            lambda: self.run_command("levelreference"))
         self.properties.hatchPatternsRequested.connect(
             self._run_hatch_patterns)
         self.properties.viewCommandRequested.connect(self.run_command)
@@ -1263,6 +1265,8 @@ class MainWindow(QMainWindow):
              ("Boolean intersection", "booleanintersection"),
              ("Boolean split", "booleansplit")],
             [("Join", "join"), ("Explode", "explode")],
+            [("Level mark", "level",
+              ("Pick reference height", "levelreference"))],
         ]
         # One widget rather than thirty-two actions: a toolbar hides the
         # actions it has no room for behind a chevron, where the palette
@@ -1398,6 +1402,8 @@ class MainWindow(QMainWindow):
                      lambda: self.run_command("text"))
         self._action(m_draft, "Linear Dimension...", None,
                      lambda: self.run_command("dim"))
+        self._action(m_draft, "Level Mark", None,
+                     lambda: self.run_command("level"))
         m_draft.addSeparator()
         self._action(m_draft, "Make2D", None,
                      lambda: self.run_command("make2d"))

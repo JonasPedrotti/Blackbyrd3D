@@ -369,7 +369,8 @@ class Gumball:
         if isinstance(shape, HatchShape):
             return "axes", tuple(shape.frame[:3, i] for i in range(3))
         from ..core.dimension import DimensionShape
-        if isinstance(shape, DimensionShape):
+        from ..core.level import LevelShape
+        if isinstance(shape, (DimensionShape, LevelShape)):
             return "axes", shape.frame()[1:]
         if isinstance(shape, PictureShape):
             x = np.asarray(shape.plane["u"], float)

@@ -3693,8 +3693,9 @@ class Viewport(QOpenGLWidget):
             # so are a dimension's figures, which have none of text's
             # background or frame
             from ..core.dimension import DimensionShape
+            from ..core.level import LevelShape
             lettering = isinstance(obj.shape, TextShape)
-            figures = isinstance(obj.shape, DimensionShape)
+            figures = isinstance(obj.shape, (DimensionShape, LevelShape))
             if obj.kind == "picture":
                 fill_alpha_obj = 0.0
             elif obj.kind == "hatch":
@@ -6869,6 +6870,7 @@ class Viewport(QOpenGLWidget):
             origin = origin - direction * lift
         found: list[tuple[float, str]] = []
         from ..core.dimension import DimensionShape
+        from ..core.level import LevelShape
         from ..core.text_object import TextShape
 
         r = PICK_RADIUS_PX
@@ -6929,7 +6931,8 @@ class Viewport(QOpenGLWidget):
             # A dimension is its lines as much as its figures, which are
             # its only faces: a click on either picks it.
             edges_on_show = not shaded_faces or (
-                not hit and (isinstance(obj.shape, DimensionShape)
+                not hit and (isinstance(obj.shape,
+                                        (DimensionShape, LevelShape))
                              or seen_edge_on(mesh.local, tris, direction)))
             if len(mesh.local_edges) and edges_on_show:
                 segs, _ = self._near_segments_local(mesh, px - r, py - r,
@@ -8478,8 +8481,10 @@ class Viewport(QOpenGLWidget):
                     pts = np.asarray(_g.get_control_points(obj.shape), float)
                     # a dimension's are handles, not a polygon to draw
                     from ..core.dimension import DimensionShape
+                    from ..core.level import LevelShape
                     grid = (("points",)
-                            if isinstance(obj.shape, DimensionShape)
+                            if isinstance(obj.shape,
+                                          (DimensionShape, LevelShape))
                             else None)
             except _g.GeometryError:
                 return (None, None)
