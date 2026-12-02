@@ -5,6 +5,8 @@
 - **Untrim by clicking the trim edge.** Each click removes that loop and
   the command stays open; on solids the hole or boss closes. New
   `untrimholes`, `untrimall` and `untrimborder`, plus `KeepTrimObjects`.
+- **Trim keeps its cutters.** They stay selected after the command, and a
+  part that only touches a cutter can still be trimmed away.
 - **Grid crash guard.** A freed vertex array is skipped and logged to
   `crash.log` instead of crashing the driver.
 

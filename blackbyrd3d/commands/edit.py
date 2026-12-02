@@ -592,6 +592,7 @@ def cmd_trim(ctx):
     part, so it asks which piece instead, as trim always did.
     """
     cutters = yield SelectReq("Select cutting objects", keep=True)
+    ctx.select_result(cutters)
     cutting = [(c.id, c.shape) for c in cutters]
     shown = tuple(c.id for c in cutters)
     trimmed = 0
@@ -644,8 +645,7 @@ def _pieces_to_trim(ctx, target, cutting):
     except g.GeometryError:
         pieces = []
     if len(pieces) < 2:
-        if target.kind == "curve" and any(
-                g.shapes_touch(target.shape, c) for c in others):
+        if any(g.shapes_touch(target.shape, c) for c in others):
             return [target.shape]
         ctx.echo(f"The cutters do not cross {target.name}; nothing to trim.")
         return None
