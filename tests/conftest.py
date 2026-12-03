@@ -72,6 +72,20 @@ def _qapp():
     yield app
 
 
+@pytest.fixture(autouse=True)
+def _no_keys_held(_qapp):
+    """Nothing held down as a test starts. A QTest click with Ctrl leaves
+    Ctrl in the application's modifiers until the next event, and the
+    gumball, asking for it, then turned into the fillet one in whatever
+    test ran next in that worker."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QWindow
+    from PySide6.QtTest import QTest
+    window = QWindow()
+    QTest.keyRelease(window, Qt.Key.Key_Control)
+    window.destroy()
+
+
 @pytest.fixture(scope="module", autouse=True)
 def _delete_the_windows_a_file_leaves(_qapp):
     """Delete every top-level widget a test file made once it is done.
