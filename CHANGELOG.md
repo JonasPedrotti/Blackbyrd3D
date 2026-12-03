@@ -18,6 +18,8 @@
   detail example shows one. Files with level marks need 0.9.0 or newer.
 - **Circles drawn whole.** A circle seen at a slant no longer comes out
   dotted on the half running away from the eye.
+- **Copy to Layer.** Right-clicking a layer offers Copy to Layer next to
+  Move to Layer; the icons under the Layers and Sheets lists are larger.
 
 ## 0.8.0
 
