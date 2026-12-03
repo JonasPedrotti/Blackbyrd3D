@@ -23,6 +23,8 @@
 - **Slanted dimensions.** `dim` between two slanted points, across the
   plane or through space, is drawn at once along their line and measures
   the true length.
+- **Perp on solids.** The perpendicular snap finds its foot on the edges
+  of solids and surfaces too, not only on curves.
 
 ## 0.8.0
 

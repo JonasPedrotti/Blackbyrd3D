@@ -923,7 +923,16 @@ class SnapIndex:
                 pts.append(p)
                 kinds.append("appint")
         if self.types.get("perp") and base_point is not None:
-            for p in self._perp_feet(objects, base_point):
+            # a solid's or a surface's edges only where they reach the
+            # cursor: a foot far off is never picked, and a drawing full of
+            # solids has thousands of them
+            breps = [obj for obj in (close if close is not None else
+                                     _reaching(objects, camera, px, py, width,
+                                               height, radius_px,
+                                               block["boxes"]))
+                     if obj.kind in ("solid", "surface")]
+            curves = [obj for obj in objects if obj.kind == "curve"]
+            for p in self._perp_feet([*curves, *breps], base_point):
                 pts.append(p)
                 kinds.append("perp")
 
@@ -1133,29 +1142,28 @@ class SnapIndex:
         return float(along[i]), [(self.guides[i], point)]
 
     def _perp_feet(self, objects, base_point) -> list:
-        """Feet of perpendiculars from base_point onto visible curves.
+        """Feet of perpendiculars from base_point onto the edges of curves,
+        surfaces and solids.
 
         Every foot on every piece, not only the nearest one: a polyline's
         far sides and a circle's far side are as perpendicular, and the
         cursor picks among them."""
         from OCP.Extrema import Extrema_ExtPC
-        from .occ import EDGE, TopExp_Explorer, edge_adaptor, gp_Pnt, to_edge
+        from .occ import edge_adaptor, gp_Pnt
         base = gp_Pnt(*[float(c) for c in base_point])
         feet = []
         for obj in objects:
-            if obj.kind != "curve":
+            if obj.kind not in ("curve", "surface", "solid"):
                 continue
-            exp = TopExp_Explorer(obj.shape, EDGE)
-            while exp.More():
+            for edge in geometry.edges_of(obj.shape):
                 try:
-                    ext = Extrema_ExtPC(base, edge_adaptor(to_edge(exp.Current())))
+                    ext = Extrema_ExtPC(base, edge_adaptor(edge))
                     if ext.IsDone():
                         for s in range(1, ext.NbExt() + 1):
                             p = ext.Point(s).Value()
                             feet.append((p.X(), p.Y(), p.Z()))
                 except Exception:
                     pass
-                exp.Next()
         return feet
 
     def _near(self, objects, camera, px, py, width, height, radius_px,
