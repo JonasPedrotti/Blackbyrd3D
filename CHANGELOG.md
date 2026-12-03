@@ -20,6 +20,9 @@
   dotted on the half running away from the eye.
 - **Copy to Layer.** Right-clicking a layer offers Copy to Layer next to
   Move to Layer; the icons under the Layers and Sheets lists are larger.
+- **Slanted dimensions.** `dim` between two slanted points, across the
+  plane or through space, is drawn at once along their line and measures
+  the true length.
 
 ## 0.8.0
 
