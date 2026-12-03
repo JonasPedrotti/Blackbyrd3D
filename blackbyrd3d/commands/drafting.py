@@ -495,7 +495,9 @@ def place_note(ctx, lay):
 @command("dim", aliases=("dimension", "dimlinear", "dimaligned"),
          space="paper")
 def cmd_dim(ctx):
-    """Linear dimension between two points, on a layout or in the model."""
+    """Linear dimension between two points, on a layout or in the model.
+    Slanted points in the model, across the plane or through space, are
+    dimensioned at once along their line."""
     lay = _active_layout(ctx)
     if lay is None:
         yield from _dim_in_the_model(ctx)
@@ -547,15 +549,29 @@ def _dim_in_the_model(ctx):
     """A linear dimension in the model, on the construction plane: two
     points, then where its line goes. Auto measures along the plane's x or
     y, whichever the line is pulled away from, as Rhino's Dim does;
-    Aligned along the two points."""
+    Aligned along the two points. Two points on a slant, across the plane
+    or up through space, are dimensioned at once along their line."""
     from ..core.dimension import DimensionShape
     cp = ctx.cplane
     p1 = yield PointReq("First dimension point")
-    p2 = yield PointReq("Second dimension point", rubber_from=p1)
+    p2 = yield PointReq("Second dimension point", rubber_from=p1,
+                        choices={"Direction": _DIM_DIRECTIONS})
     if np.linalg.norm(np.subtract(p2, p1)) < 1e-9:
         ctx.echo("Points coincide.")
         return
     style = _dim_style_for(ctx, p1, p2)
+    if ctx.opt("Direction", "Auto") == "Auto" and _on_a_slant(cp, p1, p2):
+        try:
+            shape = DimensionShape(p1, p2, p1, direction=np.subtract(p2, p1),
+                                   normal=_slant_normal(cp, p1, p2), **style)
+        except g.GeometryError:
+            ctx.echo("Nothing to measure between those points.")
+            return
+        obj = ctx.scene.add(shape, name="Dimension")
+        ctx.select_result([obj])
+        ctx.echo(f"Dimension placed: {shape.label}. Edit its text height, "
+                 "decimals and suffix in Properties.")
+        return
 
     def made(at):
         try:
@@ -577,6 +593,30 @@ def _dim_in_the_model(ctx):
     ctx.select_result([obj])
     ctx.echo(f"Dimension placed: {shape.label}. Edit its text height, "
              "decimals and suffix in Properties.")
+
+
+def _on_a_slant(cp, p1, p2) -> bool:
+    """Whether the line between two points runs along neither of the
+    plane's axes."""
+    d = np.subtract(p2, p1).astype(float)
+    d /= np.linalg.norm(d)
+    return all(abs(abs(float(np.dot(d, a))) - 1.0) > 1e-6
+               for a in (np.asarray(cp.xdir, float),
+                         np.asarray(cp.ydir, float)))
+
+
+def _slant_normal(cp, p1, p2):
+    """The plane a slanted dimension is drawn on: the one through its two
+    points that leans least from the construction plane, or for a line
+    straight up from it, the one facing along the plane's y."""
+    d = np.subtract(p2, p1).astype(float)
+    d /= np.linalg.norm(d)
+    for ref in (cp.normal, cp.ydir):
+        r = np.asarray(ref, float)
+        n = r - d * float(np.dot(r, d))
+        if np.linalg.norm(n) > 1e-6:
+            return tuple(n / np.linalg.norm(n))
+    return tuple(np.asarray(cp.normal, float))
 
 
 def _dim_direction(ctx, cp, p1, p2, at):

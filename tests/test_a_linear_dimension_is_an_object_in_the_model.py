@@ -141,18 +141,31 @@ def test_the_command_places_a_horizontal_dimension(env):
     scene, sel, _hist, _ctx, proc = env
     proc.run("dim")
     proc.provide((0.0, 0.0, 0.0))
-    proc.provide((30.0, 40.0, 0.0))
-    proc.provide((10.0, 60.0, 0.0))           # pulled out above: horizontal
+    proc.provide((30.0, 0.0, 0.0))
+    proc.provide((10.0, 20.0, 0.0))
 
     (dim,) = _dims(scene)
     assert dim.shape.measured == pytest.approx(30.0)
     assert sel.ids == [dim.id]
 
 
-def test_pulled_out_sideways_it_measures_upright(env):
+def test_horizontal_between_slanted_points_measures_across(env):
     scene, _sel, _hist, _ctx, proc = env
     proc.run("dim")
     proc.provide((0.0, 0.0, 0.0))
+    proc.set_option("Direction", "Horizontal")
+    proc.provide((30.0, 40.0, 0.0))
+    proc.provide((10.0, 60.0, 0.0))
+
+    (dim,) = _dims(scene)
+    assert dim.shape.measured == pytest.approx(30.0)
+
+
+def test_vertical_between_slanted_points_measures_upright(env):
+    scene, _sel, _hist, _ctx, proc = env
+    proc.run("dim")
+    proc.provide((0.0, 0.0, 0.0))
+    proc.set_option("Direction", "Vertical")
     proc.provide((30.0, 40.0, 0.0))
     proc.provide((60.0, 20.0, 0.0))
 
@@ -160,12 +173,46 @@ def test_pulled_out_sideways_it_measures_upright(env):
     assert dim.shape.measured == pytest.approx(40.0)
 
 
+def test_slanted_points_are_dimensioned_at_once(env):
+    scene, sel, _hist, _ctx, proc = env
+    proc.run("dim")
+    proc.provide((0.0, 0.0, 0.0))
+    proc.provide((30.0, 40.0, 0.0))
+
+    (dim,) = _dims(scene)
+    assert dim.shape.measured == pytest.approx(50.0)
+    assert dim.shape.at == pytest.approx((0.0, 0.0, 0.0))
+    assert sel.ids == [dim.id]
+    assert not proc.active
+
+
+def test_points_slanted_in_space_measure_their_true_length(env):
+    scene, _sel, _hist, _ctx, proc = env
+    proc.run("dim")
+    proc.provide((0.0, 0.0, 0.0))
+    proc.provide((30.0, 0.0, 40.0))
+
+    (dim,) = _dims(scene)
+    assert dim.shape.measured == pytest.approx(50.0)
+    assert abs(np.dot(dim.shape.normal, (0.6, 0.0, 0.8))) < 1e-9
+
+
+def test_a_line_straight_up_is_dimensioned_at_once(env):
+    scene, _sel, _hist, _ctx, proc = env
+    proc.run("dim")
+    proc.provide((5.0, 5.0, 0.0))
+    proc.provide((5.0, 5.0, 25.0))
+
+    (dim,) = _dims(scene)
+    assert dim.shape.measured == pytest.approx(25.0)
+
+
 def test_aligned_measures_between_the_points(env):
     scene, _sel, _hist, _ctx, proc = env
     proc.run("dim")
     proc.provide((0.0, 0.0, 0.0))
-    proc.provide((30.0, 40.0, 0.0))
     proc.set_option("Direction", "Aligned")
+    proc.provide((30.0, 40.0, 0.0))
     proc.provide((0.0, 10.0, 0.0))
 
     (dim,) = _dims(scene)

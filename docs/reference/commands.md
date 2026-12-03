@@ -144,7 +144,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `detailmode` | Set how the detail you are in draws the model: Technical, Hidden, Wireframe, Shaded, Plaster or PlasterColor. |
 | `detailscale` | Set the scale of the detail you are in, e.g. 1:20. |
 | `detailsection` | Cut the detail you are in with a section plane: what is in front is removed, cut faces are hatched. |
-| `dim` (`dimension`, `dimlinear`, `dimaligned`) | Linear dimension between two points, on a layout or in the model. |
+| `dim` (`dimension`, `dimlinear`, `dimaligned`) | Linear dimension between two points, on a layout or in the model. Slanted points in the model, across the plane or through space, are dimensioned at once along their line. |
 | `dimangle` (`dimangular`) | Angular dimension on a layout, from a vertex and two directions. |
 | `dimdiameter` (`dimdia`) | Diameter dimension on a layout. |
 | `dimradius` (`dimr`) | Radius dimension on a layout. |
