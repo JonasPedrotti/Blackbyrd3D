@@ -40,8 +40,8 @@ Built on [Serpentine3D](https://github.com/chisomobanzi/Serpentine3D) by Chisomo
   `booleanunion` and more than 200 others, with Rhino's aliases, object
   snaps, layers and a gumball that pushes faces and rounds edges by hand.
 - **Drawings from the model.** A4 to A0 sheets with live detail views,
-  hidden-line views, dimensions, hatching and title blocks, printed to
-  vector PDF.
+  hidden-line views, dimensions, level marks, hatching and title blocks,
+  printed to vector PDF.
 - **Headless.** Script it in the built-in editor, batch it with
   `byrd3d-batch`, or let any MCP client drive a live session. See the
   [scripting guide](docs/howto/scripting.md) and the
@@ -67,7 +67,7 @@ before you draw a line.
 |                                                                                                                                                                                    |                                                                                                                         |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | <img src="assets/examples/cabin.png" alt="A garden cabin cut open by a clipping plane standing beside it, showing its hatched walls, floors and ridge purlin and the door inside"> | <img src="assets/examples/detail.png" alt="Construction detail of a full-height window between floor slab and terrace"> |
-| **3D modelling** with surfaces, solids, boolean operations and clipping planes.                                                                                                    | **2D drafting** with lineweights, material hatches, dimensions and text.                                                |
+| **3D modelling** with surfaces, solids, boolean operations and clipping planes.                                                                                                    | **2D drafting** with lineweights, material hatches, dimensions, level marks and text.                                   |
 | <img src="assets/examples/stool-sheet.png" alt="Workshop drawing of a stool with crossed rails">                                                                                   | <img src="assets/examples/urban.png" alt="A city quarter in plaster colour, with a park and a tower">                   |
 | **Workshop sheets** with live views of the solid model at 1:5.                                                                                                                     | **Plaster colour display** with ambient occlusion and block instances.                                                  |
 

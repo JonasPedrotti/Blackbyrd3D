@@ -102,6 +102,16 @@ click inside linework), `scalebar`, `titleblock`, `sheetindex`,
 Everything on a sheet is clickable: drag to move, Delete to remove,
 `annotedit` to change text or hatch patterns. All of it is undoable.
 
+**Level marks** (`level`, also `kote`) live in the model and write the
+height of the point they are set on, updated whenever the mark moves. In a
+top view they are plan marks (a quartered circle on a cross), in a front,
+back, left or right view side marks (a triangle under a line). A section
+drawn flat on the Top plane takes **Type=Side**: the mark lies flat and
+writes y. The reference height, size, suffix, a second line, unit, decimals
+and decimal mark are set in Properties, for every selected mark at once.
+`levelreference` picks the point that reads ±0, `sellevel` selects every
+mark and `levelcast` turns marks into plain curves, hatches and text.
+
 **Associative dimensions**: a `dim` picked fully inside a detail
 anchors to model space and re-projects when the detail pans or changes
 scale. Hand-moving the dimension breaks the anchor on purpose.

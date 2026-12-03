@@ -510,3 +510,43 @@ def test_typing_into_the_second_line_reaches_every_mark():
     props.level_second.editingFinished.emit()
     assert [scene.get(o.id).shape.second_line for o in objs] == \
         ["Terrasse", "Terrasse"]
+
+
+# --- a section drawn flat (fifth round) -------------------------------------
+# 2D sections are drawn on the Top plane, y being the height: a side mark
+# set there lies flat and writes y.
+
+def test_a_side_mark_in_a_flat_section_reads_y():
+    flat = LevelShape((1300.0, -40.0, 0.0), (1, 0, 0), (0, 1, 0),
+                      kind="side", model_units="mm")
+    assert flat.label == "-0.04"
+    _o, u, v, n = flat.frame()
+    assert v == pytest.approx((0, 1, 0))
+    assert n == pytest.approx((0, 0, 1))
+    (lo, hi) = g.bbox(flat)
+    assert hi[2] - lo[2] == pytest.approx(0.0, abs=1e-6), "it lies flat"
+    assert hi[1] > -40.0, "it stands above its point, up the drawing"
+    moved = g.translate(flat, (0.0, 100.0, 0.0))
+    assert moved.label == "+0.06"
+    back = g.shape_from_bytes(g.shape_to_bytes(moved))
+    assert back.up == pytest.approx((0, 1, 0))
+    assert back.label == "+0.06"
+
+
+def test_side_on_the_top_plane_makes_a_flat_mark(env):
+    scene, _sel, _hist, _ctx, proc = env
+    proc.run("level")
+    proc.set_option("Type", "Side")
+    proc.provide((0.0, 2600.0, 0.0))
+    proc.provide(None)
+    (mark,) = _levels(scene)
+    assert mark.shape.kind == "side"
+    assert mark.shape.up == pytest.approx((0, 1, 0))
+    assert mark.shape.label == "+2.60"
+
+
+def test_a_plan_mark_turned_side_still_measures_z():
+    plan = _level(2800.0)
+    side = plan.edited(kind="side")
+    assert side.up == pytest.approx((0, 0, 1))
+    assert side.label == "+2.80"

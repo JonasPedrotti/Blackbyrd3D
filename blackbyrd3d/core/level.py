@@ -40,14 +40,21 @@ STYLE_DEFAULTS = {
 _UP = np.array([0., 0., 1.])
 
 
-def _horizontal(u):
-    """`u` laid flat and made a unit vector: a level reads level."""
-    u = np.asarray(u, float).copy()
-    u[2] = 0.0
-    n = float(np.linalg.norm(u))
+def _unit(v, fallback):
+    v = np.asarray(v, float)
+    n = float(np.linalg.norm(v))
     if not math.isfinite(n) or n < 1e-9:
-        return np.array([1., 0., 0.])
-    return u / n
+        return np.asarray(fallback, float)
+    return v / n
+
+
+def _across(u, up):
+    """`u` square to `up` and made a unit vector: a level reads level."""
+    u = np.asarray(u, float)
+    u = u - up * float(np.dot(u, up))
+    fallback = np.array([1., 0., 0.]) if abs(up[0]) < 0.9 \
+        else np.array([0., 1., 0.])
+    return _unit(u, fallback - up * float(np.dot(fallback, up)))
 
 
 class LevelShape(TopoDS_Compound):
@@ -55,18 +62,24 @@ class LevelShape(TopoDS_Compound):
     of, and rebuilt whenever it is moved or edited so its figure always
     says how high its point stands above `reference`.
 
-    `point` is the point marked and `direction` the way its text reads,
-    always laid flat; its plane is the floor in plan and the upright plane
-    through that direction at the side.
+    `point` is the point marked and `direction` the way its text reads. A
+    plan mark lies on the floor and writes the point's z. A side mark
+    stands in the plane through `direction` and `up` and writes how far
+    the point is along `up`: z in an elevation, where up is up, and y in a
+    section drawn flat on the Top plane, where the drawing's up is y.
     """
 
-    def __init__(self, point, direction=(1., 0., 0.), **style):
-        self._initialize(np.asarray(point, float), _horizontal(direction),
+    def __init__(self, point, direction=(1., 0., 0.), up=(0., 0., 1.),
+                 **style):
+        self._initialize(np.asarray(point, float), direction, up,
                          _style(style))
 
-    def _initialize(self, point, u, style):
+    def _initialize(self, point, u, up, style):
+        up = _unit(up, _UP)
+        u = _across(u, _UP if style["kind"] == "plan" else up)
         self._point = tuple(float(v) for v in point)
         self._u = tuple(float(v) for v in u)
+        self._up = tuple(float(v) for v in up)
         self._style = dict(style)
         brep = self._build()
         super().__init__()
@@ -76,9 +89,9 @@ class LevelShape(TopoDS_Compound):
         self._brep = brep
 
     @classmethod
-    def _from_parts(cls, point, u, style):
+    def _from_parts(cls, point, u, up, style):
         out = cls.__new__(cls)
-        out._initialize(np.asarray(point, float), _horizontal(u), style)
+        out._initialize(np.asarray(point, float), u, up, style)
         return out
 
     # --- what it is ---------------------------------------------------------
@@ -90,6 +103,11 @@ class LevelShape(TopoDS_Compound):
     @property
     def direction(self):
         return self._u
+
+    @property
+    def up(self):
+        """The way a side mark measures: z, or y in a flat section."""
+        return self._up
 
     @property
     def style(self) -> dict:
@@ -118,7 +136,8 @@ class LevelShape(TopoDS_Compound):
         """How high the point stands above the reference, in the unit the
         mark is written in."""
         s = self._style
-        value = self._point[2] - s["reference"]
+        along = _UP if s["kind"] == "plan" else np.asarray(self._up)
+        value = float(np.dot(self._point, along)) - s["reference"]
         if s["unit"] == "model":
             return value
         from ..utils.units import convert
@@ -156,7 +175,7 @@ class LevelShape(TopoDS_Compound):
         if self._style["kind"] == "plan":
             n = _UP.copy()
         else:
-            n = np.cross(u, _UP)
+            n = np.cross(u, np.asarray(self._up))
         return np.asarray(self._point), u, np.cross(n, u), n
 
     def _build(self):
@@ -278,6 +297,7 @@ class LevelShape(TopoDS_Compound):
         style = dict(self._style)
         style.update({k: v for k, v in changes.items() if k in STYLE_DEFAULTS})
         return self._from_parts(changes.get("point", self._point), self._u,
+                                self._up,
                                 _style(style))
 
     def control_points(self) -> list:
@@ -302,16 +322,17 @@ class LevelShape(TopoDS_Compound):
         a = m[:3, :3]
         point = a @ np.asarray(self._point) + m[:3, 3]
         u2 = a @ np.asarray(self._u)
+        up2 = a @ np.asarray(self._up)
         style = dict(self._style)
         scale = abs(float(np.linalg.det(a))) ** (1 / 3)
         uniform = np.allclose(a @ a.T, np.eye(3) * scale ** 2, atol=1e-9)
         if uniform and scale > 1e-12 \
                 and not math.isclose(scale, 1.0, rel_tol=1e-12):
             style["text_height"] = float(style["text_height"]) * scale
-        return self._from_parts(point, u2, style)
+        return self._from_parts(point, u2, up2, style)
 
     def copy(self):
-        return self._from_parts(self._point, self._u, self._style)
+        return self._from_parts(self._point, self._u, self._up, self._style)
 
     def snap_points(self):
         return [(self._point, "end")]
@@ -348,7 +369,7 @@ class LevelShape(TopoDS_Compound):
     # --- saving -------------------------------------------------------------
 
     def to_bytes(self):
-        header = json.dumps(dict(point=self._point, u=self._u,
+        header = json.dumps(dict(point=self._point, u=self._u, up=self._up,
                                  style=self._style),
                             ensure_ascii=False).encode("utf-8")
         return LEVEL_TAG + struct.pack("<I", len(header)) + header
@@ -360,7 +381,8 @@ class LevelShape(TopoDS_Compound):
         header = json.loads(data[start + 4:start + 4 + size])
         style = dict(header.get("style", {}))
         style.pop("symbol_size", None)
-        return cls._from_parts(header["point"], header["u"], _style(style))
+        return cls._from_parts(header["point"], header["u"],
+                               header.get("up", (0., 0., 1.)), _style(style))
 
 
 def _children(compound):

@@ -634,19 +634,20 @@ _LEVEL_TYPES = ["Auto", "Plan", "Side"]
 @command("level", aliases=("kote", "spotelevation", "levelmark"))
 def cmd_level(ctx):
     """Level marks (Kote): click points and each gets its height written
-    beside it, read from its z and kept up to date when it moves. Type=Auto
-    makes a plan mark in a top view and a side mark (triangle under a line)
-    in a front, back, left or right view; Plan and Side force one. Suffix,
-    a second line, unit, decimals, decimal separator, symbol and reference
-    height are edited in Properties."""
+    beside it, kept up to date when it moves. Type=Auto makes a plan mark
+    in a top view and a side mark (triangle under a line) in a front, back,
+    left or right view; Plan and Side force one. Type=Side on the Top plane
+    makes a flat side mark that writes y, for a section drawn flat.
+    Reference height, size, suffix, second line, unit, decimals, decimal
+    mark and symbol are edited in Properties."""
     from ..core.level import LevelShape
     style = _level_style_for(ctx)
     made = []
 
     def placed(point):
-        kind, u = _level_frame(ctx)
+        kind, u, up = _level_frame(ctx)
         try:
-            return LevelShape(point, u, **{**style, "kind": kind})
+            return LevelShape(point, u, up, **{**style, "kind": kind})
         except g.GeometryError:
             return None
 
@@ -671,15 +672,20 @@ def cmd_level(ctx):
 
 
 def _level_frame(ctx):
-    """(kind, reading direction) of a new level mark, from the Type option
-    and the construction plane it is placed on."""
+    """(kind, reading direction, up) of a new level mark, from the Type
+    option and the construction plane it is placed on. A side mark
+    measures along the plane's y: z in a front or side view, y on the Top
+    plane, where a section is drawn flat."""
     cp = ctx.cplane
     mode = ctx.opt("Type", "Auto")
     if mode == "Auto":
         kind = "side" if abs(float(cp.normal[2])) < 0.5 else "plan"
     else:
         kind = mode.lower()
-    return kind, tuple(cp.xdir)
+    # a plan mark keeps z as its up, so turned into a side mark later it
+    # still measures z
+    up = tuple(cp.ydir) if kind == "side" else (0.0, 0.0, 1.0)
+    return kind, tuple(cp.xdir), up
 
 
 def _level_style_for(ctx) -> dict:
