@@ -16,8 +16,8 @@ _GAP = 10
 def list_button(glyph: str, tip: str, slot) -> QPushButton:
     button = QPushButton()
     button.setIcon(icons.list_icon(glyph))
-    button.setIconSize(QSize(16, 16))
-    button.setFixedSize(26, 24)
+    button.setIconSize(QSize(18, 18))
+    button.setFixedSize(28, 26)
     button.setFlat(True)
     button.setStyleSheet(_STYLE)
     button.setToolTip(tip)

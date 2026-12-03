@@ -2,9 +2,7 @@
 
 Asked for: with objects selected, right-click another layer in the panel
 and have the option to move them there. Rhino calls it "Change Object
-Layer"; the request itself suggested "Move to layer" reads better, and
-the entry goes one further and says what it will do, "Move 3 objects to
-Walls", the way the menu's "Move out of Walls" already does.
+Layer"; here it is "Move to Layer", next to "Copy to Layer".
 
 The entry is always there so it can be found, and is greyed when there is
 nothing it could do: nothing selected, or everything selected already on
@@ -61,30 +59,17 @@ def _row(panel, layer_id):
     return row
 
 
-def _entry(menu, starts_with="Move"):
-    """The move-to-layer entry, whatever count and name it carries."""
-    hits = [x for x in menu.actions()
-            if not x.isSeparator() and x.text().startswith(starts_with)
-            and " to " in x.text() or x.text() == "Move to layer"]
+def _entry(menu):
+    hits = [x for x in menu.actions() if x.text() == "Move to Layer"]
     assert len(hits) == 1, [x.text() for x in menu.actions()]
     return hits[0]
 
 
-def test_the_entry_says_what_it_will_do(env):
+def test_with_a_selection_it_is_enabled(env):
     scene, sel, _h, panel, _walls, roof, a, b = env
     sel.set([a.id, b.id])
 
-    entry = _entry(panel._menu_for(roof.id))
-
-    assert entry.text() == "Move 2 objects to Roof"
-    assert entry.isEnabled()
-
-
-def test_one_object_is_not_plural(env):
-    scene, sel, _h, panel, _walls, roof, a, _b = env
-    sel.set([a.id])
-
-    assert _entry(panel._menu_for(roof.id)).text() == "Move 1 object to Roof"
+    assert _entry(panel._menu_for(roof.id)).isEnabled()
 
 
 def test_triggering_it_moves_the_selection_onto_that_layer(env):
@@ -123,7 +108,6 @@ def test_with_nothing_selected_it_is_there_but_greyed(env):
 
     entry = _entry(panel._menu_for(roof.id))
 
-    assert entry.text() == "Move to layer"
     assert not entry.isEnabled()
 
 
@@ -136,16 +120,17 @@ def test_moving_onto_the_layer_they_are_already_on_is_greyed(env):
     assert not entry.isEnabled()
 
 
-def test_only_the_ones_elsewhere_are_counted(env):
-    """A on Walls, B already on Roof: moving to Roof moves one."""
+def test_only_the_ones_elsewhere_are_moved(env):
+    """A on Walls, B already on Roof: moving to Roof still works."""
     scene, sel, _h, panel, _walls, roof, a, b = env
     scene.update(b.id, layer_id=roof.id)
     sel.set([a.id, b.id])
 
     entry = _entry(panel._menu_for(roof.id))
-
-    assert entry.text() == "Move 1 object to Roof"
     assert entry.isEnabled()
+    entry.trigger()
+
+    assert scene.get(a.id).layer_id == roof.id
 
 
 def test_the_target_is_the_row_under_the_pointer_not_the_picked_rows(env):
@@ -176,7 +161,7 @@ def test_a_panel_built_without_a_selection_offers_no_such_entry():
 
     texts = [x.text() for x in panel._menu_for(roof.id).actions()]
 
-    assert not any(t.startswith("Move") and " to " in t or t == "Move to layer"
-                   for t in texts)
+    assert "Move to Layer" not in texts
+    assert "Copy to Layer" not in texts
     panel.deleteLater()
     QApplication.processEvents()

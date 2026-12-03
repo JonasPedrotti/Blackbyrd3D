@@ -848,21 +848,17 @@ class LayersPanel(QWidget):
                        lambda: self._new_sublayer_under(layer_id))
         menu.addSeparator()
         if self.selection is not None:
-            # The one entry about objects rather than layers: what the
+            # The entries about objects rather than layers: what the
             # drawing has selected goes onto the row under the pointer
-            # (issue #27). Always offered, so it can be found; greyed
-            # when there is nothing it could do; and named for what it
-            # will do, the way "Move out of Walls" is.
-            moving = self._movable_to(layer_id)
-            if moving:
-                n = len(moving)
-                text = (f"Move {n} object{'s' if n != 1 else ''} "
-                        f"to {layers.get(layer_id).name}")
-            else:
-                text = "Move to layer"
+            # (issue #27). Always offered, greyed when there is nothing
+            # they could do.
+            moving = bool(self._movable_to(layer_id))
             act = menu.addAction(
-                text, lambda: self._move_selection_to(layer_id))
-            act.setEnabled(bool(moving))
+                "Move to Layer", lambda: self._move_selection_to(layer_id))
+            act.setEnabled(moving)
+            act = menu.addAction(
+                "Copy to Layer", lambda: self._copy_selection_to(layer_id))
+            act.setEnabled(moving)
             menu.addSeparator()
         self._add_hatch_menu(menu, ids)
         menu.addSeparator()
@@ -900,6 +896,22 @@ class LayersPanel(QWidget):
         self.history.checkpoint("move to layer")
         self.scene.update_many(ids, layer_id=layer_id)
         self.scene.notify("layers")
+
+    def _copy_selection_to(self, layer_id):
+        """Copy what the drawing has selected onto this layer, in place:
+        one undo step, the originals stay selected where they were."""
+        ids = self._movable_to(layer_id)
+        if not ids:
+            return
+        self.history.checkpoint("copy to layer")
+        scene = self.scene
+        with scene.batched():
+            for i in ids:
+                o = scene.get(i)
+                shape = o.shape.copy() if o.kind == "picture" else o.shape
+                made = scene.add_from(shape, o)
+                scene.update(made.id, layer_id=layer_id, name=o.name)
+        scene.notify("layers")
 
     def _add_hatch_menu(self, menu, ids):
         """The fill a hatch drawn on these layers starts out with.
