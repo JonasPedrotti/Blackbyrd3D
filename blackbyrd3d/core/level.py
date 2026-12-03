@@ -26,7 +26,7 @@ STYLE_DEFAULTS = {
     "kind": "plan",
     "plan_symbol": "quarters",
     "side_symbol": "half",
-    "text_height": 200.0,
+    "text_height": 1.0,     # its size: the symbol grows with it
     "unit": "m",
     "decimals": 2,
     "separator": ".",
@@ -107,6 +107,13 @@ class LevelShape(TopoDS_Compound):
         return s["plan_symbol"] if s["kind"] == "plan" else s["side_symbol"]
 
     @property
+    def symbol_extent(self) -> float:
+        """The symbol's size as drawn, following the text height: the
+        circle's radius in plan, the triangle's height at the side."""
+        h = float(self._style["text_height"])
+        return h if self._style["kind"] == "plan" else 0.9 * h
+
+    @property
     def height(self) -> float:
         """How high the point stands above the reference, in the unit the
         mark is written in."""
@@ -122,7 +129,11 @@ class LevelShape(TopoDS_Compound):
         """The height as written: signed, ±0 at the reference."""
         s = self._style
         decimals = int(s["decimals"])
-        number = f"{abs(self.height):.{decimals}f}"
+        from decimal import ROUND_HALF_UP, Decimal
+        # half up, as a drawing rounds: 280.5 reads 281, not the even 280
+        exact = Decimal(repr(abs(self.height)))
+        number = str(exact.quantize(Decimal(1).scaleb(-decimals),
+                                    rounding=ROUND_HALF_UP))
         if float(number) == 0:
             sign = "±"
         else:
@@ -158,6 +169,7 @@ class LevelShape(TopoDS_Compound):
             return tuple(origin + u * x + v * y)
 
         lines, faces, lettering = [], [], []
+        self._texts = []
 
         def line(p, q):
             if math.dist(p, q) > 1e-12:
@@ -185,16 +197,18 @@ class LevelShape(TopoDS_Compound):
             place[:3, 2] = n
             place[:3, 3] = world(x - min(0.0, x0), y - (y1 if below else 0.0))
             lettering.append(geometry.apply_matrix(letters, place))
+            self._texts.append((text, place))
             return x + (x1 - min(0.0, x0))
 
         second = self._style["second_line"]
+        size = self.symbol_extent
         if self._style["kind"] == "plan":
-            r = 1.5 * h
-            reach = 1.6 * r
+            r = size
+            reach = 1.4 * r
             start = r + 2 * gap
-            write(self.label, start, gap)
-            write(second, start, -gap, below=True)
-            line((-reach, 0.0), (start - gap, 0.0))
+            end = max(write(self.label, start, gap),
+                      write(second, start, -gap, below=True))
+            line((-reach, 0.0), (max(end, start) + gap, 0.0))
             line((0.0, -reach), (0.0, reach))
             lines.append(geometry.make_circle(world(0.0, 0.0), r,
                                               normal=tuple(n)))
@@ -202,7 +216,7 @@ class LevelShape(TopoDS_Compound):
                 for a in (math.pi / 2, 3 * math.pi / 2):
                     fill(_sector(world, r, a))
         else:
-            t = h * 1.2
+            t = size
             w = t / math.sqrt(3)
             tip, left, right = (0.0, 0.0), (-w, t), (w, t)
             top = (0.0, t)
@@ -302,6 +316,24 @@ class LevelShape(TopoDS_Compound):
     def snap_points(self):
         return [(self._point, "end")]
 
+    def cast(self):
+        """(curves, hatches, texts): the mark taken apart into ordinary
+        objects, its lines as curves, its filled symbol parts as solid
+        hatches and its writing as editable text. The height is written in
+        as it reads now and no longer follows the point."""
+        from .hatch import HatchShape
+        from .text_object import TextShape
+        curves = [geometry.copy_shape(part)
+                  for part in _children(self._linework)]
+        _o, u, _v, _n = self.frame()
+        hatches = [HatchShape(face, "solid", xdir=tuple(u))
+                   for face in self._symbol_fill]
+        texts = [geometry.apply_matrix(
+                     TextShape(text, float(self._style["text_height"]),
+                               self._style["font_family"]), place)
+                 for text, place in self._texts]
+        return curves, hatches, texts
+
     def to_curves(self):
         """Its lines and lettering as ordinary curves; the symbol's fills
         are left out, its outline is among the lines."""
@@ -326,8 +358,9 @@ class LevelShape(TopoDS_Compound):
         start = len(LEVEL_TAG)
         size, = struct.unpack("<I", data[start:start + 4])
         header = json.loads(data[start + 4:start + 4 + size])
-        return cls._from_parts(header["point"], header["u"],
-                               _style(header.get("style", {})))
+        style = dict(header.get("style", {}))
+        style.pop("symbol_size", None)
+        return cls._from_parts(header["point"], header["u"], _style(style))
 
 
 def _children(compound):
@@ -363,10 +396,8 @@ def _sector(world, r, start):
 
 
 def default_style(units: str) -> dict:
-    """A new mark's look in a drawing in `units`: text 20 cm high, which
-    is 2 mm on a sheet at 1:100."""
-    from ..utils.units import convert
-    return {"text_height": convert(200.0, "mm", units),
+    """A new mark's look in a drawing in `units`: size 1 in its unit."""
+    return {"text_height": 1.0,
             "model_units": units}
 
 
@@ -385,7 +416,7 @@ def _style(values: dict) -> dict:
     if not math.isfinite(reference):
         raise geometry.GeometryError("Level reference must be a number")
     style["reference"] = reference
-    style["decimals"] = max(0, min(8, int(style["decimals"])))
+    style["decimals"] = max(0, min(3, int(style["decimals"])))
     for key, allowed in (("kind", KINDS), ("plan_symbol", PLAN_SYMBOLS),
                          ("side_symbol", SIDE_SYMBOLS),
                          ("unit", LEVEL_UNITS), ("separator", SEPARATORS)):
@@ -398,3 +429,22 @@ def _style(values: dict) -> dict:
     style["second_line"] = str(style["second_line"])
     style["font_family"] = str(style["font_family"] or "sans")
     return style
+
+
+def sync_units(scene, factor: float | None = None) -> int:
+    """Make every level mark in `scene` read in the drawing's unit, so its
+    figure always matches the model: after the unit is switched (`factor`
+    when the model was scaled with it, which scales the reference too) and
+    after a file is read. How many marks changed."""
+    changed = 0
+    for obj in scene.all():
+        shape = obj.shape
+        if not isinstance(shape, LevelShape):
+            continue
+        if shape.model_units == scene.units and not factor:
+            continue
+        reference = shape.reference * factor if factor else shape.reference
+        scene.replace_shape(obj.id, shape.edited(model_units=scene.units,
+                                                 reference=reference))
+        changed += 1
+    return changed

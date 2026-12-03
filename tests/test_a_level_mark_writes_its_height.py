@@ -69,7 +69,7 @@ def test_plan_lies_flat_and_side_stands_up():
     assert hi[2] == pytest.approx(2800.0, abs=1e-3)
     (lo, hi) = g.bbox(side)
     assert lo[1] == pytest.approx(hi[1], abs=1e-3)
-    assert hi[2] > 2800.0 + 100
+    assert hi[2] > 2800.0 + side.text_height
 
 
 def test_the_symbol_and_figures_are_filled():
@@ -179,9 +179,9 @@ def test_properties_edit_every_selected_mark():
                                               _level(-400.0))
     assert props.form.isRowVisible(props.level_suffix)
 
-    props.level_separator.setCurrentIndex(
-        props.level_separator.findData(","))
+    props.level_separator.button(",").click()
     props.level_suffix.setText("OKFF")
+    props.level_suffix.setModified(True)
     props.level_suffix.editingFinished.emit()
     assert [scene.get(o.id).shape.label for o in objs] == \
         ["+2,80 OKFF", "-0,40 OKFF"]
@@ -193,10 +193,11 @@ def test_properties_edit_every_selected_mark():
 def test_properties_switch_plan_and_side():
     scene, _history, props, (obj,) = _panel_with(_level())
     assert props.describe("objects").detail.startswith("Level")
-    props.level_kind.setCurrentIndex(props.level_kind.findData("side"))
+    props.level_kind.button("side").click()
     assert scene.get(obj.id).shape.kind == "side"
-    assert props.level_symbol.currentData() == "half"
-    props.level_symbol.setCurrentIndex(props.level_symbol.findData("open"))
+    assert props.level_symbol.value() == "half"
+    assert props.level_symbol.button("quarters") is None
+    props.level_symbol.button("open").click()
     assert scene.get(obj.id).shape.symbol == "open"
 
 
@@ -238,3 +239,274 @@ def test_changing_the_drawing_unit_keeps_the_height():
     assert in_metres.point[2] == pytest.approx(2.8)
     assert in_metres.label == level.label == "+2.70"
     assert np.isclose(in_metres.text_height, level.text_height * 0.001)
+
+
+# --- size, line and cast (second round) -------------------------------------
+
+def _horizontal_line_end(level):
+    o, u, v, _n = level.frame()
+    ends = []
+    for edge in g.edges_of(level._linework):
+        pts = np.asarray(g.sample_curve(edge, 2), float) - o
+        if np.allclose(pts @ v, 0.0, atol=1e-6):
+            ends.append(float((pts @ u).max()))
+    return max(ends)
+
+
+def test_the_middle_line_runs_under_the_whole_text():
+    short = _level(kind="plan")
+    long = _level(kind="plan", suffix="OKFF ROHBAU")
+    text_end = g.bbox(long._lettering)[1][0]
+    assert _horizontal_line_end(long) > text_end
+    assert _horizontal_line_end(long) > _horizontal_line_end(short)
+    wide_second = _level(kind="plan", second_line="+2.60 OKRD Terrasse")
+    assert _horizontal_line_end(wide_second) > \
+        g.bbox(wide_second._lettering)[1][0]
+
+
+def test_one_size_grows_text_and_symbol_together():
+    small, big = _level(text_height=50.0), _level(text_height=100.0)
+    assert big.symbol_extent == pytest.approx(2 * small.symbol_extent)
+    (lo, hi) = g.bbox(small)
+    (lo2, hi2) = g.bbox(big)
+    assert (hi2[0] - lo2[0]) == pytest.approx(2 * (hi[0] - lo[0]), rel=0.02)
+    assert g.scale(small, (0, 0, 0), 2.0).symbol_extent ==         pytest.approx(big.symbol_extent)
+
+
+def test_cast_makes_curves_hatches_and_text(env):
+    from blackbyrd3d.core.hatch import HatchShape
+    from blackbyrd3d.core.text_object import TextShape
+    scene, sel, _hist, _ctx, proc = env
+    mark = scene.add(_level(suffix="OKFF", second_line="+2.60 OKRD"),
+                     name="Level")
+    sel.set([mark.id])
+    proc.run("levelcast")
+
+    assert not _levels(scene)
+    shapes = [o.shape for o in scene.all()]
+    texts = [s.text for s in shapes if isinstance(s, TextShape)]
+    assert texts == ["+2.80 OKFF", "+2.60 OKRD"]
+    assert sum(isinstance(s, HatchShape) for s in shapes) == 2
+    assert sum(g.shape_kind(s) == "curve" and not isinstance(
+        s, (TextShape, HatchShape)) for s in shapes) == 3
+    assert len({o.group_id for o in scene.all()}) == 1
+    assert sel.ids == [o.id for o in scene.all()]
+
+
+def test_properties_change_the_sizes_and_cast():
+    scene, _history, props, (obj,) = _panel_with(_level())
+    assert props.form.isRowVisible(props.level_cast)
+    before = scene.get(obj.id).shape.symbol_extent
+    props.level_text_height.setValue(props.level_text_height.value() * 2)
+    assert scene.get(obj.id).shape.symbol_extent == pytest.approx(2 * before)
+    asked = []
+    props.levelCastRequested.connect(lambda: asked.append(True))
+    props.level_cast.click()
+    assert asked == [True]
+
+
+# --- the drawing unit (third round) -----------------------------------------
+# A mark's figure must always match the model, whatever the drawing's unit
+# is switched to and however the file was saved.
+
+def _units_env(env, units="mm"):
+    scene, sel, hist, ctx, proc = env
+    scene.units = units
+    return scene, ctx, proc
+
+
+def test_switching_units_and_scaling_the_model_keeps_the_figure(env):
+    from blackbyrd3d.commands.view import set_units
+    scene, ctx, _proc = _units_env(env)
+    mark = scene.add(_level(2800.0, reference=100.0))
+    set_units(ctx, "m", True)
+    level = scene.get(mark.id).shape
+    assert level.point[2] == pytest.approx(2.8)
+    assert level.model_units == "m"
+    assert level.label == "+2.70"
+
+
+def test_switching_units_without_scaling_reads_the_new_unit(env):
+    from blackbyrd3d.commands.view import set_units
+    scene, ctx, _proc = _units_env(env)
+    mark = scene.add(_level(7.301))
+    assert scene.get(mark.id).shape.label == "+0.01"     # 7.301 mm
+    set_units(ctx, "m", False)
+    assert scene.get(mark.id).shape.label == "+7.30"     # 7.301 m
+
+
+def test_a_new_mark_after_a_unit_switch_reads_the_new_unit(env):
+    scene, _ctx, proc = _units_env(env, "m")
+    scene.add(_level(0.0, model_units="mm", reference=500.0, suffix="X"))
+    proc.run("level")
+    proc.provide((0.0, 0.0, 7.301))
+    proc.provide(None)
+    newest = _levels(scene)[-1].shape
+    assert newest.model_units == "m"
+    assert newest.reference == pytest.approx(0.5)
+    assert newest.label == "+6.80"
+
+
+def test_opening_a_file_repairs_a_mark_in_the_wrong_unit(tmp_path):
+    from blackbyrd3d.core.scene import Scene
+    from blackbyrd3d.fileio import native
+
+    scene = Scene()
+    scene.units = "m"
+    scene.add(_level(7.301, model_units="mm"))
+    path = str(tmp_path / "stale.byrd")
+    native.save_scene(scene, path)
+    back = Scene()
+    native.load_scene(back, path)
+    (again,) = back.all()
+    assert again.shape.model_units == "m"
+    assert again.shape.label == "+7.30"
+
+
+def test_project_does_not_flatten_a_level_point(env):
+    scene, _sel, _hist, _ctx, proc = env
+    proc.run("level")
+    assert proc.request.true_height
+    proc.provide((0.0, 0.0, 1000.0))
+    assert proc.request.true_height
+    proc.provide(None)
+    scene_sel = env[1]
+    scene_sel.set([_levels(scene)[0].id])
+    proc.run("levelreference")
+    assert proc.request.true_height
+
+
+# --- the panel, the gumball and sellevel (fourth round) ---------------------
+
+def test_size_and_reference_sit_beside_their_labels():
+    from PySide6.QtWidgets import QFormLayout
+    _scene, _history, props, _objs = _panel_with(_level())
+    props.resize(280, 900)                  # a fresh window's panel
+    props.show()
+    props.form.activate()
+    for field in (props.level_text_height, props.level_reference_row,
+                  props.level_unit, props.level_decimals,
+                  props.level_separator, props.level_kind):
+        label = props.form.labelForField(field)
+        assert label is not None
+        assert abs(label.geometry().center().y()
+                   - field.geometry().center().y()) < field.height(), \
+            "the field wrapped under its label"
+    props.close()
+
+
+def test_unit_and_separator_are_one_click_each():
+    scene, _history, props, (obj,) = _panel_with(_level(2805.0, decimals=0))
+    props.level_unit.button("cm").click()
+    assert scene.get(obj.id).shape.label == "+281"
+    assert props.level_unit.value() == "cm"
+
+
+def test_the_reference_is_picked_from_its_own_row():
+    _scene, _history, props, _objs = _panel_with(_level())
+    asked = []
+    props.levelReferenceRequested.connect(lambda: asked.append(True))
+    props.level_pick_reference.click()
+    assert asked == [True]
+
+
+def test_sellevel_selects_every_level_mark(env):
+    scene, sel, _hist, _ctx, proc = env
+    marks = [scene.add(_level(z)) for z in (0.0, 3000.0)]
+    scene.add(g.make_line((0, 0, 0), (1, 0, 0)))
+    proc.run("sellevel")
+    assert sel.ids == [o.id for o in marks]
+
+
+def test_the_gumball_sits_on_the_marked_point(env):
+    from PySide6.QtWidgets import QApplication
+    from blackbyrd3d.ui.viewport import Viewport
+    QApplication.instance() or QApplication([])
+    scene, sel, _hist, _ctx, _proc = env
+    vp = Viewport(scene, sel)
+    vp.resize(800, 600)
+    mark = scene.add(_level(2800.0, suffix="OKFF ROHBAU"))
+    sel.set([mark.id])
+    anchor, _axes = vp.gumball.anchor_and_axes()
+    assert anchor == pytest.approx((0.0, 0.0, 2800.0))
+    line = scene.add(g.make_line((0, 0, 0), (1000, 0, 0)))
+    sel.set([mark.id, line.id])
+    together, _axes = vp.gumball.anchor_and_axes()
+    assert together != pytest.approx((0.0, 0.0, 2800.0)), \
+        "with other objects it is their middle, as for anything else"
+
+
+def test_the_reference_comes_first_and_the_size_after_the_view():
+    _scene, _history, props, _objs = _panel_with(_level())
+    rows = sorted(props._level_rows(),
+                  key=lambda w: props.form.getWidgetPosition(w)[0])
+    assert rows[:3] == [props.level_reference_row, props.level_kind,
+                        props.level_text_height]
+
+
+def test_a_level_mark_has_no_info_row():
+    scene, _history, props, _objs = _panel_with(_level())
+    assert not props.form.isRowVisible(props.measure_label)
+    line = scene.add(g.make_line((0, 0, 0), (1, 0, 0)))
+    props.selection.set([line.id])
+    assert props.form.isRowVisible(props.measure_label)
+
+
+def test_decimals_are_chosen_by_the_figure_they_give():
+    scene, _history, props, (obj,) = _panel_with(_level(2805.0))
+    texts = [props.level_decimals.button(p).text() for p in range(4)]
+    assert texts == ["3", "2.8", "2.80", "2.805"]
+    props.level_decimals.button(3).click()
+    assert scene.get(obj.id).shape.label == "+2.805"
+    props.level_separator.button(",").click()
+    assert [props.level_decimals.button(p).text() for p in range(4)] == \
+        ["3", "2,8", "2,80", "2,805"]
+    assert props.level_decimals.value() == 3
+    assert scene.get(obj.id).shape.label == "+2,805"
+    assert _level(decimals=6).decimals == 3
+
+
+def test_the_unit_row_is_three_short_buttons():
+    scene, _history, props, (obj,) = _panel_with(_level(unit="model"))
+    assert [b.text() for b in props.level_unit._group.buttons()] == \
+        ["m", "cm", "mm"]
+    assert props.level_unit.value() == scene.units
+    scene.units = "ft"
+    props.refresh()
+    assert [b.text() for b in props.level_unit._group.buttons()] == \
+        ["m", "cm", "mm", "ft"]
+    assert props.level_unit.value() == "model"
+
+
+def test_a_second_line_typed_goes_on_every_selected_mark():
+    scene, history, props, objs = _panel_with(
+        _level(2800.0, second_line="A"), _level(-400.0, second_line="B"))
+    assert props.level_second.text() == ""
+    assert props.level_second.placeholderText() == "(varies)"
+    props.level_second.setText("+2.60 OKRD")
+    props.level_second.setModified(True)            # as typing does
+    props.level_second.editingFinished.emit()
+    assert [scene.get(o.id).shape.second_line for o in objs] == \
+        ["+2.60 OKRD", "+2.60 OKRD"]
+    props.refresh()
+    assert props.level_second.text() == "+2.60 OKRD"
+    history.undo()
+    assert [scene.get(o.id).shape.second_line for o in objs] == ["A", "B"]
+
+
+def test_an_untouched_varying_field_changes_nothing():
+    scene, _history, props, objs = _panel_with(
+        _level(second_line="A"), _level(second_line="B"))
+    props.level_second.editingFinished.emit()      # focus left, no typing
+    props.level_suffix.editingFinished.emit()
+    assert [scene.get(o.id).shape.second_line for o in objs] == ["A", "B"]
+
+
+def test_typing_into_the_second_line_reaches_every_mark():
+    from PySide6.QtTest import QTest
+    scene, _history, props, objs = _panel_with(
+        _level(second_line="A"), _level(second_line="B"))
+    QTest.keyClicks(props.level_second, "Terrasse")
+    props.level_second.editingFinished.emit()
+    assert [scene.get(o.id).shape.second_line for o in objs] == \
+        ["Terrasse", "Terrasse"]

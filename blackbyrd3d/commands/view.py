@@ -819,6 +819,8 @@ def set_units(ctx, choice: str, rescale: bool):
         for o in ctx.scene.all():
             ctx.scene.replace_shape(
                 o.id, g.scale(o.shape, (0, 0, 0), factor))
+    from ..core.level import sync_units
+    sync_units(ctx.scene, factor if rescale else None)
     for lay in ctx.scene.layouts:
         lay.convert_units(factor, rescaled=rescale)
     ctx.scene.notify()

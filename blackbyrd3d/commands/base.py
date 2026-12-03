@@ -71,6 +71,9 @@ class PointReq(Req):
     # (origin, normal): a pick that hits nothing to snap to lands on this
     # plane rather than the CPlane, as a point turned round an axis does.
     pick_plane: tuple | None = None
+    # A snapped point keeps its own height: Project does not flatten it, as
+    # a level mark is there to say how high the point is.
+    true_height: bool = False
     # point -> [[points], ...]: construction lines drawn with the cursor,
     # like the band but of the command's own shape.
     guide_fn: object = None

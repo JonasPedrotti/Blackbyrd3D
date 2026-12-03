@@ -12,9 +12,11 @@
 - **Edge picks just off the face.** A click slightly beside an edge still
   picks that edge, for untrim and the other edge commands.
 - **Level marks (`level`).** Click points to mark their height, as a plan
-  mark or a side mark in elevations; suffix, second line, unit, decimals,
-  comma and reference height in Properties. Files with level marks need
-  0.9.0 or newer.
+  mark or a side mark in elevations; reference height, size, suffix, second
+  line, unit, decimals and comma in Properties. Plus `levelreference`,
+  `levelcast` and `sellevel`. Files with level marks need 0.9.0 or newer.
+- **Circles drawn whole.** A circle seen at a slant no longer comes out
+  dotted on the half running away from the eye.
 
 ## 0.8.0
 

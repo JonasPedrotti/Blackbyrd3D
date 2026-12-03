@@ -212,6 +212,8 @@ class MainWindow(QMainWindow):
         self.properties.lookAtTextRequested.connect(self._look_at_text)
         self.properties.levelReferenceRequested.connect(
             lambda: self.run_command("levelreference"))
+        self.properties.levelCastRequested.connect(
+            lambda: self.run_command("levelcast"))
         self.properties.hatchPatternsRequested.connect(
             self._run_hatch_patterns)
         self.properties.viewCommandRequested.connect(self.run_command)
@@ -1718,6 +1720,7 @@ class MainWindow(QMainWindow):
                 vp.snap_base = base
                 vp.point_axis = req.axis_lock
                 vp.point_plane = req.pick_plane
+                vp.point_true_height = req.true_height
                 # a prompt that drags out sides is a frame, which ortho
                 # squares rather than flattening onto an axis
                 vp.point_frame = req.rubber_sides is not None
@@ -1735,6 +1738,7 @@ class MainWindow(QMainWindow):
                 vp.snap_base = None
                 vp.point_axis = None
                 vp.point_plane = None
+                vp.point_true_height = False
                 vp.point_frame = False
                 vp.pending_points = []
                 vp.picked_points = []

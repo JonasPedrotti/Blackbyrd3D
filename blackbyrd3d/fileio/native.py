@@ -456,6 +456,8 @@ def load_scene(scene, path: str, progress=None):
             doc = json.load(f)
         _check_version(doc)
         _load_doc(scene, doc, progress=report.part(0.1, 1.0))
+    from ..core.level import sync_units
+    sync_units(scene)
 
 
 _CARRIED_FIELDS = ("visible", "locked", "group_id", "block_id", "color",
@@ -554,6 +556,8 @@ def merge_scene(scene, path: str, notes: list | None = None,
                                                 factor)
         scene.history_records.append(record)
     scene.layers.current_id = current
+    from ..core.level import sync_units
+    sync_units(scene)
     return len(incoming.all())
 
 

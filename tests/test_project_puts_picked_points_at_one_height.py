@@ -175,3 +175,11 @@ def test_the_height_shows_whole_under_the_app_theme(window):
         assert edit.width() >= edit.fontMetrics().horizontalAdvance(box.text())
     finally:
         app.setStyleSheet(kept)
+
+
+def test_a_level_mark_keeps_the_snapped_height_with_project_on():
+    # a level mark is there to say how high the point is
+    vp = _viewport()
+    vp.snaps.project_enabled = True
+    vp.point_true_height = True
+    assert _on_the_corner(vp) == pytest.approx(CORNER)

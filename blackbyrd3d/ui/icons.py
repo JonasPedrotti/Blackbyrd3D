@@ -1211,6 +1211,64 @@ class _Chosen(_Drawn):
         return _Chosen(self.drawer, self.box, self.width)
 
 
+def _level_choice_drawer(what: str):
+    """A level mark's type or symbol, drawn in `ink`."""
+
+    def triangle(p, ink, fill):
+        tip, left, right = QPointF(11, 16), QPointF(6, 8), QPointF(16, 8)
+        p.save()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(ink))
+        if fill == "filled":
+            p.drawPolygon([tip, left, right])
+        elif fill == "half":
+            p.drawPolygon([tip, QPointF(11, 8), right])
+        p.restore()
+        p.drawPolygon([tip, left, right])
+        p.drawLine(QPointF(6, 8), QPointF(20, 8))
+
+    def circle(p, ink, quarters):
+        box = QRectF(5, 5, 12, 12)
+        if quarters:
+            p.save()
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(ink))
+            for start in (90, 270):
+                p.drawPie(box, start * 16, 90 * 16)
+            p.restore()
+        p.drawEllipse(box)
+        p.drawLine(QPointF(2.5, 11), QPointF(19.5, 11))
+        p.drawLine(QPointF(11, 2.5), QPointF(11, 19.5))
+
+    def draw(p, ink):
+        pen = QPen(p.pen())
+        pen.setColor(ink)
+        pen.setWidthF(1.4)
+        p.setPen(pen)
+        if what in ("plan", "quarters"):
+            circle(p, ink, True)
+        elif what == "cross":
+            circle(p, ink, False)
+        elif what == "side":
+            triangle(p, ink, "half")
+        elif what == "pick":
+            p.drawEllipse(QPointF(11, 11), 5.5, 5.5)
+            for a, b in (((11, 2), (11, 7)), ((11, 15), (11, 20)),
+                         ((2, 11), (7, 11)), ((15, 11), (20, 11))):
+                p.drawLine(QPointF(*a), QPointF(*b))
+            _dot(p, 11, 11, r=1.4, color=ink)
+        else:
+            triangle(p, ink, what)
+
+    return draw
+
+
+def level_choice_icon(what: str) -> QIcon:
+    """A button's mark for a level mark: its type ("plan", "side"), its
+    symbol ("quarters", "cross", "half", "filled", "open"), or "pick"."""
+    return QIcon(_Chosen(_level_choice_drawer(what), SIZE, 1.4))
+
+
 def text_align_icon(how: str) -> QIcon:
     """The mark of a button that sets how text is aligned: "left",
     "center" or "right" across, "top", "middle" or "bottom" on its

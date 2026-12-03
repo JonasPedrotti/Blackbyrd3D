@@ -158,6 +158,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `layout` | Manage paper layouts: New (with paper size), Rename, Delete, Duplicate or List. |
 | `leader` | Leader on a layout: an arrow, a bent line and a text. |
 | `level` (`kote`, `spotelevation`, `levelmark`) | Level marks (Kote): click points and each gets its height written beside it, read from its z and kept up to date when it moves. Type=Auto makes a plan mark in a top view and a side mark (triangle under a line) in a front, back, left or right view; Plan and Side force one. Suffix, a second line, unit, decimals, decimal separator, symbol and reference height are edited in Properties. |
+| `levelcast` (`castlevel`) | Cast level marks into ordinary objects: their lines become curves, the filled parts of the symbol solid hatches and the writing editable text, grouped per mark. The height is kept as it reads now and no longer follows the point. |
 | `levelreference` (`levelref`) | Set the reference height of level marks by picking a point: that point's height reads ±0 and every selected mark measures from it. |
 | `make2d` | Project the picked objects (or everything visible) to 2D curves as seen from the current view, hidden lines on their own layer. |
 | `printsheets` (`print`, `plot`) | Print sheets, or save them as PDF, SVG, DXF, PNG or JPG, choosing them from the set. |
@@ -267,6 +268,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `selhatch` (`selhatches`) | Select all hatches. |
 | `sellast` | Select the most recently created object. |
 | `sellayer` | Select every object on a layer. |
+| `sellevel` (`sellevels`, `selkote`) | Select all level marks (Kote). |
 | `selname` | Select objects whose name contains the given text. |
 | `selpointcloud` (`selpc`, `selpointclouds`) | Select all point clouds. |
 | `selprev` | Restore the previous selection. |

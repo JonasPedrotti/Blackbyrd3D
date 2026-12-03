@@ -470,6 +470,8 @@ noperspective out float vAcross;     // picture pixels off the centre line
 // picture pixels in from each end, negative past it, for the round cap
 noperspective out float vInA;
 noperspective out float vInB;
+// how far the depth buffer runs along the line in one picture pixel
+flat out float vDepthPerPx;
 const float NEAR_W = 1e-5;
 // An axis running behind the eye is billions of pixels long on screen, and
 // a value that differs between its ends then interpolates hundreds of
@@ -486,6 +488,7 @@ void main() {
         vAcross = 0.0;
         vInA = 0.0;
         vInB = 0.0;
+        vDepthPerPx = 0.0;
         for (int i = 0; i < uClipCount; ++i)
             gl_ClipDistance[i] = -1.0;
         return;
@@ -513,7 +516,17 @@ void main() {
     // of a polyline meet at a bend in a round join instead of a notch
     float half_w = 0.5 * max(uWidthPx, uPixel) + uPixel;
     bool capped = len < CAP_MAX_PX;
-    sp += n * side * half_w - u * (capped ? half_w : 0.5 * uPixel);
+    float back = capped ? half_w : 0.5 * uPixel;
+    sp += n * side * half_w - u * back;
+    // The cap reaches past the end, so it takes the depth the line would
+    // have there, not the end's own: on a curve running away from the eye
+    // the next segment lay a hair behind this cap's faint rim, lost the
+    // depth test to it, and a circle of short segments came out dashed.
+    float zp = p.z / p.w;
+    float slope = len > 1e-6 ? (q.z / q.w - zp) / len : 0.0;
+    float z = zp - slope * back;
+    // window depth is half the NDC depth
+    vDepthPerPx = capped ? 0.5 * abs(slope) * uPixel : 0.0;
     // n turns round at the far end (_thick_arrays puts it at corners 2
     // and 3), so the far end's sides count the other way
     float end = (gl_VertexID & 2) == 0 ? 1.0 : -1.0;
@@ -522,16 +535,17 @@ void main() {
     float far_end = (len + half_w) / uPixel;
     vInA = !capped ? CAP_MAX_PX : end > 0.0 ? near_end : far_end;
     vInB = !capped ? CAP_MAX_PX : end > 0.0 ? far_end : near_end;
-    gl_Position = vec4(sp / half_vp * p.w, p.z, p.w);
+    gl_Position = vec4(sp / half_vp * p.w, z * p.w, p.w);
 }
 """
 
 # Coverage of a box-filtered line, so an edge fades over a pixel instead
-# of stepping. A faint pixel is written a little deeper than a solid one:
-# where two segments of a polyline overlap at a bend, the stronger of the
-# two wins the depth test rather than whichever came first. The bias stays
-# well under CURVE_DEPTH_NUDGE, so a curve's fringe still lies over the
-# face it is drawn on.
+# of stepping. A faint pixel is written a little deeper than a solid one,
+# by more where the line runs steeply into the depth: where two segments
+# of a polyline overlap, at a bend or all along a circle of short ones, the
+# stronger of the two wins the depth test rather than whichever came first.
+# Only the fringe moves back; the line's own middle keeps the curve nudge,
+# so a curve still lies over the face it is drawn on.
 THICK_FRAG = """
 #version 330 core
 uniform vec4 uColor;
@@ -540,6 +554,7 @@ uniform float uPixel;
 noperspective in float vAcross;
 noperspective in float vInA;
 noperspective in float vInB;
+flat in float vDepthPerPx;
 out vec4 frag;
 void main() {
     float w = uWidthPx / uPixel;
@@ -550,7 +565,11 @@ void main() {
     if (cover <= 0.0)
         discard;
     frag = vec4(uColor.rgb, uColor.a * cover);
-    gl_FragDepth = gl_FragCoord.z + (1.0 - cover) * 2e-7;
+    // pushed back past where the line itself runs a few pixels on, so
+    // where two short segments of a curve overlap, the faint rim of one
+    // never hides the solid middle of the next, whichever way it runs
+    gl_FragDepth = gl_FragCoord.z
+                   + (1.0 - cover) * (2e-7 + 3.0 * vDepthPerPx);
 }
 """
 
@@ -1812,6 +1831,7 @@ class Viewport(QOpenGLWidget):
         self.snap_base = None               # reference point for perp snap
         self.point_axis = None              # (base, axis) while axis-locked
         self.point_plane = None             # (origin, normal) to pick on
+        self.point_true_height = False      # Project leaves the height be
         self.snap_on = None                 # curve the pick lies on
         self.point_frame = False            # the pick drags out a frame
         self.dir_lock = None                # (base, dir) frozen by Tab/Ctrl
@@ -6308,7 +6328,7 @@ class Viewport(QOpenGLWidget):
             return False
         if (self._locked_axis() or self.point_axis) is not None:
             return False
-        if self.point_plane is not None:
+        if self.point_plane is not None or self.point_true_height:
             return False
         return self.space == "model" or self._drawing_through() is not None
 

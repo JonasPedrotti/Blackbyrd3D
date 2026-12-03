@@ -1194,6 +1194,11 @@ class Gumball:
             boxes = np.array([o.bbox() for o in objs], float)
             anchor = (boxes[:, 0].min(axis=0) + boxes[:, 1].max(axis=0)) / 2
             pivot = self._pivot()
+            from ..core.level import LevelShape
+            if pivot is None and len(objs) == 1 \
+                    and isinstance(objs[0].shape, LevelShape):
+                # a level mark is moved by the point whose height it writes
+                pivot = np.asarray(objs[0].shape.point, float)
             if pivot is not None:
                 anchor = pivot
                 if self.drag is not None and                         self.drag["handle"][0] in ("move", "pad", "center"):
