@@ -369,7 +369,8 @@ class Gumball:
         if isinstance(shape, HatchShape):
             return "axes", tuple(shape.frame[:3, i] for i in range(3))
         from ..core.dimension import DimensionShape
-        if isinstance(shape, DimensionShape):
+        from ..core.level import LevelShape
+        if isinstance(shape, (DimensionShape, LevelShape)):
             return "axes", shape.frame()[1:]
         if isinstance(shape, PictureShape):
             x = np.asarray(shape.plane["u"], float)
@@ -1193,6 +1194,11 @@ class Gumball:
             boxes = np.array([o.bbox() for o in objs], float)
             anchor = (boxes[:, 0].min(axis=0) + boxes[:, 1].max(axis=0)) / 2
             pivot = self._pivot()
+            from ..core.level import LevelShape
+            if pivot is None and len(objs) == 1 \
+                    and isinstance(objs[0].shape, LevelShape):
+                # a level mark is moved by the point whose height it writes
+                pivot = np.asarray(objs[0].shape.point, float)
             if pivot is not None:
                 anchor = pivot
                 if self.drag is not None and                         self.drag["handle"][0] in ("move", "pad", "center"):

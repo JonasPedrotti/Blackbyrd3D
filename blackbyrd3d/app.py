@@ -210,6 +210,10 @@ class MainWindow(QMainWindow):
         self.properties.textTypographyChanged.connect(
             self._text_typography_changed_from_properties)
         self.properties.lookAtTextRequested.connect(self._look_at_text)
+        self.properties.levelReferenceRequested.connect(
+            lambda: self.run_command("levelreference"))
+        self.properties.levelCastRequested.connect(
+            lambda: self.run_command("levelcast"))
         self.properties.hatchPatternsRequested.connect(
             self._run_hatch_patterns)
         self.properties.viewCommandRequested.connect(self.run_command)
@@ -1264,6 +1268,8 @@ class MainWindow(QMainWindow):
              ("Boolean intersection", "booleanintersection"),
              ("Boolean split", "booleansplit")],
             [("Join", "join"), ("Explode", "explode")],
+            [("Level mark", "level",
+              ("Pick reference height", "levelreference"))],
         ]
         # One widget rather than thirty-two actions: a toolbar hides the
         # actions it has no room for behind a chevron, where the palette
@@ -1399,6 +1405,8 @@ class MainWindow(QMainWindow):
                      lambda: self.run_command("text"))
         self._action(m_draft, "Linear Dimension...", None,
                      lambda: self.run_command("dim"))
+        self._action(m_draft, "Level Mark", None,
+                     lambda: self.run_command("level"))
         m_draft.addSeparator()
         self._action(m_draft, "Make2D", None,
                      lambda: self.run_command("make2d"))
@@ -1712,6 +1720,7 @@ class MainWindow(QMainWindow):
                 vp.snap_base = base
                 vp.point_axis = req.axis_lock
                 vp.point_plane = req.pick_plane
+                vp.point_true_height = req.true_height
                 # a prompt that drags out sides is a frame, which ortho
                 # squares rather than flattening onto an axis
                 vp.point_frame = req.rubber_sides is not None
@@ -1729,6 +1738,7 @@ class MainWindow(QMainWindow):
                 vp.snap_base = None
                 vp.point_axis = None
                 vp.point_plane = None
+                vp.point_true_height = False
                 vp.point_frame = False
                 vp.pending_points = []
                 vp.picked_points = []

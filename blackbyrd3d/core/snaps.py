@@ -179,7 +179,8 @@ def _static_snap_points(shape) -> list[tuple[tuple, str]]:
     from .text_object import TextShape
     from .hatch import HatchShape
     from .dimension import DimensionShape
-    if isinstance(shape, (TextShape, HatchShape, DimensionShape)):
+    from .level import LevelShape
+    if isinstance(shape, (TextShape, HatchShape, DimensionShape, LevelShape)):
         return shape.snap_points()
     # Any other mesh (an OBJ, an STL, a terrain) snaps at its corners, as
     # ends, and only there.

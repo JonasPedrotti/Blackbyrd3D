@@ -161,7 +161,7 @@ def test_the_tools_start_a_little_below_the_top(_qapp):
     from blackbyrd3d.ui.tool_palette import TOP_GAP
     win = MainWindow()
     try:
-        win.resize(1600, 1400)                 # room for every tool
+        win.resize(1600, 1600)                 # room for every tool
         win.show()
         for _ in range(3):
             QApplication.processEvents()

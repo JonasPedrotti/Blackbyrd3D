@@ -225,8 +225,9 @@ def _encode(shape):
         # its pattern and frame, which BinTools knows nothing of
         return ("hatch", shape.to_bytes(), None, None)
     from ..core.dimension import DimensionShape
+    from ..core.level import LevelShape
     from ..core.text_object import TextShape
-    if isinstance(shape, (TextShape, DimensionShape)):
+    if isinstance(shape, (TextShape, DimensionShape, LevelShape)):
         # its typography and what it says, as BinTools would not keep
         return ("tagged", shape.to_bytes(), None, None)
     from OCP.BinTools import BinTools

@@ -11,6 +11,13 @@
   `crash.log` instead of crashing the driver.
 - **Edge picks just off the face.** A click slightly beside an edge still
   picks that edge, for untrim and the other edge commands.
+- **Level marks (`level`).** Click points to mark their height, as a plan
+  mark, a side mark in elevations or a flat side mark in 2D sections;
+  reference height, size, suffix, second line, unit, decimals and comma in
+  Properties. Plus `levelreference`, `levelcast` and `sellevel`. The glazing
+  detail example shows one. Files with level marks need 0.9.0 or newer.
+- **Circles drawn whole.** A circle seen at a slant no longer comes out
+  dotted on the half running away from the eye.
 
 ## 0.8.0
 

@@ -23,6 +23,17 @@ def cmd_selhatch(ctx):
     yield from ()
 
 
+@command("sellevel", aliases=("sellevels", "selkote"), mutates=False)
+def cmd_sellevel(ctx):
+    """Select all level marks (Kote)."""
+    from ..core.level import LevelShape
+    ids = [o.id for o in ctx.scene.selectable_objects()
+           if isinstance(o.shape, LevelShape)]
+    ctx.selection.set(ids)
+    ctx.echo(f"Selected {len(ids)} level mark(s).")
+    yield from ()
+
+
 @command("selsrf", aliases=("selsurfaces",), mutates=False)
 def cmd_selsrf(ctx):
     """Select all surfaces."""

@@ -21,8 +21,8 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFontComboBox,
     QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
-    QStackedWidget, QTabBar, QTableWidget, QTableWidgetItem, QVBoxLayout,
-    QWidget,
+    QStackedWidget, QTabBar, QTableWidget, QTableWidgetItem, QToolButton,
+    QVBoxLayout, QWidget,
 )
 
 from ..core import clipping
@@ -38,6 +38,7 @@ from ..core.layout import (DETAIL_VIEWS, PAPER_SIZES, SECTION_FILLS,
                            hatch_patterns_of, parse_scale, pattern_label,
                            scale_presets, section_fills_of, sheet_label)
 from ..core.dimension import DimensionShape
+from ..core.level import LevelShape
 from ..core.text import TextShape
 from ..core.linetype import LINETYPES
 from ..utils.units import (TO_MM, format_paper_length, format_paper_size,
@@ -167,12 +168,14 @@ class _CompactSpin(QDoubleSpinBox):
         fm = self.fontMetrics()
         fixed = self.prefix() + self.suffix() + " "
 
-        def widest(top):
+        def widest(bottom, top):
             return max(fm.horizontalAdvance(self.textFromValue(v)[:18] + fixed)
-                       for v in (self.minimum(), top))
+                       for v in (bottom, top))
 
-        usual = widest(min(999., self.maximum()))
-        hint.setWidth(hint.width() - max(0, widest(self.maximum()) - usual))
+        # everyday values run from -999 to 999, below zero too
+        usual = widest(max(-999., self.minimum()), min(999., self.maximum()))
+        most = widest(self.minimum(), self.maximum())
+        hint.setWidth(hint.width() - max(0, most - usual))
         return hint
 
     def sizeHint(self):
@@ -182,7 +185,86 @@ class _CompactSpin(QDoubleSpinBox):
         return self._compact(super().minimumSizeHint())
 
 
-class _SizeBox(QDoubleSpinBox):
+class _Segments(QWidget):
+    """One choice out of a few, as a strip of joined buttons, each an icon
+    or a short word: one click, and what is chosen is always in sight."""
+
+    changed = Signal(object)
+
+    # narrower than the text editor's strips: a row of four has to sit
+    # beside its label in the narrowest panel
+    QSS = """
+        QToolButton[segment] { padding: 2px 2px; min-width: 14px; }
+        QToolButton[segment][icon="yes"] { padding: 2px 3px; }
+    """
+
+    def __init__(self, name: str):
+        from PySide6.QtWidgets import QButtonGroup, QHBoxLayout
+        from .text_editor import TextAlignment
+        super().__init__()
+        self.setObjectName(name)
+        self.setStyleSheet(TextAlignment.QSS + self.QSS)
+        self._row = QHBoxLayout(self)
+        self._row.setContentsMargins(0, 0, 0, 0)
+        self._row.setSpacing(0)
+        self._group = QButtonGroup(self)
+        self._group.setExclusive(True)
+        self._group.buttonClicked.connect(
+            lambda button: self.changed.emit(button.property("value")))
+        self._values = []
+
+    def set_options(self, options):
+        """(value, icon or text, tooltip) for each button, left to right."""
+        key = [(value, look if isinstance(look, str) else None)
+               for value, look, _tip in options]
+        if key == self._values:
+            return
+        chosen = self.value()
+        for button in self._group.buttons():
+            self._group.removeButton(button)
+            button.deleteLater()
+        while self._row.count():
+            self._row.takeAt(0)
+        from PySide6.QtCore import QSize
+        from PySide6.QtWidgets import QToolButton
+        for i, (value, look, tip) in enumerate(options):
+            button = QToolButton()
+            button.setObjectName(f"{self.objectName()}_{value}")
+            button.setCheckable(True)
+            if isinstance(look, str):
+                button.setText(look)
+            else:
+                button.setIcon(look)
+                button.setIconSize(QSize(18, 18))
+                button.setProperty("icon", "yes")
+            button.setToolTip(tip)
+            button.setProperty("value", value)
+            button.setProperty("segment", "first" if i == 0 else
+                               "last" if i == len(options) - 1 else "mid")
+            self._group.addButton(button)
+            self._row.addWidget(button)
+        self._row.addStretch(1)
+        self._values = key
+        if chosen is not None:
+            self.set_value(chosen)
+
+    def value(self):
+        button = self._group.checkedButton()
+        return None if button is None else button.property("value")
+
+    def set_value(self, value):
+        for button in self._group.buttons():
+            if button.property("value") == value:
+                button.setChecked(True)
+
+    def button(self, value):
+        for button in self._group.buttons():
+            if button.property("value") == value:
+                return button
+        return None
+
+
+class _SizeBox(_CompactSpin):
     """A size that steps by a tenth while small, by one from 5 up and by
     ten from 50 up."""
 
@@ -1018,6 +1100,8 @@ class PropertiesPanel(QWidget):
     modelTextChanged = Signal(str, str)
     textTypographyChanged = Signal(str, object)
     lookAtTextRequested = Signal()
+    levelReferenceRequested = Signal()
+    levelCastRequested = Signal()
     # What is live, or which of it is shown, may have changed: the title bar
     # redraws its tabs from subjects() and shown().
     subjectsChanged = Signal()
@@ -1364,6 +1448,95 @@ class PropertiesPanel(QWidget):
         form.addRow("Arrow size", self.dim_arrow_size)
         self._dim_checkpoint_id = None
 
+        # Level marks in the model, one or several at once: a change here
+        # sets that one value on every selected mark. A choice of a few is
+        # a strip of buttons, so it is one click and always in sight.
+        from .icons import level_choice_icon
+        self.level_reference = _SizeBox()
+        self.level_reference.setObjectName("level_reference")
+        self.level_reference.setRange(-1e9, 1e9)
+        self.level_reference.setToolTip("The height that reads ±0")
+        self.level_reference.valueChanged.connect(
+            lambda value: self._change_level("reference", value))
+        self.level_pick_reference = QToolButton()
+        self.level_pick_reference.setObjectName("level_pick_reference")
+        self.level_pick_reference.setIcon(level_choice_icon("pick"))
+        self.level_pick_reference.setIconSize(QSize(18, 18))
+        self.level_pick_reference.setStyleSheet("padding: 2px;")
+        self.level_pick_reference.setToolTip(
+            "Pick a point: its height becomes ±0 for the selected marks")
+        self.level_pick_reference.clicked.connect(
+            self.levelReferenceRequested)
+        self.level_reference_row = QWidget()
+        reference_row = QHBoxLayout(self.level_reference_row)
+        reference_row.setContentsMargins(0, 0, 0, 0)
+        reference_row.setSpacing(2)
+        reference_row.addWidget(self.level_reference)
+        reference_row.addWidget(self.level_pick_reference)
+        reference_row.addStretch(1)
+        form.addRow("±0 at", self.level_reference_row)
+        self.level_kind = _Segments("level_kind")
+        self.level_kind.set_options((
+            ("plan", level_choice_icon("plan"), "Plan: a mark seen from above"),
+            ("side", level_choice_icon("side"),
+             "Side: a mark in an elevation or section")))
+        self.level_kind.changed.connect(
+            lambda value: self._change_level("kind", value))
+        form.addRow("View", self.level_kind)
+        self.level_text_height = _SizeBox()
+        self.level_text_height.setObjectName("level_text_height")
+        self.level_text_height.setRange(.01, 1e9)
+        self.level_text_height.setToolTip(
+            "Size of the mark: the text height, the symbol grows with it")
+        self.level_text_height.valueChanged.connect(
+            lambda value: self._change_level("text_height", value))
+        form.addRow("Size", self.level_text_height)
+        self.level_symbol = _Segments("level_symbol")
+        self.level_symbol.changed.connect(self._change_level_symbol)
+        form.addRow("Symbol", self.level_symbol)
+        self.level_suffix = QLineEdit()
+        self.level_suffix.setObjectName("level_suffix")
+        self.level_suffix.setPlaceholderText("e.g. OKFF")
+        self.level_suffix.setToolTip(
+            "Written after the height, such as OKFF or FFL")
+        self.level_suffix.editingFinished.connect(
+            lambda: self._typed_level("suffix", self.level_suffix))
+        form.addRow("Suffix", self.level_suffix)
+        self.level_second = QLineEdit()
+        self.level_second.setObjectName("level_second")
+        self.level_second.setPlaceholderText("e.g. +2.60 OKRD")
+        self.level_second.setToolTip("A line of text below the height")
+        self.level_second.editingFinished.connect(
+            lambda: self._typed_level("second_line", self.level_second))
+        form.addRow("Second line", self.level_second)
+        self.level_unit = _Segments("level_unit")
+        self._fill_level_units()
+        self.level_unit.changed.connect(
+            lambda value: self._change_level("unit", value))
+        form.addRow("Unit", self.level_unit)
+        # each choice shows the figure it gives, in the mark's own mark
+        self.level_decimals = _Segments("level_decimals")
+        self._fill_level_decimals(".")
+        self.level_decimals.changed.connect(
+            lambda value: self._change_level("decimals", value))
+        form.addRow("Decimals", self.level_decimals)
+        self.level_separator = _Segments("level_separator")
+        self.level_separator.set_options((
+            (".", "Point", "2.80: a decimal point"),
+            (",", "Comma", "2,80: a decimal comma")))
+        self.level_separator.changed.connect(
+            lambda value: self._change_level("separator", value))
+        form.addRow("Decimal mark", self.level_separator)
+        self.level_cast = QPushButton("Cast to curves, hatches and text")
+        self.level_cast.setObjectName("level_cast")
+        self.level_cast.setToolTip(
+            "Take the selected marks apart into ordinary curves, solid "
+            "hatches and editable text, grouped per mark. The height stays "
+            "as it reads now.")
+        self.level_cast.clicked.connect(self.levelCastRequested)
+        form.addRow(self.level_cast)
+        self._level_checkpoint_ids = None
+
         # The keys and values a model object carries, Rhino's Attribute User
         # Text: what a .3dm brings in and takes back out, edited here the way
         # Rhino's own panel edits it. Last, so it pushes no editor down.
@@ -1522,6 +1695,7 @@ class PropertiesPanel(QWidget):
             self._show_detail_clips(detail)
         self._show_hatch()
         self._show_dim()
+        self._show_level()
         editable = self._editable_text()
         editable_id = editable.id if editable is not None else None
         selection_changed = editable_id != self._text_edit_selection_id
@@ -1703,6 +1877,7 @@ class PropertiesPanel(QWidget):
             obj = objs[0]
             kind = ("Editable text" if isinstance(obj.shape, TextShape)
                     else "Dimension" if isinstance(obj.shape, DimensionShape)
+                    else "Level" if isinstance(obj.shape, LevelShape)
                     else kind_label(obj.kind, obj.shape))
             return said("Object", obj.name, f"{kind} {where}")
         kinds = [kind_label(o.kind, o.shape) for o in objs]
@@ -3035,6 +3210,142 @@ class PropertiesPanel(QWidget):
             self.history.checkpoint("edit hatch")
             self._hatch_checkpoint_id = obj.id
         self.scene.replace_shape(obj.id, edited)
+
+    def _editable_levels(self) -> list:
+        """The selected level marks, when level marks in the model are all
+        that is selected."""
+        if self._paper_picks():
+            return []
+        objs = self.selection.objects()
+        if objs and all(isinstance(o.shape, LevelShape) for o in objs):
+            return objs
+        return []
+
+    def _level_rows(self):
+        """The rows of a level mark, as the form knows them."""
+        return (self.level_reference_row, self.level_kind,
+                self.level_text_height, self.level_symbol, self.level_suffix,
+                self.level_second, self.level_unit, self.level_decimals,
+                self.level_separator, self.level_cast)
+
+    def _level_inputs(self):
+        return (self.level_kind, self.level_symbol, self.level_text_height,
+                self.level_suffix, self.level_second, self.level_unit,
+                self.level_decimals, self.level_separator,
+                self.level_reference)
+
+    def _show_level(self):
+        objs = self._editable_levels()
+        ids = [o.id for o in objs]
+        if ids != self._level_checkpoint_ids:
+            self._level_checkpoint_ids = None
+        for row in self._level_rows():
+            self.form.setRowVisible(row, bool(objs))
+        # a mark's length or area says nothing; its height is its figure
+        self.form.setRowVisible(self.measure_label, not objs)
+        if not objs:
+            return
+        level = objs[0].shape
+        same = len({o.shape.suffix for o in objs}) == 1
+        for widget in self._level_inputs():
+            widget.blockSignals(True)
+        try:
+            self.level_kind.set_value(level.kind)
+            self._fill_level_symbols(level.kind)
+            self.level_symbol.set_value(level.symbol)
+            suffix = level.suffix if same else ""
+            if self.level_suffix.text() != suffix:
+                self.level_suffix.setText(suffix)
+            self.level_suffix.setPlaceholderText(
+                "e.g. OKFF" if same else "(varies)")
+            same_second = len({o.shape.second_line for o in objs}) == 1
+            second = level.second_line if same_second else ""
+            if self.level_second.text() != second:
+                self.level_second.setText(second)
+            self.level_second.setPlaceholderText(
+                "e.g. +2.60 OKRD" if same_second else "(varies)")
+            self._fill_level_units()
+            # the drawing's own unit is the button that names it
+            self.level_unit.set_value(
+                self.scene.units if level.unit == "model"
+                and self.scene.units in ("m", "cm", "mm") else level.unit)
+            self._fill_level_decimals(level.separator)
+            self.level_decimals.set_value(int(level.decimals))
+            self.level_separator.set_value(level.separator)
+            self.level_reference.setValue(level.reference)
+            self.level_text_height.setValue(level.text_height)
+        finally:
+            for widget in self._level_inputs():
+                widget.blockSignals(False)
+        self.level_reference.setSuffix(f" {self.scene.units}")
+        self.level_text_height.setSuffix(f" {self.scene.units}")
+
+    def _fill_level_units(self):
+        """m, cm and mm, and the drawing's own unit when it is none of
+        them, an inch or a foot: three short buttons that fit beside their
+        label in any panel."""
+        options = [("m", "m", "Height in metres"),
+                   ("cm", "cm", "Height in centimetres"),
+                   ("mm", "mm", "Height in millimetres")]
+        units = getattr(self.scene, "units", "mm")
+        if units not in ("m", "cm", "mm"):
+            options.append(("model", units, "Height in the drawing's unit"))
+        self.level_unit.set_options(options)
+
+    def _fill_level_decimals(self, separator):
+        examples = ("3", "2.8", "2.80", "2.805")
+        self.level_decimals.set_options(
+            [(places, text.replace(".", separator),
+              f"{places} decimal place{'' if places == 1 else 's'}")
+             for places, text in enumerate(examples)])
+
+    def _fill_level_symbols(self, kind):
+        from .icons import level_choice_icon
+        names = ((("quarters", "Quartered circle"),
+                  ("cross", "Circle and cross")) if kind == "plan" else
+                 (("half", "Half filled triangle"),
+                  ("filled", "Filled triangle"),
+                  ("open", "Open triangle")))
+        self.level_symbol.set_options(
+            [(value, level_choice_icon(value), tip) for value, tip in names])
+
+    def _change_level_symbol(self, value):
+        key = ("plan_symbol" if self.level_kind.value() == "plan"
+               else "side_symbol")
+        self._change_level(key, value)
+
+    def _typed_level(self, key, edit):
+        """A text field's value for every selected mark, once something
+        was typed in it: only leaving a field that shows "(varies)" would
+        otherwise wipe what each mark says."""
+        if not edit.isModified():
+            return
+        edit.setModified(False)
+        self._change_level(key, edit.text())
+
+    def _change_level(self, key, value):
+        """Set one value on every selected level mark."""
+        if self._updating or value is None:
+            return
+        objs = self._editable_levels()
+        changed = [o for o in objs if getattr(o.shape, key) != value]
+        if not changed:
+            return
+        try:
+            edited = [(o.id, o.shape.edited(**{key: value}))
+                      for o in changed]
+        except g.GeometryError as exc:
+            self.measure_label.setText(str(exc))
+            return
+        # one undo step for a run of edits to the same marks
+        ids = [o.id for o in objs]
+        if self._level_checkpoint_ids != ids:
+            self.history.checkpoint("edit level")
+            self._level_checkpoint_ids = ids
+        for obj_id, shape in edited:
+            self.scene.replace_shape(obj_id, shape)
+        if key in ("kind", "separator"):
+            self.refresh()
 
     def _editable_dim(self):
         obj, paper = self._current()

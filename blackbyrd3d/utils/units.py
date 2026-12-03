@@ -63,7 +63,17 @@ def rescale(shape, factor: float):
                              for s in d.shapes()],
             kind=shape.kind)
     from ..core.dimension import DimensionShape
+    from ..core.level import LevelShape
     scaled = geometry.scale(shape, (0, 0, 0), factor)
+    if isinstance(scaled, LevelShape):
+        # the same height in the new unit, measured from the same level
+        old = TO_MM[scaled.model_units]
+        new = next((u for u, mm in TO_MM.items()
+                    if abs(mm - old / factor) <= 1e-9 * mm), None)
+        if new is not None:
+            scaled = scaled.edited(model_units=new,
+                                   reference=scaled.reference * factor)
+        return scaled
     if isinstance(scaled, DimensionShape):
         # it still says what it said in the file's unit
         scaled = scaled.edited(length_factor=scaled.length_factor / factor)

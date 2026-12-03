@@ -176,6 +176,13 @@ def build_detail(scene, geo):
                             ("OUTSIDE", 1060, "right")):
         scene.add(TextShape(label, 48, origin=(x, 590, 0), alignment=align),
                   name=label, layer_id=note_l)
+    # a side level mark on the terrace: the section is drawn flat, so it
+    # measures y, from the finished floor at 0
+    from blackbyrd3d.core.level import LevelShape
+    scene.add(LevelShape((560, -40, 0), (1, 0, 0), (0, 1, 0), kind="side",
+                         text_height=24, suffix="Terrace",
+                         model_units="mm"),
+              name="Terrace level", layer_id=dim_l)
 
 
 def _stool(scene, geo, wood, fabric, origin, turn, n):

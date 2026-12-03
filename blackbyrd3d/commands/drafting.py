@@ -628,6 +628,130 @@ def _nice(value: float) -> float:
     return float(steps[-1] * power)
 
 
+_LEVEL_TYPES = ["Auto", "Plan", "Side"]
+
+
+@command("level", aliases=("kote", "spotelevation", "levelmark"))
+def cmd_level(ctx):
+    """Level marks (Kote): click points and each gets its height written
+    beside it, kept up to date when it moves. Type=Auto makes a plan mark
+    in a top view and a side mark (triangle under a line) in a front, back,
+    left or right view; Plan and Side force one. Type=Side on the Top plane
+    makes a flat side mark that writes y, for a section drawn flat.
+    Reference height, size, suffix, second line, unit, decimals, decimal
+    mark and symbol are edited in Properties."""
+    from ..core.level import LevelShape
+    style = _level_style_for(ctx)
+    made = []
+
+    def placed(point):
+        kind, u, up = _level_frame(ctx)
+        try:
+            return LevelShape(point, u, up, **{**style, "kind": kind})
+        except g.GeometryError:
+            return None
+
+    while True:
+        point = yield PointReq(
+            "Level point (Enter to finish)" if made else "Level point",
+            rubber_band=False, allow_empty=bool(made),
+            choices={"Type": _LEVEL_TYPES}, preview_fn=placed,
+            true_height=True)
+        if point is None:
+            break
+        shape = placed(point)
+        if shape is None:
+            ctx.echo("No level mark can be drawn there.")
+            continue
+        made.append(ctx.scene.add(shape, name="Level"))
+        ctx.echo(f"Level {shape.label}")
+    if made:
+        ctx.select_result(made)
+        ctx.echo(f"{len(made)} level mark(s) placed. Edit suffix, second "
+                 "line, unit and reference in Properties.")
+
+
+def _level_frame(ctx):
+    """(kind, reading direction, up) of a new level mark, from the Type
+    option and the construction plane it is placed on. A side mark
+    measures along the plane's y: z in a front or side view, y on the Top
+    plane, where a section is drawn flat."""
+    cp = ctx.cplane
+    mode = ctx.opt("Type", "Auto")
+    if mode == "Auto":
+        kind = "side" if abs(float(cp.normal[2])) < 0.5 else "plan"
+    else:
+        kind = mode.lower()
+    # a plan mark keeps z as its up, so turned into a side mark later it
+    # still measures z
+    up = tuple(cp.ydir) if kind == "side" else (0.0, 0.0, 1.0)
+    return kind, tuple(cp.xdir), up
+
+
+def _level_style_for(ctx) -> dict:
+    """The look of a new level mark: the last one's, so a drawing's marks
+    match, without its suffix and second line; for the first, one that
+    suits the drawing's unit. Always read in the drawing's unit."""
+    from ..core.level import LevelShape, default_style
+    from ..utils.units import convert
+    units = ctx.scene.units
+    for obj in reversed(ctx.scene.all()):
+        if isinstance(obj.shape, LevelShape):
+            style = obj.shape.style
+            style.update(suffix="", second_line="")
+            style.pop("kind", None)
+            was = style["model_units"]
+            if was != units:
+                style["reference"] = convert(style["reference"], was, units)
+                style["model_units"] = units
+            return style
+    return default_style(units)
+
+
+@command("levelreference", aliases=("levelref",))
+def cmd_levelreference(ctx):
+    """Set the reference height of level marks by picking a point: that
+    point's height reads ±0 and every selected mark measures from it."""
+    from ..core.level import LevelShape
+    objs = yield SelectReq(
+        "Select level marks",
+        accept=lambda obj: isinstance(obj.shape, LevelShape))
+    point = yield PointReq("Point at the reference height (±0)",
+                           true_height=True)
+    for obj in objs:
+        ctx.scene.replace_shape(
+            obj.id, obj.shape.edited(reference=float(point[2])))
+    ctx.select_result(objs)
+    ctx.echo(f"Reference height set to {ctx.scene.format_length(point[2])} "
+             f"for {len(objs)} level mark(s).")
+
+
+@command("levelcast", aliases=("castlevel",))
+def cmd_levelcast(ctx):
+    """Cast level marks into ordinary objects: their lines become curves,
+    the filled parts of the symbol solid hatches and the writing editable
+    text, grouped per mark. The height is kept as it reads now and no
+    longer follows the point."""
+    import uuid
+    from ..core.level import LevelShape
+    objs = yield SelectReq(
+        "Select level marks to cast",
+        accept=lambda obj: isinstance(obj.shape, LevelShape))
+    made = []
+    with ctx.scene.batched():
+        for obj in objs:
+            curves, hatches, texts = obj.shape.cast()
+            ctx.scene.remove(obj.id)
+            parts = [ctx.scene.add_from(shape, obj)
+                     for shape in curves + hatches + texts]
+            ctx.scene.update_many([p.id for p in parts],
+                                  group_id=uuid.uuid4().hex)
+            made += parts
+    ctx.select_result(made)
+    ctx.echo(f"{len(objs)} level mark(s) cast into curves, hatches and "
+             "text.")
+
+
 @command("leader", space="paper")
 def cmd_leader(ctx):
     """Leader on a layout: an arrow, a bent line and a text."""
