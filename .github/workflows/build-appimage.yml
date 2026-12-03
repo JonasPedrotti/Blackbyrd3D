@@ -46,6 +46,8 @@ jobs:
         env:
           # appimagetool is itself an AppImage, and the runner has no FUSE
           APPIMAGE_EXTRACT_AND_RUN: "1"
+          # authenticated GitHub API lookups, see build-appimage.sh
+          GITHUB_TOKEN: ${{ github.token }}
         run: packaging/appimage/build-appimage.sh
       - name: Upload AppImage artifact
         uses: actions/upload-artifact@v6
