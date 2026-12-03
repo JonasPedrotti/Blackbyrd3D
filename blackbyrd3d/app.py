@@ -1268,8 +1268,6 @@ class MainWindow(QMainWindow):
              ("Boolean intersection", "booleanintersection"),
              ("Boolean split", "booleansplit")],
             [("Join", "join"), ("Explode", "explode")],
-            [("Level mark", "level",
-              ("Pick reference height", "levelreference"))],
         ]
         # One widget rather than thirty-two actions: a toolbar hides the
         # actions it has no room for behind a chevron, where the palette
