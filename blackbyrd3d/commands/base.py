@@ -756,6 +756,16 @@ class CommandContext:
         self.scene.notify("layouts")
         return obj
 
+    def unadd(self, obj):
+        """Take back an object this command put in with `add`."""
+        if getattr(obj, "id", None) in self.scene.objects:
+            self.scene.remove(obj.id)
+            return
+        lay = self.viewport.layout_view.layout if self.on_bare_paper() else None
+        if lay is not None and obj in lay.objects:
+            lay.objects.remove(obj)
+            self.scene.notify("layouts")
+
     def add_echo_listener(self, fn):
         self._echo_fns.append(fn)
 
