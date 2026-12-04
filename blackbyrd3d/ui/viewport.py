@@ -5802,11 +5802,9 @@ class Viewport(QOpenGLWidget):
                     mvp, (*color, opacity), width)
             GL.glEnable(GL.GL_DEPTH_TEST)
         if len(points):
-            self._preview.update(rebased(points, self._frame_anchor))
-            self._set_line_uniforms(mvp, (*color, min(opacity, .9)))
-            GL.glPointSize(4.0)
-            GL.glBindVertexArray(self._preview.vao)
-            GL.glDrawArrays(GL.GL_POINTS, 0, len(points))
+            # as large as the model's own points, rimmed in the preview colour
+            self._draw_point_markers(mvp, points, (*color, min(opacity, .9)),
+                                     False, anchor=self._frame_anchor)
 
     def set_preview(self, segments: np.ndarray | None,
                     markers: list | None = None, labels: list | None = None):

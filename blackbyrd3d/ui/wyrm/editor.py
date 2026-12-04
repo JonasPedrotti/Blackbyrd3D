@@ -11,6 +11,7 @@ button pans and the wheel zooms.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import uuid
@@ -583,6 +584,42 @@ class WyrmEditor(QWidget):
             kept = [t for t in params.get("types", []) if t != kind]
             params["types"] = [t for t in wyrm.PIPE_TYPES
                                if t in kept or (on and t == kind)]
+        self.changed()
+
+    def divide_menus(self, menu, node):
+        """A Divide Curve's mode and whether it splits at corners."""
+        modes = menu.addMenu("Mode")
+        group = QActionGroup(modes)
+        for key, title in wyrm.DIVIDE_MODES.items():
+            action = modes.addAction(title)
+            action.setCheckable(True)
+            action.setChecked(node.params.get("mode", "count") == key)
+            group.addAction(action)
+            action.triggered.connect(
+                lambda checked=False, k=key: self.set_divide(node.id, mode=k))
+        corners = menu.addAction("Split at Corners")
+        corners.setCheckable(True)
+        corners.setChecked(bool(node.params.get("corners")))
+        corners.setToolTip("Divide each segment on its own, so every "
+                           "corner gets a point")
+        corners.triggered.connect(
+            lambda on: self.set_divide(node.id, corners=on))
+
+    def set_divide(self, node_id, mode=None, corners=None):
+        """A Divide Curve set to another mode, its wire moving along from
+        Count to Length or back, or to split at corners or not."""
+        params = self.graph.nodes[node_id].params
+        if corners is not None:
+            params["corners"] = corners
+        if mode is not None:
+            old = "N" if params.get("mode", "count") == "count" else "L"
+            new = "N" if mode == "count" else "L"
+            params["mode"] = mode
+            if old != new:
+                self.graph.wires = [
+                    dataclasses.replace(w, input=new)
+                    if (w.target, w.input) == (node_id, old) else w
+                    for w in self.graph.wires]
         self.changed()
 
     def change_range(self, item):

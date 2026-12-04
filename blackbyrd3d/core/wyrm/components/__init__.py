@@ -34,6 +34,9 @@ class Component:
     # so far, names the ones called for
     extra: tuple[Port, ...] = ()
     wants_extra: Callable | None = None
+    # params handed to `solve` beside the inputs, as its right-click
+    # settings
+    settings: tuple[str, ...] = ()
 
     @property
     def plural(self) -> str:
@@ -76,6 +79,8 @@ NICKNAMES = {
     "text_tag": ("tag", "label", "text"),
     "deconstruct_point": ("dpt", "decon", "xyz"),
     "point_on_curve": ("poc", "eval"),
+    "divide_curve": ("divide", "divlength", "dl"),
+    "corners": ("discontinuity", "disc", "kinks", "vertices"),
     "group": ("grp",), "ungroup": ("ungrp", "explode"),
     "custom_preview": ("preview", "style", "view", "display", "cp"),
 }
