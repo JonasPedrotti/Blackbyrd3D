@@ -2585,6 +2585,7 @@ class MainWindow(QMainWindow):
         self.apply_view_settings()
         self.show_perspective_alone()
         self.ctx.current_path = None
+        self._opened_path = None
         self.command_line.echo("New document.")
         self.mark_saved()
 
@@ -2598,11 +2599,12 @@ class MainWindow(QMainWindow):
         self.scene.units = units
         self.scene.notify()
         self.ctx.current_path = None
+        self._opened_path = None
         self.mark_saved()
         self.command_line.echo(f"New model ({units}).")
 
     def _pick_file(self, *, save: bool, title: str, name: str = "",
-                   filters: str = "") -> str:
+                   filters: str = "", directory: str = "") -> str:
         """A file chooser that behaves. On Linux the native GNOME chooser gets
         glued to the main window and fills the screen under
         attach-modal-dialogs, so use Qt's own dialog as a normal, resizable,
@@ -2612,7 +2614,7 @@ class MainWindow(QMainWindow):
         if not filters:
             filters = (fileio.export_filter() if save
                        else fileio.import_filter())
-        dlg = QFileDialog(self, title, "", filters)
+        dlg = QFileDialog(self, title, directory, filters)
         if save:
             dlg.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
             # Export dispatches on the extension, so a typed "part" must come
@@ -2731,6 +2733,7 @@ class MainWindow(QMainWindow):
                 self.journal.note_load(path)
             from .examples import is_example
             example = is_example(path)
+            self._opened_path = None if example else path
             if path.endswith(".byrd") and not example:
                 self.ctx.current_path = path
             elif example:
@@ -2826,8 +2829,9 @@ class MainWindow(QMainWindow):
             # Rhino formats sit beside the native one: round-tripping a .3dm
             # should not require finding Export (#5). _pick_file already
             # gives a typed bare name the chosen filter's extension.
+            folder, name = self._save_start()
             path = self._pick_file(
-                save=True, title="Save", name="untitled.byrd",
+                save=True, title="Save", name=name, directory=folder,
                 filters="Blackbyrd3D (*.byrd);;Rhino 8 (*.3dm);;"
                         "Rhino 7 (*.3dm);;Rhino 6 (*.3dm);;Rhino 5 (*.3dm)")
             if not path:
@@ -2851,6 +2855,18 @@ class MainWindow(QMainWindow):
             self.command_line.echo("Save cancelled.")
         except Exception as exc:                              # noqa: BLE001
             QMessageBox.warning(self, "Save failed", str(exc))
+
+    def _save_start(self) -> tuple[str, str]:
+        """Where Save As starts: the saved file itself, or, for a .3dm or
+        another file opened but not saved yet, its folder and its name as
+        a .byrd."""
+        path = self.ctx.current_path or getattr(self, "_opened_path", None)
+        if not path:
+            return "", "untitled.byrd"
+        folder, base = os.path.split(os.path.abspath(path))
+        if not self.ctx.current_path:
+            base = os.path.splitext(base)[0] + ".byrd"
+        return folder, base
 
     def _file_import(self):
         if self._importing_file:
