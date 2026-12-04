@@ -43,6 +43,30 @@ def _delete_held_points(ctx) -> bool:
     return True
 
 
+def _delete_cloud_points(ctx) -> bool:
+    """Take out the point cloud points picked with Ctrl+Shift and a band.
+    True if that is what Delete meant."""
+    picked = ctx.selection.cloud_points
+    if not picked:
+        return False
+    done = 0
+    with ctx.scene.batched():
+        for oid, idx in picked.items():
+            obj = ctx.scene.get(oid)
+            if obj is None:
+                continue
+            done += len(idx)
+            if len(idx) >= obj.shape.count:
+                ctx.scene.remove(oid)
+                ctx.echo(f"{obj.name}: every point deleted, so the cloud "
+                         "went with them.")
+                continue
+            ctx.scene.replace_shape(oid, obj.shape.without(idx))
+    ctx.selection.clear_cloud_points()
+    ctx.echo(f"Deleted {done:,} point cloud point(s).")
+    return True
+
+
 def _delete_held_faces(ctx) -> bool:
     """Take out any Ctrl+Shift-picked faces. True if that is what Delete
     meant.
@@ -187,7 +211,8 @@ def cmd_delete(ctx):
         return
     # held control points, faces or curve segments are the picked thing
     # when no object is
-    if not ctx.selection.ids and (_delete_held_points(ctx)
+    if not ctx.selection.ids and (_delete_cloud_points(ctx)
+                                  or _delete_held_points(ctx)
                                   or _delete_held_faces(ctx)
                                   or _delete_held_segments(ctx)):
         return
@@ -196,7 +221,8 @@ def cmd_delete(ctx):
     objs = yield SelectReq("Select objects or control points to delete",
                            min_count=0)
     if not objs:
-        if (_delete_held_points(ctx) or _delete_held_faces(ctx)
+        if (_delete_cloud_points(ctx) or _delete_held_points(ctx)
+                or _delete_held_faces(ctx)
                 or _delete_held_segments(ctx)):
             return
         ctx.echo("Nothing selected to delete.")

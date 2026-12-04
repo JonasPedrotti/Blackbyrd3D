@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import numpy as np
+
 
 class SelectionManager:
     def __init__(self, scene):
@@ -14,6 +16,10 @@ class SelectionManager:
         self._index: set[str] = set()
         self.previous_ids: list[str] = []   # last non-empty selection
         self.subobjects: list = []     # [(obj_id, "edge"|"face", index)]
+        # Points of point clouds, picked with Ctrl+Shift and a band: per
+        # cloud the shape they index and a sorted array of indices. A
+        # scan has millions of points, too many for `subobjects`.
+        self._cloud_points: dict[str, tuple] = {}
         # The object a live gumball drag is rebuilding, or None. Shared
         # here rather than kept on a pane's gumball because every pane
         # draws the sub-object highlight, and mid-drag the picked indices
@@ -73,6 +79,7 @@ class SelectionManager:
             self.previous_ids = list(self._ids)
         self._assign(i for i in ids if i in self.scene.objects)
         self.subobjects = []
+        self._cloud_points = {}
         self._notify()
 
     def set_held(self, held: bool):
@@ -100,6 +107,40 @@ class SelectionManager:
         self.subobjects = list(dict.fromkeys(entries))
         self._notify()
 
+    @property
+    def cloud_points(self) -> dict[str, np.ndarray]:
+        """Picked cloud points by object id, for clouds still holding the
+        shape the indices were taken from."""
+        live = {}
+        for oid, (shape, idx) in list(self._cloud_points.items()):
+            obj = self.scene.objects.get(oid)
+            if obj is None or obj.shape is not shape:
+                del self._cloud_points[oid]
+            else:
+                live[oid] = idx
+        return live
+
+    def add_cloud_points(self, picks: dict):
+        """Add {obj_id: indices} to the picked cloud points."""
+        changed = False
+        for oid, idx in picks.items():
+            obj = self.scene.objects.get(oid)
+            idx = np.asarray(idx, np.int64)
+            if obj is None or not len(idx):
+                continue
+            held = self.cloud_points.get(oid)
+            if held is not None:
+                idx = np.concatenate([held, idx])
+            self._cloud_points[oid] = (obj.shape, np.unique(idx))
+            changed = True
+        if changed:
+            self._notify()
+
+    def clear_cloud_points(self):
+        if self._cloud_points:
+            self._cloud_points = {}
+            self._notify()
+
     def subobjects_of(self, obj_id: str, kind: str) -> list[int]:
         return [i for (oid, k, i) in self.subobjects
                 if oid == obj_id and k == kind]
@@ -118,9 +159,10 @@ class SelectionManager:
         self._notify()
 
     def clear(self):
-        if self._ids or self.subobjects:
+        if self._ids or self.subobjects or self._cloud_points:
             if self._ids:
                 self.previous_ids = list(self._ids)
             self._assign(())
             self.subobjects = []
+            self._cloud_points = {}
             self._notify()
