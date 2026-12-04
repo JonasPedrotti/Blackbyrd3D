@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
 
 - **Dropping a file closes the welcome screen.** A file dragged onto the
   window or onto the welcome screen itself opens and the screen goes away.
