@@ -25,6 +25,9 @@
   was saved, and closing Wyrm or Blackbyrd3D offers to save changes.
 - **Undo one point at a time in Points.** Ctrl+Z inside the command takes
   back the last point; after it, one undo removes them all.
+- **Show Selected and Unlock Selected on the strip.** Right-click Isolate to
+  bring back hidden objects you pick; right-click Lock all others to unlock
+  only the locked objects you pick. Zoom Extents has its own icon again.
 - **Disable components and hide Custom Previews.** Any component can be
   disabled; a hidden Custom Preview hides its geometry, and for meshes it
   sets edge colour and width.

@@ -42,7 +42,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `interpcrv` (`interpcurve`) | NURBS curve through picked points; Close joins it back smoothly. |
 | `line` (`l`) | Straight line; BothSides grows it evenly out of its middle. |
 | `point` (`pt`) | Place one point object. |
-| `points` | Place point objects one after another until Enter. |
+| `points` | Place point objects one after another until Enter. Undo (Ctrl+Z) takes back the last one while the command runs. |
 | `polyline` (`pl`, `pline`) | Polyline through picked points; Close or a click back on the start closes it, Enter finishes it open. |
 | `rectangle` (`rect`, `rec`) | Rectangle corner to corner; or Center out, or 3Point to lean it. |
 | `tweencurves` (`tween`) | Curves in even steps between two curves. |
@@ -253,6 +253,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `setusertext` (`setattributeusertext`) | Set a key of user text on the selected objects, as Rhino's SetUserText does. |
 | `ungroup` | Take the outermost group off the selected objects. |
 | `unlockall` (`unlock`) | Unlock every locked object, and every locked item on every sheet, whichever space it is run from. A detail's view lock is not one of them: that is `detaillock`'s. |
+| `unlockselected` | Unlock the locked objects you pick and leave the rest locked. |
 | `what` | Report details of the selected objects. |
 
 ## Selection

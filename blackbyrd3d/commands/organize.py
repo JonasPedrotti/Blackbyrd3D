@@ -123,6 +123,25 @@ def cmd_lockother(ctx):
              "'unlockall' releases them.")
 
 
+@command("unlockselected")
+def cmd_unlockselected(ctx):
+    """Unlock the locked objects you pick and leave the rest locked.
+
+    Only the locked objects are on screen while you pick, as showselected
+    offers the hidden ones."""
+    from .edit import pick_from_hidden
+    locked = [o.id for o in ctx.scene.all()
+              if o.locked and o.visible
+              and ctx.scene.layers.is_visible(o.layer_id)]
+    if not locked:
+        ctx.echo("There is nothing locked to unlock.")
+        return
+    objs = yield from pick_from_hidden(ctx, locked,
+                                       "Select locked objects to unlock")
+    n = ctx.scene.update_many([o.id for o in objs], locked=False)
+    ctx.echo(f"Unlocked {n} object(s); {len(locked) - n} still locked.")
+
+
 @command("unlockall", aliases=("unlock",))
 def cmd_unlockall(ctx):
     """Unlock every locked object, and every locked item on every sheet,

@@ -19,9 +19,9 @@ TOOLS = (
     ("Zoom extents", "zoomextents", None, None),
     ("Zoom selected", "zoomselected", None, None),
     ("Hide objects", "hide", "Show hidden objects", "show"),
-    ("Isolate objects", "isolate", "Show isolated objects", "unisolate"),
+    ("Isolate objects", "isolate", "Show selected objects", "showselected"),
     ("Lock objects", "lock", "Unlock all objects", "unlockall"),
-    ("Lock all others", "lockother", "Unlock all objects", "unlockall"),
+    ("Lock all others", "lockother", "Unlock selected objects", "unlockselected"),
 )
 
 # The buttons fill the strip exactly at the narrowest the panel gets,
