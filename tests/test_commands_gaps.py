@@ -516,9 +516,9 @@ def test_scale1d_command(env):
     proc.finish_selection()
     proc.provide_text("0,0,0")
     proc.provide_text("10,0,0")
-    proc.provide_text("2")
+    proc.provide_text("25")                 # the new length, not a factor
     (mn, mx) = g.bbox(scene.get(box.id).shape)
-    assert mx[0] == pytest.approx(20, abs=1e-6)
+    assert mx[0] == pytest.approx(25, abs=1e-6)
     assert mx[1] == pytest.approx(10, abs=1e-6)
     assert mx[2] == pytest.approx(10, abs=1e-6)
 
