@@ -641,13 +641,18 @@ class Scene:
             return obj.id in self.showing_only
         return obj.visible
 
+    def _held(self, obj: SceneObject) -> bool:
+        # a locked object offered on its own (unlockselected) can be picked
+        return obj.locked and not (self.showing_only is not None
+                                   and obj.id in self.showing_only)
+
     def selectable_objects(self) -> list[SceneObject]:
         return [o for o in self.visible_objects()
-                if not o.locked and not self.layers.is_locked(o.layer_id)]
+                if not self._held(o) and not self.layers.is_locked(o.layer_id)]
 
     def is_selectable(self, obj_id: str) -> bool:
         obj = self.get(obj_id)
-        return (obj is not None and self._in_sight(obj) and not obj.locked
+        return (obj is not None and self._in_sight(obj) and not self._held(obj)
                 and self.layers.is_visible(obj.layer_id)
                 and not self.layers.is_locked(obj.layer_id))
 

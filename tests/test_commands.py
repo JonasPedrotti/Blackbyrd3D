@@ -370,6 +370,25 @@ def test_isolate_unisolate(env):
     assert len(scene.visible_objects()) == 3
 
 
+def test_unlockselected_unlocks_only_the_picked(env):
+    scene, sel, hist, ctx, proc = env
+    a = scene.add(g.make_box((0, 0, 0), 1, 1, 1))
+    b = scene.add(g.make_box((5, 0, 0), 1, 1, 1))
+    c = scene.add(g.make_box((10, 0, 0), 1, 1, 1))
+    proc.run("lockother")
+    proc.click_object(a.id)
+    proc.finish_selection()
+    assert scene.get(b.id).locked and scene.get(c.id).locked
+    proc.run("unlockselected")
+    assert scene.showing_only == {b.id, c.id}
+    assert scene.is_selectable(b.id) and not scene.is_selectable(a.id)
+    proc.click_object(b.id)
+    proc.finish_selection()
+    assert scene.showing_only is None
+    assert not scene.get(b.id).locked and scene.get(c.id).locked
+    assert not scene.is_selectable(c.id)
+
+
 def test_sellayer_and_selname(env):
     scene, sel, hist, ctx, proc = env
     layer = scene.layers.create("Props")

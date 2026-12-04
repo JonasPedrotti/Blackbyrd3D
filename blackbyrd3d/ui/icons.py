@@ -1023,7 +1023,7 @@ def _divide_curve(p):
         _dot(p, at.x(), at.y(), r=1.7)
 
 
-def _corners(p):
+def _curve_corners(p):
     path = QPainterPath(QPointF(3, 17))
     for x, y in ((7, 5), (13, 14), (19, 4)):
         path.lineTo(QPointF(x, y))
@@ -1119,7 +1119,7 @@ _DRAWERS = {
     "contour": _contour, "level": _level, "round": _round, "concatenate": _concatenate,
     "texttag": _text_tag, "deconstructpoint": _deconstruct_point,
     "pointoncurve": _point_on_curve, "dividecurve": _divide_curve,
-    "corners": _corners, "meshedges": _mesh_edges,
+    "corners": _curve_corners, "meshedges": _mesh_edges,
     "group": _group, "ungroup": _ungroup,
     "custompreview": _custom_preview,
 }
