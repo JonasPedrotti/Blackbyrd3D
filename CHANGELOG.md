@@ -14,6 +14,10 @@
   of the file you opened, with a .3dm offered as a .byrd of the same name.
 - **Tick several pipeline types at once.** The Geometry Pipeline's Types
   menu stays open while you check or uncheck entries.
+- **Divide Curve and Curve Corners in Wyrm.** Divide by count, exact or
+  evened out length, optionally per segment; Curve Corners (alias
+  discontinuity) gives a curve's corner points. Wyrm previews points as
+  large as the model's own.
 
 ## 0.9.0
 

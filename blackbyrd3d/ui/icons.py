@@ -1014,6 +1014,24 @@ def _point_on_curve(p):
     _dot(p, 11, 6.6, r=2.0)
 
 
+def _divide_curve(p):
+    path = QPainterPath(QPointF(3, 17))
+    path.cubicTo(QPointF(7, 3), QPointF(15, 3), QPointF(19, 15))
+    p.drawPath(path)
+    for t in (0.0, 0.25, 0.5, 0.75, 1.0):
+        at = path.pointAtPercent(t)
+        _dot(p, at.x(), at.y(), r=1.7)
+
+
+def _corners(p):
+    path = QPainterPath(QPointF(3, 17))
+    for x, y in ((7, 5), (13, 14), (19, 4)):
+        path.lineTo(QPointF(x, y))
+    p.drawPath(path)
+    for x, y in ((3, 17), (7, 5), (13, 14), (19, 4)):
+        _dot(p, x, y, r=1.8)
+
+
 def _group_shapes(p):
     p.drawEllipse(QPointF(8, 9), 3.2, 3.2)
     p.drawRect(QRectF(11.5, 11, 6, 6))
@@ -1090,7 +1108,9 @@ _DRAWERS = {
     "unity": _unit_drawer("y"), "unitz": _unit_drawer("z"),
     "contour": _contour, "level": _level, "round": _round, "concatenate": _concatenate,
     "texttag": _text_tag, "deconstructpoint": _deconstruct_point,
-    "pointoncurve": _point_on_curve, "group": _group, "ungroup": _ungroup,
+    "pointoncurve": _point_on_curve, "dividecurve": _divide_curve,
+    "corners": _corners,
+    "group": _group, "ungroup": _ungroup,
     "custompreview": _custom_preview,
 }
 

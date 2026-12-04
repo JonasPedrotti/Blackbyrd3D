@@ -385,6 +385,14 @@ class PipelineItem(NodeItem):
         menu.addSeparator()
 
 
+class DivideItem(NodeItem):
+    """Divide Curve, set to a mode in its menu."""
+
+    def add_menu_entries(self, menu):
+        self.editor.divide_menus(menu, self.node)
+        menu.addSeparator()
+
+
 def pipe_said(params) -> str:
     """A Geometry Pipeline's filter in words."""
     names = {"point": "points", "curve": "curves", "brep": "breps",
@@ -396,7 +404,7 @@ def pipe_said(params) -> str:
 
 ITEMS = {"slider": SliderItem, "toggle": ToggleItem, "panel": PanelItem,
          "pipeline": PipelineItem, "swatch": SwatchItem,
-         "custom_preview": CustomPreviewItem}
+         "custom_preview": CustomPreviewItem, "divide_curve": DivideItem}
 
 
 def item_for(editor, node):

@@ -32,6 +32,7 @@ from .components import (
     CATEGORIES, COMPONENTS, NICKNAMES, QUICK, Component, Result,
     find_components,
 )
+from .components.curve import DIVIDE_MODES
 from .components.display import PREVIEW_COLOUR, Style
 from .components.geometry import COMPONENTS_PLURAL
 from .components.maths import MOST_NUMBERS, operation_from_text

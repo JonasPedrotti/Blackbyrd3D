@@ -34,6 +34,8 @@ class Port:
     # what it takes or gives, said first in its tooltip; by its kind if
     # left out
     label: str = ""
+    # an output the preview leaves out, as a direction beside its points
+    previewed: bool = True
 
     @property
     def what(self) -> str:

@@ -424,6 +424,8 @@ class Graph:
                     wrong = self._misfit(comp, inputs, item)
                     if wrong:
                         return Result(empty, "error", wrong)
+                    item.update({k: node.params.get(k, comp.params.get(k))
+                                 for k in comp.settings})
                     try:
                         value = comp.solve(**item)
                     except (WyrmError, g.GeometryError, ValueError,
@@ -472,6 +474,8 @@ class Graph:
                 continue
             for port in self.nodes[nid].component.outputs:
                 values = result.outputs.get(port.name, [])
+                if not port.previewed:
+                    continue
                 if port.kind in GEOMETRY_KINDS:
                     shapes.extend(shapes_in(values))
                 elif port.kind == "vector":

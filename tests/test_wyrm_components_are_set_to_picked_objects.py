@@ -67,7 +67,9 @@ def test_the_add_menu_offers_the_geometries_with_their_icons(win):
         "Subtraction", "Multiplication", "Division", "Series", "Range",
         "Random", "Round", "List Item", "Remove Item", "Concatenate",
         "Text Tag", "Construct Point", "Vector", "Distance", "Unit X", "Unit Y", "Unit Z",
-        "Deconstruct Point", "Contour", "Point On Curve", "Move", "Rotate",
+        "Deconstruct Point", "Contour", "Point On Curve", "Divide Curve",
+        "Curve Corners",
+        "Move", "Rotate",
         "Group", "Ungroup", "Delaunay Mesh", "Custom Preview"]
     # the swatch shows its colour, and needs no icon for it
     assert all(not a.icon().isNull() for a in actions
@@ -2520,7 +2522,8 @@ def test_the_node_bar_shows_every_component_by_category(win):
         "Text": ["concatenate", "text_tag"],
         "Vector": ["construct_point", "vector", "distance", "unit_x",
                    "unit_y", "unit_z", "deconstruct_point"],
-        "Curve": ["contour", "point_on_curve"],
+        "Curve": ["contour", "point_on_curve", "divide_curve",
+                  "corners"],
         "Transform": ["move", "rotate", "group", "ungroup"],
         "Mesh": ["delaunay"], "Display": ["custom_preview"]}
     for key, button in bar.buttons.items():
@@ -3994,3 +3997,163 @@ def test_the_pipelines_types_menu_stays_open_to_tick_several(win):
         assert types.isVisible()
     assert pipe.params["types"] == ["curve", "brep"]
     types.close()
+
+
+# -- divide curve -----------------------------------------------------------
+
+def _divided(win, editor, shape):
+    obj = win.scene.add(shape)
+    crv = editor.add_component("curve", (0, 0))
+    crv.params["refs"] = [obj.id]
+    div = editor.add_component("divide_curve", (200, 0))
+    editor.graph.connect(crv.id, "Curve", div.id, "C")
+    return div
+
+
+def _points(editor, div):
+    editor.solve()
+    return [tuple(round(c, 6) for c in geo.point_coords(p))
+            for p in editor.results[div.id].outputs["P"]]
+
+
+def test_divide_curve_counts_parts_by_default_on_the_whole_curve(win):
+    editor = win.show_wyrm()
+    div = _divided(win, editor, geo.make_polyline(
+        [(0, 0, 0), (1000, 0, 0), (1000, 500, 0)]))
+    assert div.params == {"mode": "count", "corners": False}
+    editor.solve()
+    assert [p.name for p in editor.graph.nodes[div.id].component.inputs] \
+        == ["C", "N"]
+    div.set_internal("N", wyrm.Tree.of([3]))
+    assert _points(editor, div) == [(0, 0, 0), (500, 0, 0), (1000, 0, 0),
+                                    (1000, 500, 0)]
+
+
+def test_an_even_length_splits_at_corners_into_equal_parts(win):
+    editor = win.show_wyrm()
+    div = _divided(win, editor, geo.make_polyline(
+        [(0, 0, 0), (1000, 0, 0), (1000, 500, 0)]))
+    slider = editor.add_component("slider", (0, 200))
+    editor.graph.connect(slider.id, "Number", div.id, "N")
+    editor.set_divide(div.id, mode="even", corners=True)
+    assert div.params == {"mode": "even", "corners": True}
+    # the slider's wire moved along from Count to Length
+    assert [w.input for w in editor.graph.wires
+            if w.target == div.id and w.source == slider.id] == ["L"]
+    slider.params["value"] = 245
+    assert _points(editor, div) == [
+        (0, 0, 0), (250, 0, 0), (500, 0, 0), (750, 0, 0), (1000, 0, 0),
+        (1000, 250, 0), (1000, 500, 0)]
+    assert [p.name for p in editor.graph.nodes[div.id].component.inputs] \
+        == ["C", "L"]
+
+
+def test_an_exact_length_leaves_the_rest_at_the_end(win):
+    editor = win.show_wyrm()
+    div = _divided(win, editor, geo.make_line((0, 0, 0), (1000, 0, 0)))
+    editor.set_divide(div.id, mode="length")
+    div.set_internal("L", wyrm.Tree.of([300]))
+    assert _points(editor, div) == [(0, 0, 0), (300, 0, 0), (600, 0, 0),
+                                    (900, 0, 0)]
+
+
+def test_a_closed_curve_has_no_point_twice(win):
+    editor = win.show_wyrm()
+    div = _divided(win, editor, geo.make_circle((0, 0, 0), 10))
+    div.set_internal("N", wyrm.Tree.of([4]))
+    assert len(_points(editor, div)) == 4
+    assert [round(t, 6) for t in editor.results[div.id].outputs["t"]] == [
+        0, 0.25, 0.5, 0.75]
+
+
+def test_divide_curves_menu_sets_the_mode_and_the_corners(win):
+    editor = win.show_wyrm()
+    div = editor.add_component("divide_curve", (0, 0))
+    menu = editor.node_menu(editor.canvas.node_items[div.id])
+    [mode] = [a.menu() for a in menu.actions() if a.text() == "Mode"]
+    assert [a.text() for a in mode.actions()] == [
+        "Count", "Length, exact", "Length, even"]
+    assert [a.isChecked() for a in mode.actions()] == [True, False, False]
+    [corners] = [a for a in menu.actions() if a.text() == "Split at Corners"]
+    assert not corners.isChecked()
+    mode.actions()[2].trigger()
+    corners.trigger()
+    assert div.params == {"mode": "even", "corners": True}
+
+
+def test_divide_curve_previews_its_points_not_their_directions(win):
+    editor = win.show_wyrm()
+    div = _divided(win, editor, geo.make_line((0, 0, 0), (1000, 0, 0)))
+    div.set_internal("N", wyrm.Tree.of([4]))
+    editor.solve()
+    shapes = editor.graph.preview_shapes(editor.results, only={div.id})
+    assert len(shapes) == 5
+    assert {geo.shape_kind(s) for s in shapes} == {"point"}
+
+
+def _kinked_curve():
+    """A polyline as one curve with a corner inside it, as a Rhino file
+    brings it."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
+    from OCP.Geom import Geom_BSplineCurve
+    from OCP.TColStd import TColStd_Array1OfInteger, TColStd_Array1OfReal
+    from OCP.TColgp import TColgp_Array1OfPnt
+    from OCP.gp import gp_Pnt
+    poles = TColgp_Array1OfPnt(1, 3)
+    for i, p in enumerate([(0, 0, 0), (1000, 0, 0), (1000, 500, 0)], 1):
+        poles.SetValue(i, gp_Pnt(*p))
+    knots, mults = TColStd_Array1OfReal(1, 3), TColStd_Array1OfInteger(1, 3)
+    for i, (k, m) in enumerate([(0, 2), (1, 1), (2, 2)], 1):
+        knots.SetValue(i, k)
+        mults.SetValue(i, m)
+    return BRepBuilderAPI_MakeEdge(
+        Geom_BSplineCurve(poles, knots, mults, 1)).Edge()
+
+
+def test_split_at_corners_finds_the_corners_inside_one_curve(win):
+    editor = win.show_wyrm()
+    div = _divided(win, editor, _kinked_curve())
+    div.set_internal("N", wyrm.Tree.of([2]))
+    assert len(_points(editor, div)) == 3
+    editor.set_divide(div.id, corners=True)
+    assert _points(editor, div) == [(0, 0, 0), (500, 0, 0), (1000, 0, 0),
+                                    (1000, 250, 0), (1000, 500, 0)]
+
+
+def _cornered(win, editor, shape):
+    obj = win.scene.add(shape)
+    crv = editor.add_component("curve", (0, 0))
+    crv.params["refs"] = [obj.id]
+    node = editor.add_component("corners", (200, 0))
+    editor.graph.connect(crv.id, "Curve", node.id, "C")
+    return node
+
+
+def test_curve_corners_gives_a_polylines_vertices(win):
+    editor = win.show_wyrm()
+    node = _cornered(win, editor, _kinked_curve())
+    assert _points(editor, node) == [(0, 0, 0), (1000, 0, 0), (1000, 500, 0)]
+    assert [round(t, 6) for t in editor.results[node.id].outputs["t"]] == [
+        0, round(1000 / 1500, 6), 1]
+
+
+def test_a_closed_curves_corners_are_each_there_once(win):
+    editor = win.show_wyrm()
+    node = _cornered(win, editor, geo.make_rectangle((0, 0, 0), (4, 2, 0)))
+    assert _points(editor, node) == [(0, 0, 0), (4, 0, 0), (4, 2, 0),
+                                     (0, 2, 0)]
+
+
+def test_pieces_meeting_smoothly_make_no_corner(win):
+    import math
+    editor = win.show_wyrm()
+    r = math.sqrt(0.5) * 5
+    shape = geo.join_curves([
+        geo.make_line((0, 0, 0), (10, 0, 0)),
+        geo.make_arc_3pt((10, 0, 0), (10 + r, 5 - r, 0), (15, 5, 0))])
+    node = _cornered(win, editor, shape)
+    assert _points(editor, node) == [(0, 0, 0), (15, 5, 0)]
+
+
+def test_curve_corners_is_found_as_discontinuity(win):
+    assert wyrm.find_components("discontinuity")[0] == "corners"
