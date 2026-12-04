@@ -178,6 +178,12 @@ class PointCloudShape:
             None if self.level is None else self.level[sel],
             self.provenance, origin=self.origin)
 
+    def without(self, indices) -> "PointCloudShape":
+        """This cloud less the points at `indices`, the rest in order."""
+        keep = np.ones(len(self.local), bool)
+        keep[np.asarray(indices, np.int64)] = False
+        return self._take(keep)
+
     def subset(self, max_level: int) -> "PointCloudShape":
         """The points with level <= max_level; the whole cloud when it
         carries no levels."""

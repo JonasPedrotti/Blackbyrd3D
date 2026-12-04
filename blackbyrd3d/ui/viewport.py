@@ -1915,6 +1915,7 @@ class Viewport(QOpenGLWidget):
         self._markers: _LineBatch | None = None
         self._markers_key = None
         self._markers_anchor = None
+        self._cloud_pick_gl: dict[str, tuple] = {}   # id -> (indices, batch)
         self._preview_data = np.zeros((0, 3))
         self._ghost = None                     # DisplayMesh of pending result
         self._ghost_picture = None             # textured pending picture
@@ -4437,6 +4438,32 @@ class Viewport(QOpenGLWidget):
         GL.glEnable(GL.GL_DEPTH_TEST)
         GL.glDepthMask(True)
 
+    def _draw_picked_cloud_points(self, obj, gpu, mvp, picked):
+        """The points picked out of a scan, larger and in the selection
+        colour, over the scan they belong to."""
+        held = self._cloud_pick_gl.get(obj.id)
+        if held is None or held[0] is not picked:
+            cloud = obj.shape
+            pts = rebased(cloud.to_world(cloud.local[picked]), gpu.anchor)
+            if held is None:
+                batch = _LineBatch(pts, dynamic=True)
+            else:
+                batch = held[1]
+                batch.update(pts)
+            held = self._cloud_pick_gl[obj.id] = (picked, batch)
+        batch = held[1]
+        prog = self._point_prog
+        self._use(prog)
+        self._set_mvp(prog, mvp)
+        GL.glUniform1f(self._uloc(prog, "uPointSize"),
+                       self.point_size * 2.0 + 1.0)
+        GL.glUniform3f(self._uloc(prog, "uColor"), *theme.SELECTION_COLOR)
+        GL.glUniform1f(self._uloc(prog, "uColorMix"), 1.0)
+        GL.glDepthFunc(GL.GL_LEQUAL)
+        GL.glBindVertexArray(batch.vao)
+        GL.glDrawArrays(GL.GL_POINTS, 0, batch.count)
+        GL.glDepthFunc(GL.GL_LESS)
+
     def _end_clips(self, clips):
         self._clips_wanted = None
         for i in range(len(clips)):
@@ -4513,6 +4540,9 @@ class Viewport(QOpenGLWidget):
             GL.glUniform1f(self._uloc(prog, "uColorMix"), mix)
             GL.glBindVertexArray(gpu.cloud_vao)
             GL.glDrawArrays(GL.GL_POINTS, 0, int(count))
+        picked = self.selection.cloud_points.get(obj.id)
+        if picked is not None and len(picked):
+            self._draw_picked_cloud_points(obj, gpu, mvp, picked)
         if selected:
             mn, mx = obj.bbox()
             segs = rebased(_bbox_segments(mn, mx), gpu.anchor)
@@ -8345,8 +8375,74 @@ class Viewport(QOpenGLWidget):
             if caught:
                 self.selection.set_subobjects(
                     list(self.selection.subobjects) + caught)
+            points = self._box_pick_cloud_points(x0, y0, x1, y1)
+            if points:
+                self.selection.add_cloud_points(points)
+                self._say_cloud_points()
             return None
         return self._box_pick(x0, y0, x1, y1, crossing)
+
+    # Cloud points a band projects at a time, to keep the temporaries small.
+    CLOUD_BAND_CHUNK = 2_000_000
+
+    def _box_pick_cloud_points(self, x0, y0, x1, y1) -> dict:
+        """{cloud id: indices} of the scan points inside the band.
+
+        Every point is tested, not a sample: what is picked is going to be
+        deleted. The test is done on the card's own float32 offsets against
+        the matrix with the cloud's origin folded in, a slice at a time, so
+        a scan of millions costs a fraction of a second and little memory.
+        Points a clipping plane cut away are left alone.
+        """
+        if self.space != "model":
+            return {}
+        w, h = self.width(), self.height()
+        if w <= 0 or h <= 0:
+            return {}
+        lo_x, hi_x = sorted((x0, x1))
+        lo_y, hi_y = sorted((y0, y1))
+        ax, bx = 2.0 * lo_x / w - 1.0, 2.0 * hi_x / w - 1.0
+        ay, by = 1.0 - 2.0 * hi_y / h, 1.0 - 2.0 * lo_y / h
+        mvp = self.camera._view_proj(w, h)[0]
+        view = self.clip_view()
+        clips = self._clip_vectors(view) if view is not None else []
+        out = {}
+        for obj in self._shown_here():
+            if (obj.kind != "pointcloud"
+                    or not self.scene.is_selectable(obj.id)
+                    or not self.selection.filter_allows(obj.kind)):
+                continue
+            cloud = obj.shape
+            m = anchored(mvp, cloud.origin)
+            planes = [np.asarray(c, np.float32)
+                      for c in anchored_clips(clips, cloud.origin)]
+            found = []
+            step = self.CLOUD_BAND_CHUNK
+            for start in range(0, len(cloud.local), step):
+                p = cloud.local[start:start + step]
+                cx = p @ m[0, :3] + m[0, 3]
+                cy = p @ m[1, :3] + m[1, 3]
+                cw = p @ m[3, :3] + m[3, 3]
+                ok = ((cw > 0) & (cx >= ax * cw) & (cx <= bx * cw)
+                      & (cy >= ay * cw) & (cy <= by * cw))
+                for c in planes:
+                    ok &= p @ c[:3] + c[3] >= 0
+                found.append(np.flatnonzero(ok) + start)
+            idx = np.concatenate(found) if found else np.zeros(0, np.int64)
+            if len(idx):
+                out[obj.id] = idx
+        return out
+
+    def _say_cloud_points(self):
+        n = sum(len(i) for i in self.selection.cloud_points.values())
+        win = self.window()
+        bar = getattr(win, "statusBar", None)
+        if bar is None or win is self:
+            return
+        try:
+            bar().showMessage(f"{n:,} point cloud point(s) picked", 6000)
+        except Exception:                                # noqa: BLE001
+            pass
 
     def _box_pick_cvs(self, x0, y0, x1, y1) -> list[tuple[str, int]]:
         """Control points inside the band, for objects showing their points.

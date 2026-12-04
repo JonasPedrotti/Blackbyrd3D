@@ -2270,7 +2270,8 @@ class MainWindow(QMainWindow):
         held = any(kind in ("cv", "face")
                    or (kind == "edge" and self._is_curve(oid))
                    for (oid, kind, _) in self.selection.subobjects)
-        if (self.selection.ids or held) and not self.processor.busy:
+        if ((self.selection.ids or held or self.selection.cloud_points)
+                and not self.processor.busy):
             self.run_command("delete")
 
     def _copy_selected(self):
@@ -4052,7 +4053,7 @@ class MainWindow(QMainWindow):
                 and ev.modifiers() == Qt.KeyboardModifier.NoModifier
                 and not self.processor.busy
                 and not self.command_line.input.text()
-                and self.selection.ids
+                and (self.selection.ids or self.selection.cloud_points)
                 and getattr(self.active_viewport, "space", "model") == "model"):
             self.run_command("delete")
             ev.accept()

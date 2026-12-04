@@ -8,6 +8,8 @@
   covers point markers; selected points stay visible.
 - **Fast delete of many objects.** Deleting thousands of objects takes a
   fraction of a second instead of half a minute.
+- **Pick and delete point cloud points.** Ctrl+Shift and a window picks
+  the scan points inside it; Delete takes them out of the cloud.
 
 ## 0.9.0
 
