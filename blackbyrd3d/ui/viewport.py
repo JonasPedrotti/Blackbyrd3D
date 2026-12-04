@@ -426,9 +426,18 @@ uniform mat4 uMVP;
 uniform float uSize;
 uniform int uClipCount;
 uniform vec4 uClips[4];
+// Pulled toward the camera so a marker on a surface is not hidden by it:
+// toward the eye in xyz when w is 1, else straight forward in depth.
+uniform vec4 uPullTo;
+uniform float uPull;
 out float gl_ClipDistance[4];
 void main() {
-    gl_Position = uMVP * vec4(pos, 1.0);
+    if (uPullTo.w > 0.5) {
+        gl_Position = uMVP * vec4(mix(pos, uPullTo.xyz, uPull), 1.0);
+    } else {
+        gl_Position = uMVP * vec4(pos, 1.0);
+        gl_Position.z -= uPull * gl_Position.w;
+    }
     gl_PointSize = uSize;
     for (int i = 0; i < uClipCount; ++i)
         gl_ClipDistance[i] = dot(uClips[i], vec4(pos, 1.0));
@@ -1187,6 +1196,24 @@ def clip_end_on_marks(frames, camera, width, height):
     return marks
 
 
+# How far a marker that can be hidden is pulled toward the camera, as a
+# share of its distance (perspective) or of the depth range (parallel).
+MARKER_PULL = 0.005
+MARKER_PULL_PARALLEL = 0.001
+
+
+def marker_pull(mvp):
+    """`uPullTo` and `uPull` for the marker shader, read off the matrix:
+    the eye is the point it sends to w = 0, or in a parallel view there
+    is none and the markers are moved forward in depth instead."""
+    m = np.asarray(mvp, np.float64)
+    eye = np.linalg.svd(m[[0, 1, 3]])[2][-1]
+    if abs(eye[3]) > 1e-9 * max(float(np.abs(eye[:3]).max()), 1e-30):
+        e = eye[:3] / eye[3]
+        return (float(e[0]), float(e[1]), float(e[2]), 1.0), MARKER_PULL
+    return (0.0, 0.0, 0.0, 0.0), MARKER_PULL_PARALLEL
+
+
 def anchored_clips(clips, anchor):
     """Clip planes re-expressed around the anchor the shader dots with."""
     if anchor is None or not clips:
@@ -1885,6 +1912,9 @@ class Viewport(QOpenGLWidget):
         self._tessDone.connect(self._on_tess_done,
                                Qt.ConnectionType.QueuedConnection)
         self._preview: _LineBatch | None = None
+        self._markers: _LineBatch | None = None
+        self._markers_key = None
+        self._markers_anchor = None
         self._preview_data = np.zeros((0, 3))
         self._ghost = None                     # DisplayMesh of pending result
         self._ghost_picture = None             # textured pending picture
@@ -2029,6 +2059,9 @@ class Viewport(QOpenGLWidget):
         self._build_grid(extent=self._grid_params[0],
                          major=self._grid_params[1])
         self._preview = _LineBatch(np.zeros((0, 3), np.float32), dynamic=True)
+        self._markers = _LineBatch(np.zeros((0, 3), np.float32), dynamic=True)
+        self._markers_key = None
+        self._markers_anchor = None
         self._preview_thick = _ThickBatch()
         # forward-compatible core contexts reject widths > 1.0 regardless of
         # the advertised range, so probe rather than trust the query
@@ -3554,6 +3587,12 @@ class Viewport(QOpenGLWidget):
         show_isos = self.shows_isocurves(mode) and self._target is None
         show_edges = self.shows_edges(mode)
         objects = self._drawn_objects(hidden_layers, hidden_objects)
+        # A survey can hold thousands of points. Drawn one by one they
+        # took the whole frame, so the plain ones go up in one draw.
+        markers, rest = [], []
+        for o in objects:
+            (markers if self._plain_point_marker(o) else rest).append(o)
+        objects = rest
         self._line_rank = self._line_ranks()
         # A locked layer greys what is on it, as a locked object is greyed.
         # Worked out once a frame over the layers, not once per object.
@@ -3912,6 +3951,8 @@ class Viewport(QOpenGLWidget):
                     selected, anchor=gpu.anchor)
         if hatch_fills:
             self._lay_hatch_depth(hatch_fills, clips)
+        if markers:
+            self._draw_marker_batch(markers, mvp, clips)
         self._draw_selected_behind(behind, clips)
         self._line_width(1.0)
         # the whole range again for whatever draws after the objects
@@ -4329,22 +4370,72 @@ class Viewport(QOpenGLWidget):
                             anchor=None):
         """Point objects as white discs in a thin `rim`, a fixed number of
         pixels across whatever the zoom, and never hidden."""
-        ratio = self._draw_target().ratio
-        size = (11.0 if selected else 8.0) * ratio
         pts = np.asarray(rebased(points, anchor), np.float32).reshape(-1, 3)
         self._preview.update(pts)
+        self._draw_markers_in(self._preview, mvp, rim, selected)
+
+    def _plain_point_marker(self, obj) -> bool:
+        """A point object that is only its marker, drawn like every other
+        one, so it can share a single draw with them."""
+        if obj.kind != "point" or obj.annotation or not obj.mesh_ready:
+            return False
+        gpu = self._gpu.get(obj.id)
+        return (gpu is not None and not getattr(gpu, "tri_count", 0)
+                and not getattr(gpu, "line_count", 0)
+                and not getattr(gpu, "cloud_count", 0)
+                and len(obj.mesh.local_points) > 0
+                and not self._looks_selected(obj.id))
+
+    def _draw_marker_batch(self, objects, mvp, clips):
+        """The markers of all plain point objects in one draw. The buffer is
+        only filled again when the set of points changes."""
+        key = tuple(self._gpu[o.id].mesh_key for o in objects)
+        if key != self._markers_key:
+            pts = np.concatenate([np.asarray(o.mesh.points, np.float64)
+                                  .reshape(-1, 3) for o in objects])
+            centre = (pts.min(axis=0) + pts.max(axis=0)) * 0.5
+            anchor = (centre if float(np.abs(centre).max()) > ANCHOR_NEAR
+                      else None)
+            self._markers.update(rebased(pts, anchor))
+            self._markers_key = key
+            self._markers_anchor = anchor
+        anchor = self._markers_anchor
+        self._nudge_depth(0.0)
+        if clips:
+            self._want_clips(anchored_clips(clips, anchor))
+        self._draw_markers_in(self._markers, anchored(mvp, anchor),
+                              (0.0, 0.0, 0.0, 1.0), False, hidden=True)
+        if clips and anchor is not None:
+            self._want_clips(clips)
+
+    def _draw_markers_in(self, batch, mvp, rim, selected: bool,
+                         hidden: bool = False):
+        """Markers in `batch`. `hidden`: what is in front of them covers
+        them, so you can tell which points lie behind the scan."""
         prog = self._marker_prog
         self._use(prog)
+        if hidden:
+            to, pull = marker_pull(mvp)
+        else:
+            to, pull = (0.0, 0.0, 0.0, 0.0), 0.0
+        GL.glUniform4f(self._uloc(prog, "uPullTo"), *to)
+        GL.glUniform1f(self._uloc(prog, "uPull"), pull)
+        ratio = self._draw_target().ratio
+        size = (11.0 if selected else 8.0) * ratio
         self._set_mvp(prog, mvp)
         self._set_color4(prog, rim)
         GL.glUniform4f(self._uloc(prog, "uFill"), 1.0, 1.0, 1.0, 1.0)
         GL.glUniform1f(self._uloc(prog, "uSize"), size)
         GL.glUniform1f(self._uloc(prog, "uRim"),
                        (2.5 if selected else 1.75) * ratio)
-        GL.glDisable(GL.GL_DEPTH_TEST)
-        GL.glBindVertexArray(self._preview.vao)
-        GL.glDrawArrays(GL.GL_POINTS, 0, len(pts))
+        if hidden:
+            GL.glDepthMask(False)
+        else:
+            GL.glDisable(GL.GL_DEPTH_TEST)
+        GL.glBindVertexArray(batch.vao)
+        GL.glDrawArrays(GL.GL_POINTS, 0, batch.count)
         GL.glEnable(GL.GL_DEPTH_TEST)
+        GL.glDepthMask(True)
 
     def _end_clips(self, clips):
         self._clips_wanted = None

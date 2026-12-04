@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Thousands of points stay smooth.** Point objects are drawn in one go,
+  so a survey with 7000 points turns about 20 times faster.
+- **Points hide behind the scan.** A point cloud or surface in front now
+  covers point markers; selected points stay visible.
+- **Fast delete of many objects.** Deleting thousands of objects takes a
+  fraction of a second instead of half a minute.
+
 ## 0.9.0
 
 - **Untrim by clicking the trim edge.** Each click removes that loop and
