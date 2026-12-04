@@ -609,16 +609,24 @@ def cmd_point(ctx):
 
 @command("points", space="any")
 def cmd_points(ctx):
-    """Place point objects one after another until Enter."""
-    count = 0
-    p = yield PointReq("Location of point object (Enter to finish)",
-                       allow_empty=True, preview_fn=g.make_point)
-    while p is not None:
-        ctx.add(g.make_point(p))
-        count += 1
-        p = yield PointReq("Next point (Enter or right-click to finish)",
-                           allow_empty=True, preview_fn=g.make_point)
-    ctx.echo(f"Placed {count} point object(s).")
+    """Place point objects one after another until Enter. Undo (Ctrl+Z)
+    takes back the last one while the command runs."""
+    placed = []
+    while True:
+        prompt = ("Next point (Enter or right-click to finish)" if placed
+                  else "Location of point object (Enter to finish)")
+        p = yield PointReq(prompt, allow_empty=True, preview_fn=g.make_point,
+                           steps_back=True,
+                           extra_options=(UNDO_POINT,) if placed else ())
+        if p is None:
+            break
+        if p == UNDO_POINT:
+            ctx.unadd(placed.pop())
+            continue
+        placed.append(ctx.add(g.make_point(p)))
+    if not placed:
+        ctx.history.discard_checkpoint()
+    ctx.echo(f"Placed {len(placed)} point object(s).")
 
 
 @command("divide")

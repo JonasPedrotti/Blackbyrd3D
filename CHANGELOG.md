@@ -23,6 +23,8 @@
   slider or panel it replaces, Externalize brings one back.
 - **Wyrm keeps its view and asks before closing.** A graph opens where it
   was saved, and closing Wyrm or Blackbyrd3D offers to save changes.
+- **Undo one point at a time in Points.** Ctrl+Z inside the command takes
+  back the last point; after it, one undo removes them all.
 - **Disable components and hide Custom Previews.** Any component can be
   disabled; a hidden Custom Preview hides its geometry, and for meshes it
   sets edge colour and width.

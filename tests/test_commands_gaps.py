@@ -53,6 +53,47 @@ def test_points_command_places_until_enter(env):
     assert g.point_coords(pts[0].shape) == pytest.approx((1, 2, 3))
 
 
+def test_undo_in_points_takes_back_only_the_last_point(env):
+    scene, sel, hist, ctx, proc = env
+    proc.run("points")
+    for xyz in ("1,0,0", "2,0,0", "3,0,0"):
+        proc.provide_text(xyz)
+    proc.run("undo")
+    assert proc.busy
+    pts = [o for o in scene.all() if o.kind == "point"]
+    assert [g.point_coords(o.shape)[0] for o in pts] == pytest.approx([1, 2])
+    proc.provide_text("4,0,0")
+    proc.provide_text("")
+    xs = sorted(g.point_coords(o.shape)[0]
+                for o in scene.all() if o.kind == "point")
+    assert xs == pytest.approx([1, 2, 4])
+
+
+def test_undo_after_points_takes_back_all_of_them(env):
+    scene, sel, hist, ctx, proc = env
+    proc.run("points")
+    for xyz in ("1,0,0", "2,0,0", "3,0,0"):
+        proc.provide_text(xyz)
+    proc.provide_text("")
+    assert not proc.busy
+    proc.run("undo")
+    assert not [o for o in scene.all() if o.kind == "point"]
+
+
+def test_points_all_taken_back_leaves_no_undo_step(env):
+    scene, sel, hist, ctx, proc = env
+    marker = scene.add(g.make_point((9, 9, 9)))
+    hist.checkpoint("before")
+    proc.run("points")
+    proc.provide_text("1,0,0")
+    proc.run("undo")
+    proc.run("undo")
+    proc.provide_text("")
+    assert not proc.busy
+    assert len(hist._undo) == 1
+    assert marker.id in scene.objects
+
+
 def test_divide_command(env):
     scene, sel, hist, ctx, proc = env
     circle = scene.add(g.make_circle((0, 0, 0), 5))
