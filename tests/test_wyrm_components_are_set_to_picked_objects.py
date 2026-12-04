@@ -70,7 +70,7 @@ def test_the_add_menu_offers_the_geometries_with_their_icons(win):
         "Deconstruct Point", "Contour", "Point On Curve", "Divide Curve",
         "Curve Corners",
         "Move", "Rotate",
-        "Group", "Ungroup", "Delaunay Mesh", "Custom Preview"]
+        "Group", "Ungroup", "Delaunay Mesh", "Mesh Edges", "Custom Preview"]
     # the swatch shows its colour, and needs no icon for it
     assert all(not a.icon().isNull() for a in actions
                if a.text() != "Colour Swatch")
@@ -1962,7 +1962,7 @@ def test_right_clicking_a_port_offers_graft_and_flatten(win):
     g = editor.canvas.node_items[move.id].port("G", False)
     menu = editor.port_menu(g)
     assert [a.text() for a in menu.actions() if not a.isSeparator()] == [
-        "Graft", "Flatten", "Reverse", "Internalize"]
+        "Graft", "Flatten", "Reverse", "Internalize", ""]
     assert not any(a.isChecked() for a in menu.actions())
 
 
@@ -2525,7 +2525,7 @@ def test_the_node_bar_shows_every_component_by_category(win):
         "Curve": ["contour", "point_on_curve", "divide_curve",
                   "corners"],
         "Transform": ["move", "rotate", "group", "ungroup"],
-        "Mesh": ["delaunay"], "Display": ["custom_preview"]}
+        "Mesh": ["delaunay", "mesh_edges"], "Display": ["custom_preview"]}
     for key, button in bar.buttons.items():
         assert button.text() == wyrm.COMPONENTS[key].title
         assert button.icon().isNull() == (key == "swatch")
@@ -2994,31 +2994,21 @@ def _delaunay_preview(win, editor, coords):
     return mesh
 
 
-def test_a_flat_meshes_inner_edges_show_in_the_preview(win):
-    editor = win.show_wyrm()
-    _delaunay_preview(win, editor, [(0, 0, 0), (4, 0, 0), (4, 4, 0),
-                                    (0, 4, 0), (2, 2, 0)])
-    segments = win.scene.wyrm_preview[1].reshape(-1, 2, 3)
-    # four triangles round the middle point: four rim edges, four inside
-    assert len(segments) == 8
-    inner = [s for s in segments
-             if any(np.allclose(end[:2], (2, 2)) for end in s)]
-    assert len(inner) == 4
-
-
-def test_a_mesh_as_big_as_a_scan_shows_only_its_rim_and_creases():
+def test_a_mesh_shows_faceted_with_every_edge_as_the_model_does(win):
     from blackbyrd3d.core.mesh import MeshShape
-    from blackbyrd3d.ui.wyrm import preview
-    n = 230
-    xs, ys = np.meshgrid(np.arange(n), np.arange(n))
-    verts = np.column_stack([xs.ravel(), ys.ravel(), np.zeros(n * n)])
-    quads = [(y * n + x, y * n + x + 1, (y + 1) * n + x)
-             for y in range(n - 1) for x in range(n - 1)]
-    quads += [(y * n + x + 1, (y + 1) * n + x + 1, (y + 1) * n + x)
-              for y in range(n - 1) for x in range(n - 1)]
-    big = MeshShape(verts, np.array(quads))
-    assert len(big.triangles) > preview.MESH_WIRES_UP_TO
-    assert preview._mesh_wires(big) is None
+    from blackbyrd3d.core.tessellate import tessellate
+    editor = win.show_wyrm()
+    node = _delaunay_preview(win, editor, [(0, 0, 0), (4, 0, 0), (4, 4, 0),
+                                           (0, 4, 0), (2, 2, 0)])
+    segments = win.scene.wyrm_preview[1].reshape(-1, 2, 3)
+    [mesh] = editor.results[node.id].outputs["M"]
+    assert mesh.faceted
+    model = tessellate(mesh).edge_segments.reshape(-1, 2, 3)
+    assert len(segments) == len(model) == 8
+    # a smooth mesh coming in is shown faceted all the same
+    from blackbyrd3d.ui.wyrm.preview import _mesh_arrays
+    smooth = MeshShape(mesh.vertices, mesh.triangles)
+    assert len(_mesh_arrays(smooth)[1].reshape(-1, 2, 3)) == 8
 
 
 def test_an_empty_optional_input_says_it_is_optional(win):
@@ -4157,3 +4147,343 @@ def test_pieces_meeting_smoothly_make_no_corner(win):
 
 def test_curve_corners_is_found_as_discontinuity(win):
     assert wyrm.find_components("discontinuity")[0] == "corners"
+
+
+# -- Externalize and typing an internalized value ---------------------------
+
+def _kept_number(win, editor, value):
+    """A Divide Curve whose N holds `value` internalized."""
+    div = _divided(win, editor, geo.make_line((0, 0, 0), (1000, 0, 0)))
+    slider = editor.add_component("slider", (0, 200))
+    slider.params.update({"value": value, "max": 100.0})
+    editor.connect(slider.id, "Number", div.id, "N")
+    editor.solve()
+    port = editor.canvas.node_items[div.id].port("N", False)
+    editor.internalize_input(port)
+    return div, editor.canvas.node_items[div.id].port("N", False)
+
+
+def test_an_internalized_input_offers_externalize_and_its_value(win):
+    editor = win.show_wyrm()
+    _div, port = _kept_number(win, editor, 4)
+    menu = editor.port_menu(port)
+    texts = [a.text() for a in menu.actions() if not a.isSeparator()]
+    assert texts[-2:] == ["Externalize", ""]
+    assert menu.value_field.text() == "4"
+
+
+def test_an_input_with_nothing_kept_offers_no_externalize(win):
+    editor = win.show_wyrm()
+    div = _divided(win, editor, geo.make_line((0, 0, 0), (1000, 0, 0)))
+    editor.solve()
+    menu = editor.port_menu(editor.canvas.node_items[div.id].port("N", False))
+    assert "Externalize" not in [a.text() for a in menu.actions()]
+
+
+def test_typing_into_the_field_changes_the_kept_value(win):
+    editor = win.show_wyrm()
+    div, port = _kept_number(win, editor, 4)
+    menu = editor.port_menu(port)
+    menu.value_field.setText("2")
+    menu.value_field.editingFinished.emit()
+    editor.solve()
+    assert div.internal("N").items == [2]
+    assert len(editor.results[div.id].outputs["P"]) == 3
+
+
+def test_several_values_are_typed_apart_with_a_semicolon(win):
+    editor = win.show_wyrm()
+    div, _port = _kept_number(win, editor, 4)
+    editor.type_internal(div.id, "N", "2; 1,5; text; true")
+    assert div.internal("N").items == [2, 1.5, "text", True]
+
+
+def test_externalize_puts_a_slider_in_front_wired_in(win):
+    editor = win.show_wyrm()
+    div, port = _kept_number(win, editor, 4)
+    source = editor.externalize_input(port)
+    assert source.key == "slider" and source.params["value"] == 4
+    assert source.x < div.x
+    assert "internal" not in div.params
+    assert [(w.source, w.input) for w in editor.graph.wires
+            if w.target == div.id and w.input == "N"] == [(source.id, "N")]
+    editor.solve()
+    assert len(editor.results[div.id].outputs["P"]) == 5
+
+
+def test_externalized_curves_come_out_as_a_curve_component(win):
+    editor = win.show_wyrm()
+    div = _divided(win, editor, geo.make_line((0, 0, 0), (1000, 0, 0)))
+    editor.solve()
+    port = editor.canvas.node_items[div.id].port("C", False)
+    editor.internalize_input(port)
+    source = editor.externalize_input(port)
+    assert source.key == "curve"
+    assert len(source.internal("out")) == 1
+    editor.solve()
+    assert len(editor.results[div.id].outputs["P"]) == 11
+
+
+def test_externalized_text_comes_out_as_a_panel(win):
+    editor = win.show_wyrm()
+    div, port = _kept_number(win, editor, 4)
+    editor.type_internal(div.id, "N", "2; 3")
+    source = editor.externalize_input(port)
+    assert source.key == "panel" and source.params["text"] == "2\n3"
+
+
+def test_internalizing_takes_the_slider_that_fed_it_away(win):
+    editor = win.show_wyrm()
+    div, _port = _kept_number(win, editor, 4)
+    assert [n.key for n in editor.graph.nodes.values()] == [
+        "curve", "divide_curve"]
+    assert div.internal("N").items == [4]
+
+
+def test_a_slider_that_feeds_more_stays(win):
+    editor = win.show_wyrm()
+    div = _divided(win, editor, geo.make_line((0, 0, 0), (1000, 0, 0)))
+    other = editor.add_component("divide_curve", (200, 200))
+    slider = editor.add_component("slider", (0, 200))
+    editor.connect(slider.id, "Number", div.id, "N")
+    editor.connect(slider.id, "Number", other.id, "N")
+    editor.solve()
+    editor.internalize_input(editor.canvas.node_items[div.id].port("N", False))
+    assert slider.id in editor.graph.nodes
+
+
+def test_the_value_field_is_always_there_with_what_the_input_takes(win):
+    editor = win.show_wyrm()
+    div = _divided(win, editor, geo.make_line((0, 0, 0), (1000, 0, 0)))
+    editor.solve()
+    menu = editor.port_menu(editor.canvas.node_items[div.id].port("N", False))
+    assert menu.value_field.text() == "10"
+    menu.value_field.setText("4")
+    menu.value_field.editingFinished.emit()
+    editor.solve()
+    assert div.internal("N").items == [4]
+    assert len(editor.results[div.id].outputs["P"]) == 5
+
+
+def test_a_wired_inputs_value_can_be_read_but_not_typed_over(win):
+    editor = win.show_wyrm()
+    div = _divided(win, editor, geo.make_line((0, 0, 0), (1000, 0, 0)))
+    slider = editor.add_component("slider", (0, 200))
+    editor.connect(slider.id, "Number", div.id, "N")
+    editor.solve()
+    menu = editor.port_menu(editor.canvas.node_items[div.id].port("N", False))
+    assert menu.value_field.text() == "5"
+    assert menu.value_field.isReadOnly()
+
+
+def test_values_typed_for_a_wired_input_drop_the_slider(win):
+    editor = win.show_wyrm()
+    div = _divided(win, editor, geo.make_line((0, 0, 0), (1000, 0, 0)))
+    slider = editor.add_component("slider", (0, 200))
+    editor.connect(slider.id, "Number", div.id, "N")
+    editor.solve()
+    editor.type_internal(div.id, "N", "2")
+    assert slider.id not in editor.graph.nodes
+    assert div.internal("N").items == [2]
+
+
+# -- the view a graph is saved in --------------------------------------------
+
+def test_a_graph_opens_in_the_view_it_was_saved_in(win, tmp_path):
+    editor = _shown(win)
+    editor.add_component("slider", (0, 0))
+    editor.add_component("slider", (900, 700))
+    view = editor.canvas
+    view.resetTransform()
+    view.scale(0.5, 0.5)
+    view.centerOn(300, 200)
+    QApplication.processEvents()
+    kept = view.view_state()
+    path = str(tmp_path / "view.wyrm")
+    editor._write(path)
+    view.resetTransform()
+    view.centerOn(-2000, -2000)
+    editor.open_path(path)
+    QApplication.processEvents()
+    now = view.view_state()
+    assert now["zoom"] == pytest.approx(kept["zoom"])
+    # the scroll bars move by whole pixels
+    assert now["center"] == pytest.approx(kept["center"], abs=4)
+    assert not editor.unsaved()
+
+
+def test_moving_the_view_alone_leaves_nothing_to_save(win, tmp_path):
+    editor = _shown(win)
+    editor.add_component("slider", (0, 0))
+    path = str(tmp_path / "view.wyrm")
+    editor._write(path)
+    editor.canvas.centerOn(500, 500)
+    assert not editor.unsaved()
+
+
+# -- asking to save before closing ---------------------------------------------
+
+def _answer(monkeypatch, answer):
+    from blackbyrd3d.ui.wyrm import editor as module
+    asked = []
+
+    def ask(parent, name):
+        asked.append(name)
+        return answer
+    monkeypatch.setattr(module, "ask_save", ask)
+    return asked
+
+
+def test_closing_wyrm_with_changes_asks_and_cancel_keeps_it_open(
+        win, monkeypatch):
+    editor = _shown(win)
+    editor.add_component("slider", (0, 0))
+    asked = _answer(monkeypatch, "cancel")
+    editor._close_window()
+    assert asked == ["untitled Wyrm graph"]
+    assert win._wyrm_dock.isVisible()
+    _answer(monkeypatch, "discard")      # so the test's window can close
+
+
+def test_dont_save_closes_and_keeps_the_graph_to_continue(win, monkeypatch):
+    editor = _shown(win)
+    editor.add_component("slider", (0, 0))
+    _answer(monkeypatch, "discard")
+    editor._close_window()
+    assert not win._wyrm_dock.isVisible()
+    assert len(editor.graph.nodes) == 1
+
+
+def test_save_writes_the_graph_before_closing(win, monkeypatch, tmp_path):
+    editor = _shown(win)
+    editor.add_component("slider", (0, 0))
+    path = str(tmp_path / "kept.wyrm")
+    editor._write(path)
+    editor.add_component("slider", (0, 100))
+    asked = _answer(monkeypatch, "save")
+    editor._close_window()
+    assert asked == ["kept.wyrm"]
+    from blackbyrd3d.ui.wyrm.start import read_graph
+    assert len(read_graph(path)["nodes"]) == 2
+
+
+def test_nothing_is_asked_when_all_is_saved(win, monkeypatch, tmp_path):
+    editor = _shown(win)
+    editor.add_component("slider", (0, 0))
+    editor._write(str(tmp_path / "kept.wyrm"))
+    asked = _answer(monkeypatch, "cancel")
+    editor._close_window()
+    assert asked == []
+    _answer(monkeypatch, "discard")
+
+
+def test_closing_the_program_asks_for_wyrm_and_can_be_cancelled(
+        win, monkeypatch):
+    editor = _shown(win)
+    editor.add_component("slider", (0, 0))
+    asked = _answer(monkeypatch, "cancel")
+    win.mark_saved()
+    from PySide6.QtGui import QCloseEvent
+    event = QCloseEvent()
+    win.closeEvent(event)
+    assert asked and not event.isAccepted()
+    _answer(monkeypatch, "discard")
+
+
+def test_a_hidden_custom_preview_shows_its_geometry_nowhere(win):
+    editor = win.show_wyrm()
+    box = win.scene.add(geo.make_box((0, 0, 0), 1, 1, 1))
+    source, preview = _styled_setup(win, editor, "brep")
+    editor.set_references(source.id, [box.id])
+    editor.set_preview(source.id, True)
+    editor.solve()
+    assert win.scene.wyrm_styled and win.scene.wyrm_preview is None
+    hide = _menu_action(editor, preview, "Hide")
+    assert hide is not None
+    hide.trigger()
+    editor.canvas.scene().clearSelection()
+    editor.solve()
+    assert not preview.preview
+    assert win.scene.wyrm_styled is None
+    assert win.scene.wyrm_preview is None
+
+
+# -- disabling a component -----------------------------------------------------
+
+def test_every_components_menu_offers_disable(win):
+    editor = win.show_wyrm()
+    for key in ("slider", "panel", "divide_curve", "custom_preview", "curve"):
+        node = editor.add_component(key, (0, 0))
+        assert _menu_action(editor, node, "Disable") is not None, key
+
+
+def test_a_disabled_component_hands_nothing_on_until_enabled(win):
+    editor = win.show_wyrm()
+    div = _divided(win, editor, geo.make_line((0, 0, 0), (1000, 0, 0)))
+    editor.solve()
+    assert len(editor.results[div.id].outputs["P"]) == 11
+    _menu_action(editor, div, "Disable").trigger()
+    editor.solve()
+    result = editor.results[div.id]
+    assert result.status == "disabled" and not len(result.outputs["P"])
+    # the curve still shows, its points no longer
+    assert not len(win.scene.wyrm_preview[2])
+    _menu_action(editor, div, "Enable").trigger()
+    editor.solve()
+    assert len(editor.results[div.id].outputs["P"]) == 11
+
+
+def test_disabling_is_kept_in_the_file_and_undone(win, tmp_path):
+    editor = win.show_wyrm()
+    slider = editor.add_component("slider", (0, 0))
+    editor.set_enabled([slider.id], False)
+    editor.record()
+    data = editor.graph.to_dict()
+    assert Graph.from_dict(data).nodes[slider.id].params["disabled"]
+    assert editor.undo()
+    assert "disabled" not in editor.graph.nodes[slider.id].params
+
+
+# -- mesh edges, and a mesh's edges in a Custom Preview ------------------------
+
+def _square_mesh(win, editor):
+    return _delaunay_preview(win, editor, [(0, 0, 0), (4, 0, 0), (4, 4, 0),
+                                           (0, 4, 0), (2, 2, 0)])
+
+
+def test_mesh_edges_gives_the_naked_and_the_interior_edges(win):
+    editor = win.show_wyrm()
+    mesh = _square_mesh(win, editor)
+    edges = editor.add_component("mesh_edges", (300, 0))
+    editor.connect(mesh.id, "M", edges.id, "M")
+    editor.solve()
+    out = editor.results[edges.id].outputs
+    assert (len(out["N"]), len(out["I"]), len(out["X"])) == (4, 4, 0)
+    assert {geo.shape_kind(s) for s in out["N"]} == {"curve"}
+
+
+def test_a_meshes_corners_kept_apart_still_meet_at_its_edges():
+    from blackbyrd3d.core.mesh import MeshShape
+    from blackbyrd3d.core.wyrm.components.mesh import _mesh_edges
+    # two triangles, each with corners of its own, sharing one edge
+    verts = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+    naked, inner, odd = _mesh_edges(MeshShape(verts, [(0, 1, 2), (3, 4, 5)]))
+    assert (len(naked), len(inner), len(odd)) == (4, 1, 0)
+
+
+def test_a_custom_preview_of_a_mesh_offers_its_edges_colour_and_width(win):
+    editor = win.show_wyrm()
+    mesh = _square_mesh(win, editor)
+    preview = editor.add_component("custom_preview", (300, 0))
+    editor.connect(mesh.id, "M", preview.id, "G")
+    editor.solve()
+    names = [p.name for p in editor.graph.nodes[preview.id].component.inputs]
+    assert names[-2:] == ["E", "W"]
+    [(_drawn, style, _source)] = editor.results[preview.id].styled
+    assert style.edge_colour == style.colour and style.edge_width == 1.0
+    preview.set_internal("E", wyrm.Tree.of(["#ff0000"]))
+    preview.set_internal("W", wyrm.Tree.of([3]))
+    editor.solve()
+    [(_drawn, style, _source)] = editor.results[preview.id].styled
+    assert style.edge_colour == wyrm.Colour(255, 0, 0)
+    assert style.edge_width == 3.0

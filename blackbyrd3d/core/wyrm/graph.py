@@ -281,6 +281,10 @@ class Graph:
         node.show_extra(wanted)
 
     def _solve_node(self, node: Node, scene, results) -> Result:
+        if node.params.get("disabled"):
+            # works out nothing and hands nothing on, as in Grasshopper
+            return Result({p.name: Tree() for p in node.component.outputs},
+                          "disabled", "Disabled: right-click and Enable")
         result = self._made(node, scene, results)
         # an output's Graft or Flatten, on what it hands on
         flags = node.params.get("flags", {})

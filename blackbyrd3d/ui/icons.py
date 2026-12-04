@@ -8,7 +8,7 @@ import math
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import (
     QBrush, QColor, QIcon, QIconEngine, QPainter, QPainterPath,
-    QPainterPathStroker, QPen, QPixmap,
+    QPainterPathStroker, QPen, QPixmap, QPolygonF,
 )
 
 _STROKE = QColor("#c8c9cc")
@@ -1032,6 +1032,16 @@ def _corners(p):
         _dot(p, x, y, r=1.8)
 
 
+def _mesh_edges(p):
+    p.save()
+    p.setPen(QPen(_ACCENT, 1.0, Qt.PenStyle.DashLine))
+    p.drawLine(QPointF(4, 17), QPointF(11, 4))
+    p.drawLine(QPointF(11, 4), QPointF(12, 17))
+    p.restore()
+    p.drawPolygon(QPolygonF([QPointF(4, 17), QPointF(11, 4),
+                             QPointF(19, 9), QPointF(12, 17)]))
+
+
 def _group_shapes(p):
     p.drawEllipse(QPointF(8, 9), 3.2, 3.2)
     p.drawRect(QRectF(11.5, 11, 6, 6))
@@ -1109,7 +1119,7 @@ _DRAWERS = {
     "contour": _contour, "level": _level, "round": _round, "concatenate": _concatenate,
     "texttag": _text_tag, "deconstructpoint": _deconstruct_point,
     "pointoncurve": _point_on_curve, "dividecurve": _divide_curve,
-    "corners": _corners,
+    "corners": _corners, "meshedges": _mesh_edges,
     "group": _group, "ungroup": _ungroup,
     "custompreview": _custom_preview,
 }

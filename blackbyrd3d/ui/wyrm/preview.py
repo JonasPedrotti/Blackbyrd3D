@@ -8,9 +8,6 @@ from OCP.TopAbs import TopAbs_ShapeEnum
 from OCP.TopoDS import TopoDS, TopoDS_Shape
 
 
-MESH_WIRES_UP_TO = 50000    # triangles a mesh may have to show all its edges
-
-
 class PreviewMeshes:
     """The preview's triangles, segments, points, glyphs and backdrops, as
     the viewport's overlay draw takes them. Glyphs are text, filled from the
@@ -103,13 +100,11 @@ def _same(a, b):
 def _mesh_arrays(shape):
     from ...core.tessellate import tessellate
     from ...core.text_object import TextShape
+    from ...core.mesh import MeshShape
     empty = np.empty((0, 3))
-    wires = _mesh_wires(shape)
-    if wires is not None:
-        # a mesh Wyrm made, drawn as it is: its own triangles and every
-        # edge, nothing worked out that would be thrown away
-        tris = shape.vertices[shape.triangles.ravel()].astype(float)
-        return tris, wires, empty, empty, empty
+    if isinstance(shape, MeshShape) and not shape.faceted:
+        # Wyrm shows every mesh faceted: flat triangles, every edge
+        shape = MeshShape(shape.vertices, shape.triangles, faceted=True)
     try:
         mesh = tessellate(shape)
     except Exception:                                      # noqa: BLE001
@@ -123,24 +118,5 @@ def _mesh_arrays(shape):
         return empty, empty, empty, tris, backdrop
     segs = (mesh.edge_segments.reshape(-1, 3).astype(float)
             if len(mesh.edge_segments) else empty)
-    wires = _mesh_wires(shape)
-    if wires is not None:
-        segs = wires
     points = mesh.points.astype(float) if len(mesh.points) else empty
     return tris, segs, points, empty, empty
-
-
-def _mesh_wires(shape):
-    """Every edge of a mesh's triangles, for a mesh small enough to show
-    them all: the model shows a mesh's rim and creases only, which hides how
-    a mesh Wyrm made, a Delaunay one say, is triangulated. None for other
-    shapes, and for a mesh as big as a scan."""
-    from ...core.mesh import MeshShape
-    if not isinstance(shape, MeshShape) or not (
-            0 < len(shape.triangles) <= MESH_WIRES_UP_TO):
-        return None
-    tris = shape.triangles.astype(np.int64)
-    edges = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]],
-                            tris[:, [2, 0]]])
-    edges = np.unique(np.sort(edges, axis=1), axis=0)
-    return shape.vertices[edges].reshape(-1, 3).astype(float)

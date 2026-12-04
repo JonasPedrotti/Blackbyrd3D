@@ -29,6 +29,7 @@ from ...core.scene import GROUP_SEP, grouped_in
 from ...core.wyrm import (
     CATEGORIES, COMPONENTS, GEOMETRY_KINDS, Graph, WyrmError,
 )
+from .. import save_prompt
 from .align import arranged
 from .bar import NodeBar, placing_cursor
 from .canvas import WyrmCanvas
@@ -85,6 +86,78 @@ class StayOpenMenu(QMenu):
 
 
 CLIPBOARD = "application/x-blackbyrd-wyrm"
+
+
+def ask_save(parent, name):
+    """SAVE, DISCARD or CANCEL, asked as the model's own files ask."""
+    return save_prompt.ask_save_changes(parent, name)
+
+
+def _without_view(data):
+    """A saved graph without the view it was saved in, which alone does
+    not make it another graph."""
+    if not isinstance(data, dict):
+        return data
+    return {k: v for k, v in data.items() if k != "view"}
+
+
+def _is_plain(value) -> bool:
+    return isinstance(value, (str, int, float))
+
+
+def _values_text(tree):
+    """Kept values as typed into a field, a ; between them; None when
+    they are not numbers, text or true and false, or lie on branches."""
+    items = tree.items
+    if len(tree.branches) != 1 or not items or not all(map(_is_plain, items)):
+        return None
+    return "; ".join(wyrm.as_text(v) for v in items)
+
+
+def _typed_item(text):
+    """One typed value: a number where it is one, true or false, or text."""
+    text = text.strip()
+    if text.lower() in ("true", "false"):
+        return text.lower() == "true"
+    try:
+        value, _places = wyrm.parse_number(text)
+    except ValueError:
+        return text
+    return int(value) if value.is_integer() and "." not in text \
+        and "," not in text else value
+
+
+def _geometry_key(value):
+    if isinstance(value, tuple):
+        return "point"
+    if not wyrm.is_shape(value):
+        return None
+    from ...core import geometry as g
+    kind = g.shape_kind(value)
+    return {"point": "point", "curve": "curve", "surface": "brep",
+            "solid": "brep", "mesh": "mesh"}.get(kind)
+
+
+def _externalized(tree):
+    """The component kept values come out as: (key, params, tree it keeps
+    as its own or None), or None when no component holds them."""
+    if tree is None or not len(tree):
+        return None
+    items = tree.items
+    if len(items) == 1 and isinstance(items[0], bool):
+        return "toggle", {"value": items[0]}, None
+    if len(items) == 1 and isinstance(items[0], (int, float)):
+        value = float(items[0])
+        text = (str(int(value)) if value.is_integer() else repr(value))
+        params = wyrm.slider_from_text(text)
+        if params is not None:
+            return "slider", params, None
+    keys = {_geometry_key(v) for v in items}
+    if len(keys) == 1 and None not in keys:
+        return keys.pop(), None, tree
+    if all(map(_is_plain, items)):
+        return "panel", {"text": "\n".join(map(wyrm.as_text, items))}, None
+    return None
 
 
 def _grouped_shapes(values, chain=None) -> list:
@@ -180,13 +253,38 @@ class WyrmEditor(QWidget):
                      else None)
         self.load({})
         self.path = None
+        self._example = None
         self._restoring = False
         self.forget_steps()
 
     def _close_window(self):
         dock = self.parentWidget()
-        if isinstance(dock, QDockWidget):
+        if isinstance(dock, QDockWidget) and self.save_changes_first():
             dock.close()
+
+    def needs_saving(self) -> bool:
+        """Whether closing would lose work: components that are not as
+        their file has them, or as the example opened had them."""
+        if not self.graph.nodes:
+            return False
+        if self.path is None and self._example is not None:
+            return self.graph.to_dict() != self._example
+        return self.unsaved()
+
+    def save_changes_first(self) -> bool:
+        """Offer to save the graph before Wyrm or the program closes; False
+        when that is cancelled, or the save is. Not saved, it stays to
+        continue with, as it always has."""
+        if not self.needs_saving():
+            return True
+        name = (os.path.basename(self.path) if self.path
+                else "untitled Wyrm graph")
+        answer = ask_save(self, name)
+        if answer == save_prompt.CANCEL:
+            return False
+        if answer == save_prompt.SAVE:
+            return self.save_graph()
+        return True
 
     # ------------------------------------------------------------- editing
 
@@ -301,7 +399,99 @@ class WyrmEditor(QWidget):
                             "and let the wires go")
             keep.setEnabled(bool(len(self.graph.wired_tree(
                 port.node_id, port.port.name, self.results))))
+            kept = port.node_item.node.internal(port.port.name)
+            if kept is not None:
+                out = menu.addAction("Externalize",
+                                     lambda: self.externalize_input(port))
+                out.setToolTip("Take what is kept out into a component of "
+                               "its own, wired into this input")
+                out.setEnabled(_externalized(kept) is not None)
+            self._value_field(menu, port)
         return menu
+
+    def _value_field(self, menu, port):
+        """A field with what the input takes now, to type other values,
+        which it then keeps as its own. Wired, it only shows them: the
+        wire says what it takes."""
+        tree, wired = self.graph.input_values(port.node_id, port.port,
+                                              self.results)
+        field = NameField(_values_text(tree) or "")
+        typed = QWidgetAction(menu)
+        typed.setDefaultWidget(field)
+        menu.addAction(typed)
+        menu.value_field = field
+        if wired:
+            field.setReadOnly(True)
+            field.setToolTip("What comes in by wire; Internalize it to "
+                             "type other values")
+            field.setStyleSheet(field.styleSheet() + (
+                "QLineEdit { color: #8d8e93; background: #2b2d31;"
+                " border-style: dashed; }"))
+            return
+        field.setPlaceholderText("Type a value")
+        field.setToolTip("What it takes: type other values, several apart "
+                         "with ;, Enter to keep them as its own")
+
+        def keep():
+            self.type_internal(port.node_id, port.port.name, field.text())
+        field.editingFinished.connect(keep)
+        field.returnPressed.connect(menu.close)
+
+    def type_internal(self, node_id, name, text):
+        """Values typed for an input, a ; between them, kept as its own in
+        place of what came in."""
+        node = self.graph.nodes[node_id]
+        items = [_typed_item(t) for t in text.split(";") if t.strip()]
+        if not items:
+            return
+        port = next(p for p in node.component.inputs if p.name == name)
+        tree, _wired = self.graph.input_values(node_id, port, self.results)
+        if _values_text(tree) == _values_text(wyrm.Tree.of(items)):
+            return                   # left as it was
+        feeders = self._feeders(node_id, name)
+        self.graph.wires = [w for w in self.graph.wires
+                            if (w.target, w.input) != (node_id, name)]
+        node.set_internal(name, wyrm.Tree.of(items))
+        self._drop_feeders(feeders)
+        self.canvas.sync_wires()
+        self.changed()
+
+    def _feeders(self, node_id, name):
+        return {w.source for w in self.graph.wires
+                if (w.target, w.input) == (node_id, name)}
+
+    def _drop_feeders(self, sources):
+        """The sliders and panels that fed an input that now keeps their
+        values, when they feed nothing else."""
+        gone = [s for s in sources
+                if s in self.graph.nodes
+                and self.graph.nodes[s].key in ("slider", "panel")
+                and not any(w.source == s for w in self.graph.wires)]
+        if gone:
+            self.remove_nodes(gone)
+
+    def externalize_input(self, port):
+        """What an input keeps taken out into a component of its own, left
+        of it and wired in: a slider for one number, the geometry's own
+        component for objects, a panel for anything else."""
+        node = port.node_item.node
+        name = port.port.name
+        made = _externalized(node.internal(name))
+        if made is None:
+            return None
+        key, params, kept = made
+        _labels, width, _height = node_size(COMPONENTS[key])
+        y = port.scenePos().y() - NODE_HEIGHT / 2
+        source = self.graph.add_node(key, node.x - width - 60, y, params)
+        if kept is not None:
+            source.set_internal("out", kept)
+        self.canvas.add_item(source)
+        node.set_internal(name, None)
+        self.graph.connect(source.id, COMPONENTS[key].outputs[0].name,
+                           node.id, name)
+        self.canvas.sync_wires()
+        self.changed()
+        return source
 
     def set_flag(self, port, flag):
         """Graft, Flatten, or neither, on a port; a Reverse stays."""
@@ -376,8 +566,26 @@ class WyrmEditor(QWidget):
                     "Hide", lambda: self.hide(self._casting(node.id)))
                 act.setShortcut(QKeySequence("Ctrl+H"))
                 act.setToolTip("Hide it in the viewports")
+        disabled = bool(node.params.get("disabled"))
+        able = menu.addAction(
+            "Enable" if disabled else "Disable",
+            lambda: self.set_enabled(self._casting(node.id), disabled))
+        able.setToolTip("Work it out again" if disabled else
+                        "Leave it out: it works out nothing and hands "
+                        "nothing on")
         menu.addAction("Delete", lambda: self.remove_nodes([node.id]))
         return menu
+
+    def set_enabled(self, node_ids, enabled):
+        """Components that work things out again, or are left out."""
+        for nid in node_ids:
+            params = self.graph.nodes[nid].params
+            if enabled:
+                params.pop("disabled", None)
+            else:
+                params["disabled"] = True
+            self.canvas.node_items[nid].update()
+        self.changed()
 
     # -------------------------------------------------------------- casting
 
@@ -761,12 +969,14 @@ class WyrmEditor(QWidget):
 
     def internalize_input(self, port):
         """What comes into an input kept as its own, the wires let go."""
+        feeders = self._feeders(port.node_id, port.port.name)
         try:
             count = self.graph.internalize_input(port.node_id,
                                                  port.port.name, self.results)
         except WyrmError as exc:
             self.status.setText(str(exc))
             return 0
+        self._drop_feeders(feeders)
         self.canvas.sync_wires()
         self.status.setText(f"Internalized {count} item"
                             + ("" if count == 1 else "s")
@@ -1091,8 +1301,10 @@ class WyrmEditor(QWidget):
                   if self.active else [])
         styled_picked = (self.graph.styled(self.results, only=chosen,
                                            hidden=True) if chosen else [])
+        # what a Custom Preview takes is its own to show, or, hidden, to
+        # keep out of the viewports, not left to the violet preview
         covered = {id(source) for _drawn, _style, source
-                   in styled + styled_picked}
+                   in self.graph.styled(self.results, hidden=True)}
         shown = [s for s in self.graph.preview_shapes(self.results,
                                                       only=others)
                  if id(s) not in covered]
@@ -1132,7 +1344,21 @@ class WyrmEditor(QWidget):
         self.canvas.sync_groups()
         self.solve()
 
+    def _show_view(self, view):
+        """The view a file was saved with, or else all its components; once
+        more when the canvas has its size, as a hidden one has none yet."""
+        if not self.graph.nodes:
+            return
+        graph = self.graph
+
+        def show():
+            if self.graph is graph and not self.canvas.set_view(view):
+                self.canvas.fit_all()
+        show()
+        QTimer.singleShot(0, show)
+
     def new_graph(self):
+        self._example = None
         self.load({})
         self.set_path(None)
         self.forget_steps()
@@ -1161,7 +1387,7 @@ class WyrmEditor(QWidget):
     def _write(self, path):
         try:
             with open(path, "w", encoding="utf-8") as fh:
-                json.dump(self.graph.to_dict(), fh, indent=1)
+                json.dump(self._with_view(), fh, indent=1)
         except OSError as exc:
             self.status.setText(f"Could not save: {exc}")
             return False
@@ -1187,10 +1413,13 @@ class WyrmEditor(QWidget):
             self.status.setText(f"Could not open: {exc}")
             return False
         self.load(data if isinstance(data, dict) else {})
+        self._example = None
+        self._show_view(data.get("view") if isinstance(data, dict) else None)
         from ...examples import is_example
         if is_example(path):
             # a copy to work on: Save asks where, the shipped file stays
             self.set_path(None)
+            self._example = self.graph.to_dict()
         else:
             self.set_path(path)
             self._remember(path)
@@ -1225,7 +1454,8 @@ class WyrmEditor(QWidget):
         if current is None and not self.graph.nodes and self.left:
             data, path = self.left
             if (path is None or not os.path.exists(path)
-                    or read_graph(path) != data):
+                    or _without_view(read_graph(path))
+                    != _without_view(data)):
                 current = data
         self.start.fill(current, self.recent())
         self.pages.setCurrentWidget(self.start)
@@ -1237,8 +1467,14 @@ class WyrmEditor(QWidget):
         its file gone, or changed since it was saved."""
         if self.path is None or not os.path.exists(self.path):
             return True
-        saved = read_graph(self.path)
+        saved = _without_view(read_graph(self.path))
         return saved != json.loads(json.dumps(self.graph.to_dict()))
+
+    def _with_view(self) -> dict:
+        """The graph as a file keeps it, with the view it is seen in."""
+        data = self.graph.to_dict()
+        data["view"] = self.canvas.view_state()
+        return data
 
     def continue_graph(self):
         """The Continue card: the graph from the session before, loaded
@@ -1246,6 +1482,7 @@ class WyrmEditor(QWidget):
         if self.left is not None and not self.graph.nodes:
             data, path = self.left
             self.load(data)
+            self._show_view(data.get("view"))
             self.set_path(path if path and os.path.exists(path) else None)
             self.forget_steps()
         self.show_canvas()
@@ -1318,6 +1555,6 @@ class WyrmEditor(QWidget):
         QApplication.instance().removeEventFilter(self)
         # a graph from before that was never continued stays as it was
         if self.left is None or self.graph.nodes:
-            self.window.cfg.set("wyrm_graph", self.graph.to_dict())
+            self.window.cfg.set("wyrm_graph", self._with_view())
             self.window.cfg.set("wyrm_path", self.path)
         self.set_active(False)

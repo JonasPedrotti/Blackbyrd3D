@@ -342,7 +342,7 @@ class NodeItem(QGraphicsItem):
         painter.setPen(outline)
         painter.setBrush(body)
         painter.drawRoundedRect(QRectF(0, 0, self.width, self.height), 5, 5)
-        if hidden:
+        if hidden or status == "disabled":
             painter.setOpacity(0.45)
         self.paint_inside(painter)
 
