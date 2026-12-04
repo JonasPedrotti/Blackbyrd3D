@@ -3146,8 +3146,9 @@ class MainWindow(QMainWindow):
     def closeEvent(self, ev):
         # a scale restart saved or handed the work over already —
         # restart_app sets the flag so the prompt cannot double-ask
-        if (not getattr(self, "_restarting", False)
-                and not self._save_changes_first()):
+        if not getattr(self, "_restarting", False) and not (
+                (self.wyrm is None or self.wyrm.save_changes_first())
+                and self._save_changes_first()):
             ev.ignore()
             return
         self._publish_clipboard()

@@ -665,6 +665,24 @@ class WyrmCanvas(QGraphicsView):
             item.setSelected(item in chosen)
         self._band = (how, before, True)
 
+    def view_state(self) -> dict:
+        """How far it is zoomed and where it looks, as a file keeps it."""
+        middle = self.mapToScene(self.viewport().rect().center())
+        return {"zoom": self.transform().m11(),
+                "center": [middle.x(), middle.y()]}
+
+    def set_view(self, state) -> bool:
+        """Zoomed and looking as a file kept it; False if it kept none."""
+        try:
+            zoom = min(max(float(state["zoom"]), 0.2), 3.0)
+            x, y = (float(v) for v in state["center"])
+        except (TypeError, KeyError, ValueError):
+            return False
+        self.resetTransform()
+        self.scale(zoom, zoom)
+        self.centerOn(QPointF(x, y))
+        return True
+
     def fit_all(self):
         """All the components in view, as Ctrl+E fits the model, zoomed in
         no further than they are drawn."""

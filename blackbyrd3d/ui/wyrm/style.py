@@ -53,7 +53,8 @@ INPUT_ROW = 20              # height each input takes down the left
 BODY = QColor("#34363b")
 
 
-STATUS = {"warning": QColor("#a8742a"), "error": QColor("#a83a35")}
+STATUS = {"warning": QColor("#a8742a"), "error": QColor("#a83a35"),
+          "disabled": QColor("#2a2b2f")}
 
 
 TEXT = QColor("#e4e5e7")

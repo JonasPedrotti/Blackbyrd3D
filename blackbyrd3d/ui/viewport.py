@@ -5743,11 +5743,15 @@ class Viewport(QOpenGLWidget):
         # what Custom Previews show, each in its own style
         for geometry, style in getattr(self.scene, "wyrm_styled", None) or ():
             c = style.colour
+            e = getattr(style, "edge_colour", None) or c
             opacity = style.opacity
             self._draw_overlay(mvp, geometry,
                                (c.red / 255, c.green / 255, c.blue / 255),
                                fill=opacity, opacity=opacity,
-                               width=style.thickness)
+                               width=(style.thickness
+                                      or getattr(style, "edge_width", None)),
+                               edge_color=(e.red / 255, e.green / 255,
+                                           e.blue / 255))
         overlay = getattr(self.scene, "wyrm_preview", None)
         if overlay is not None:
             self._draw_overlay(mvp, overlay, (.62, .55, 1.0))
@@ -5758,7 +5762,7 @@ class Viewport(QOpenGLWidget):
             self._draw_overlay(mvp, selected, (.44, .81, .48))
 
     def _draw_overlay(self, mvp, geometry, color, fill=.24, opacity=.92,
-                      width=None):
+                      width=None, edge_color=None):
         """Triangles at `fill`, the rest at `opacity`; lines `width` pixels
         wide, or the preview's own hairline when None."""
         if self.space != "model" or self._preview is None:
@@ -5793,13 +5797,14 @@ class Viewport(QOpenGLWidget):
             GL.glDepthMask(True)
         if len(segs):
             GL.glDisable(GL.GL_DEPTH_TEST)
+            line = edge_color or color
             if width is None:
                 self._preview.update(rebased(segs, self._frame_anchor))
-                self._draw_lines(self._preview, mvp, (*color, opacity), 1.8)
+                self._draw_lines(self._preview, mvp, (*line, opacity), 1.8)
             else:
                 self._draw_thick_segments(
                     rebased(segs, self._frame_anchor).reshape(-1, 2, 3),
-                    mvp, (*color, opacity), width)
+                    mvp, (*line, opacity), width)
             GL.glEnable(GL.GL_DEPTH_TEST)
         if len(points):
             # as large as the model's own points, rimmed in the preview colour

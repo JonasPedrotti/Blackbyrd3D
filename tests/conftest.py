@@ -35,6 +35,15 @@ def _isolated_config(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _wyrm_closes_without_asking(monkeypatch):
+    """A window a test closes lets its Wyrm graph go without the save
+    prompt, which would wait for a click; tests of the prompt set their
+    own answer."""
+    from blackbyrd3d.ui.wyrm import editor
+    monkeypatch.setattr(editor, "ask_save", lambda parent, name: "discard")
+
+
+@pytest.fixture(autouse=True)
 def _fresh_fillet_options():
     """Fillet remembers its radius and Trim for as long as the program
     runs; a test is a fresh program, not the one before it."""

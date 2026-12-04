@@ -51,6 +51,8 @@ Grow the node editor into a real way to build and drive models.
 - More components for geometry, math, lists and data.
 - More ways to drive the model from a graph and feed results back into it.
 - Better handling of large graphs and clearer feedback when something fails.
+- Loops: run part of a graph again and again, each pass building on the
+  last, for growth, relaxation and other step by step forms.
 
 ## 4. Laser
 

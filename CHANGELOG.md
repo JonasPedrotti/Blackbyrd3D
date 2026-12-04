@@ -18,6 +18,16 @@
   evened out length, optionally per segment; Curve Corners (alias
   discontinuity) gives a curve's corner points. Wyrm previews points as
   large as the model's own.
+- **Wyrm inputs show their value.** Every input's menu has a field to type
+  values into, read only while a wire feeds it; Internalize removes the
+  slider or panel it replaces, Externalize brings one back.
+- **Wyrm keeps its view and asks before closing.** A graph opens where it
+  was saved, and closing Wyrm or Blackbyrd3D offers to save changes.
+- **Disable components and hide Custom Previews.** Any component can be
+  disabled; a hidden Custom Preview hides its geometry, and for meshes it
+  sets edge colour and width.
+- **Mesh Edges in Wyrm.** Naked, interior and non-manifold edges as lines;
+  Wyrm shows meshes faceted, every edge drawn.
 
 ## 0.9.0
 

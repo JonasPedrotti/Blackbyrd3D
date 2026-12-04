@@ -81,6 +81,7 @@ NICKNAMES = {
     "point_on_curve": ("poc", "eval"),
     "divide_curve": ("divide", "divlength", "dl"),
     "corners": ("discontinuity", "disc", "kinks", "vertices"),
+    "mesh_edges": ("me", "edges", "naked", "medge"),
     "group": ("grp",), "ungroup": ("ungrp", "explode"),
     "custom_preview": ("preview", "style", "view", "display", "cp"),
 }
@@ -113,7 +114,7 @@ def find_components(text: str) -> list[str]:
 @dataclass
 class Result:
     outputs: dict = field(default_factory=dict)
-    status: str = "ok"            # ok | warning | error
+    status: str = "ok"            # ok | warning | error | disabled
     message: str = ""
     # what a Custom Preview shows: (shape drawn, Style, the shape it came
     # from) for each

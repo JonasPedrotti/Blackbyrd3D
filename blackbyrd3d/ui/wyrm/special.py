@@ -236,6 +236,9 @@ class CustomPreviewItem(NodeItem):
         count = len(self.result.styled) if self.result else 0
         return f"Shows {count} object" + ("" if count == 1 else "s")
 
+    def can_hide(self):
+        return True
+
 
 class PanelItem(NodeItem):
     """A box of text under a title strip: what comes in, or what was typed
