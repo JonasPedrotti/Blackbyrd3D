@@ -36,8 +36,8 @@ def test_a_left_click_runs_the_first_command(strip):
 
 def test_a_right_click_runs_the_counterpart(strip):
     pairs = {c: alt for _l, c, _al, alt in TOOLS if alt}
-    assert pairs == {"hide": "show", "isolate": "unisolate",
-                     "lock": "unlockall", "lockother": "unlockall"}
+    assert pairs == {"hide": "show", "isolate": "showselected",
+                     "lock": "unlockall", "lockother": "unlockselected"}
     for command, alt in pairs.items():
         strip.buttons[command].customContextMenuRequested.emit(QPoint(1, 1))
         assert strip.ran[-1] == alt
