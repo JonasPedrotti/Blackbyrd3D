@@ -493,6 +493,18 @@ class Scene:
             self._order.remove(obj_id)
             self.notify("objects")
 
+    def remove_many(self, ids) -> int:
+        """Remove several objects with one notification and one pass over
+        the order, not one of each per object."""
+        going = {i for i in ids if i in self.objects}
+        if not going:
+            return 0
+        for obj_id in going:
+            del self.objects[obj_id]
+        self._order = [i for i in self._order if i not in going]
+        self.notify("objects")
+        return len(going)
+
     def replace_shape(self, obj_id: str, shape, mesh=None) -> SceneObject:
         """Swap an object's geometry (transform, boolean result, ...),
         with its display mesh when the caller has already made it."""

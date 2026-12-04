@@ -201,8 +201,7 @@ def cmd_delete(ctx):
             return
         ctx.echo("Nothing selected to delete.")
         return
-    for o in objs:
-        ctx.scene.remove(o.id)
+    ctx.scene.remove_many([o.id for o in objs])
     ctx.echo(f"Deleted {len(objs)} object(s).")
 
 
