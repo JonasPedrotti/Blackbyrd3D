@@ -407,6 +407,11 @@ class CommandLine(QWidget):
         self.suggestions.clear()
         matches = rank_completions(prefix, self.recent_commands()) if prefix \
             else []
+        named = resolve(prefix) if prefix else None
+        if named is not None and named.name in matches:
+            # an alias picks its own command, whatever else the letters match
+            matches.remove(named.name)
+            matches.insert(0, named.name)
         if not matches:
             self.suggestions.hide()
             return

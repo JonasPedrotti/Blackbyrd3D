@@ -812,10 +812,13 @@ def _scale_on_paper(ctx, lv, one_way: bool):
         if d0 < 1e-12:
             ctx.echo("Reference point is on the base point — cancelled.")
             return
-        p2 = yield PointReq("Second reference point (or type factor)",
-                            rubber_from=base, allow_number=True)
+        p2 = yield PointReq(
+            "Second reference point (drag, or type new length)",
+            rubber_from=base, allow_number=True,
+            number_from=(tuple(base), tuple(
+                ([axis[0] / d0, axis[1] / d0] + [0.0] * len(base))[:len(base)])))
         if isinstance(p2, float):
-            factor = p2
+            factor = p2 / d0
         elif one_way:
             # how far along the axis the pick lands, against the reference
             factor = ((float(p2[0]) - bx) * axis[0]
@@ -843,10 +846,11 @@ def _scale_on_paper(ctx, lv, one_way: bool):
     ctx.echo(f"Scaled {len(picks)} sheet item(s) by {factor:g}{how}.")
 
 
-@command("scale", aliases=("sc",), space="any")
+@command("scale", space="any")
 def cmd_scale(ctx):
     """Scale about a base point: type a factor, or grab a reference
-    point and drag it to its new position (live preview)."""
+    point and drag it to its new position or type the new length it
+    should have (live preview)."""
     import math
     lv = ctx.sheet_view()
     if lv is not None:
@@ -854,8 +858,16 @@ def cmd_scale(ctx):
         return
     held, objs = yield from _what_to_transform(ctx, "Select objects to scale")
     center = yield PointReq("Base point")
+
+    def _typed_preview(p):
+        if not isinstance(p, float) or abs(p) < 1e-9:
+            return None
+        return _preview_of(ctx, held, objs, lambda s: g.scale(s, center, p),
+                           action=("scale", p))
+
     ref = yield PointReq("Scale factor, or first reference point",
-                         rubber_from=center, allow_number=True)
+                         rubber_from=center, allow_number=True,
+                         preview_fn=_typed_preview)
     if isinstance(ref, float):
         factor = ref
     else:
@@ -865,7 +877,8 @@ def cmd_scale(ctx):
             return
 
         def _factor(p):
-            return p if isinstance(p, float) else math.dist(center, p) / d0
+            # a typed number is the new length
+            return (p if isinstance(p, float) else math.dist(center, p)) / d0
 
         def _preview(p):
             f = _factor(p)
@@ -875,8 +888,11 @@ def cmd_scale(ctx):
                                lambda s: g.scale(s, center, f),
                                action=("scale", f))
 
-        p2 = yield PointReq("Second reference point (drag to scale)",
+        p2 = yield PointReq("Second reference point (drag, or type new "
+                            "length)",
                             rubber_from=center, allow_number=True,
+                            number_from=(tuple(center), tuple(
+                                (r - c) / d0 for c, r in zip(center, ref))),
                             preview_fn=_preview,
                             draft_fn=_drafted(ctx, held, _preview))
         factor = _factor(p2)
@@ -1663,11 +1679,12 @@ def cmd_projecttocplane(ctx):
     ctx.echo(f"Flattened {n} object(s) onto the CPlane.")
 
 
-@command("scale1d", space="any")
+@command("scale1d", aliases=("sc",), space="any")
 def cmd_scale1d(ctx):
     """Stretch along one direction only: type a factor and it stretches
     the way the cursor is pointing, or set the axis with a reference point
-    and drag that to where it should end up."""
+    and drag that to where it should end up, or type the new length the
+    reference should have."""
     import math
     lv = ctx.sheet_view()
     if lv is not None:
@@ -1682,17 +1699,28 @@ def cmd_scale1d(ctx):
             lambda s: g.scale_along_axis(s, base, axis, factor),
             "Scaled", f" by {factor:g} along the axis")
 
-    ref = yield PointReq("Scale factor, or first reference point",
-                         rubber_from=base, allow_number=True)
-    if isinstance(ref, float):
+    def _aimed_axis():
         # The number says how much, never which way. The cursor has been
         # saying which way all along, and where there is no cursor to ask
         # — a batch, or the bridge — the CPlane's own x direction does.
+        aim = ctx.aim_direction()
+        return aim[1] if aim is not None else tuple(ctx.cplane.xdir)
+
+    def _typed_preview(p):
+        if not isinstance(p, float) or abs(p) < 1e-9:
+            return None
+        axis = _aimed_axis()
+        return _preview_of(ctx, held, objs,
+                           lambda s: g.scale_along_axis(s, base, axis, p))
+
+    ref = yield PointReq("Scale factor, or first reference point",
+                         rubber_from=base, allow_number=True,
+                         preview_fn=_typed_preview)
+    if isinstance(ref, float):
         if abs(ref) < 1e-9:
             ctx.echo("Zero scale factor — cancelled.")
             return
-        aim = ctx.aim_direction()
-        _stretch(aim[1] if aim is not None else tuple(ctx.cplane.xdir), ref)
+        _stretch(_aimed_axis(), ref)
         return
     axis = tuple(b - a for a, b in zip(base, ref))
     d0 = math.dist(base, ref)
@@ -1702,7 +1730,7 @@ def cmd_scale1d(ctx):
 
     def _factor(p):
         if isinstance(p, float):
-            return p
+            return p / d0    # a typed number is the new length
         # project the pick onto the axis to get the new length
         v = [c - b for b, c in zip(base, p)]
         along = sum(x * a for x, a in zip(v, axis)) / d0
@@ -1717,8 +1745,10 @@ def cmd_scale1d(ctx):
 
     # on the axis, where the stretch is measured: a snap there says how
     # far, and the axis running into another part's edge is a place to snap
-    p2 = yield PointReq("New reference point (or type factor)",
+    p2 = yield PointReq("New reference point (drag, or type new length)",
                         rubber_from=base, allow_number=True,
+                        number_from=(tuple(base),
+                                     tuple(a / d0 for a in axis)),
                         axis_lock=(tuple(base), axis),
                         preview_fn=_preview,
                         draft_fn=_drafted(ctx, held, _preview))
@@ -1732,7 +1762,8 @@ def cmd_scale1d(ctx):
 @command("scale2d", space="any")
 def cmd_scale2d(ctx):
     """Scale in the CPlane only (thickness along the CPlane normal is
-    kept)."""
+    kept): type a factor, or grab a reference point and drag it or type
+    the new length it should have."""
     import math
     lv = ctx.sheet_view()
     if lv is not None:
@@ -1746,8 +1777,14 @@ def cmd_scale2d(ctx):
     def _apply(s, f):
         return g.scale_along_axis(g.scale(s, base, f), base, normal, 1.0 / f)
 
+    def _typed_preview(p):
+        if not isinstance(p, float) or abs(p) < 1e-9:
+            return None
+        return _preview_of(ctx, held, objs, lambda s: _apply(s, p))
+
     ref = yield PointReq("Scale factor, or first reference point",
-                         rubber_from=base, allow_number=True)
+                         rubber_from=base, allow_number=True,
+                         preview_fn=_typed_preview)
     if isinstance(ref, float):
         factor = ref
     else:
@@ -1757,15 +1794,19 @@ def cmd_scale2d(ctx):
             return
 
         def _factor(p):
-            return p if isinstance(p, float) else math.dist(base, p) / d0
+            # a typed number is the new length
+            return (p if isinstance(p, float) else math.dist(base, p)) / d0
 
         def _preview(p):
             f = _factor(p)
             return None if abs(f) < 1e-9 \
                 else _preview_of(ctx, held, objs, lambda s: _apply(s, f))
 
-        p2 = yield PointReq("Second reference point (drag to scale)",
+        p2 = yield PointReq("Second reference point (drag, or type new "
+                            "length)",
                             rubber_from=base, allow_number=True,
+                            number_from=(tuple(base), tuple(
+                                (r - b) / d0 for b, r in zip(base, ref))),
                             preview_fn=_preview,
                             draft_fn=_drafted(ctx, held, _preview))
         factor = _factor(p2)

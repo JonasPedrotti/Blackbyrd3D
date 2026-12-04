@@ -18,6 +18,8 @@ is already there has to be reliable.
 - Grow the test suite so fixed bugs stay fixed.
 - Smooth out rough edges in the interface, file handling and performance.
 - Keep Windows, macOS and Linux builds working the same way.
+- Drag and drop files into the window and choose what happens: open,
+  import or attach.
 - Sign the Windows installer, through SignPath Foundation's free programme
   for open source, so Windows stops warning about an unknown publisher.
 - Linux: let a torn-off Wyrm window be dragged by its title bar again after

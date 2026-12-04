@@ -353,9 +353,9 @@ Commands that need a file open a filtered chooser by default. Append
 | `projecttocplane` (`flatten`) | Flatten curves/surfaces/points onto the construction plane. |
 | `rotate` (`ro`) | Rotate around the CPlane normal: type an angle, or pick a reference direction and drag it to its new heading (live preview). |
 | `rotate3d` (`ro3`) | Rotate around an arbitrary axis picked as two points: type an angle, or point at a reference direction and swing it round to where it should end up (live preview). |
-| `scale` (`sc`) | Scale about a base point: type a factor, or grab a reference point and drag it to its new position (live preview). |
-| `scale1d` | Stretch along one direction only: type a factor and it stretches the way the cursor is pointing, or set the axis with a reference point and drag that to where it should end up. |
-| `scale2d` | Scale in the CPlane only (thickness along the CPlane normal is kept). |
+| `scale` | Scale about a base point: type a factor, or grab a reference point and drag it to its new position or type the new length it should have (live preview). |
+| `scale1d` (`sc`) | Stretch along one direction only: type a factor and it stretches the way the cursor is pointing, or set the axis with a reference point and drag that to where it should end up, or type the new length the reference should have. |
+| `scale2d` | Scale in the CPlane only (thickness along the CPlane normal is kept): type a factor, or grab a reference point and drag it or type the new length it should have. |
 | `scalenu` | Scale by a different amount along each axis: type the three factors, or grab a reference point and drag it to where it should end up (live preview either way). |
 | `setpt` (`setpoints`) | Force chosen coordinates of every control point to one value — the classic way to flatten walls onto a level (Z) or line things up on an axis. |
 

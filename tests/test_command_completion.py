@@ -246,3 +246,15 @@ def test_an_alias_is_not_offered_beside_its_own_command():
 
 def test_a_short_alias_is_not_offered():
     assert "vcc" not in rank_completions("v", [])
+
+
+def test_sc_is_scale1d_and_is_offered_first():
+    cl = _cl()
+    sent = []
+    cl.submitted.connect(sent.append)
+    QTest.keyClicks(cl.input, "sc")
+    assert _offered(cl)[0] == "scale1d"
+    cl.submit_input()
+    assert sent and sent[0] in ("sc", "scale1d")
+    from blackbyrd3d.commands.base import resolve
+    assert resolve(sent[0]).name == "scale1d"

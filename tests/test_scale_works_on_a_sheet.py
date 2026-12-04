@@ -110,6 +110,16 @@ def test_scale1d_stretches_one_way_only(sheet):
     assert _box(rule) == (10.0, 10.0, 50.0, 20.0)
 
 
+def test_scale1d_takes_a_typed_new_length_after_the_reference(sheet):
+    w, lv, lay, _said = sheet
+    rule = lay.objects[0]
+    lv.selected = [("object", rule)]
+
+    _run(w, "scale1d", "10,10", "20,10", "20")    # 10 out becomes 20: x2
+
+    assert _box(rule) == (10.0, 10.0, 50.0, 20.0)
+
+
 def test_a_detail_frame_scales_and_keeps_its_drawing_scale(sheet):
     w, lv, lay, _said = sheet
     det = lay.details[0]

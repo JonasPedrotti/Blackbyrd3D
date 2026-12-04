@@ -33,6 +33,10 @@
   sets edge colour and width.
 - **Mesh Edges in Wyrm.** Naked, interior and non-manifold edges as lines;
   Wyrm shows meshes faceted, every edge drawn.
+- **Scale to a typed length.** After the reference point, Scale, Scale1D
+  and Scale2D take the new length instead of a factor, with a live preview
+  of the result and the line; `sc` now runs Scale1D, and right-click on
+  Scale in the toolbar runs Scale2D.
 
 ## 0.9.0
 

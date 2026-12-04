@@ -17,6 +17,7 @@ from blackbyrd3d.core.selection import SelectionManager
     ("rotate3d", "Select objects"),
     ("copy", "Select objects"),
     ("orient3pt", "Select objects to orient"),
+    ("scale2d", "Select objects to scale in the CPlane"),
 ])
 def test_the_right_click_lands_on_its_first_pick(macro, prompt):
     scene = Scene()

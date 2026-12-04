@@ -1086,7 +1086,7 @@ def test_scale_by_reference_points(env):
     proc.provide_text("4,0,0")           # reference where it is now
     ghost = proc.preview_for((8.0, 0.0, 0.0))   # dragging: factor 2
     assert g.volume(ghost) == pytest.approx(64)
-    ghost = proc.preview_for(3.0)               # typed factor previews too
+    ghost = proc.preview_for(12.0)              # typed new length previews too
     assert g.volume(ghost) == pytest.approx(8 * 27)
     proc.provide_text("8,0,0")           # commit at factor 2
     assert not proc.busy

@@ -23,7 +23,7 @@ from . import commands as cmd_pkg
 from . import fileio
 from .commands.base import (
     CommandContext, CommandProcessor, EdgeReq, FileReq, OptionReq, PointReq,
-    SelectReq, TextReq, resolve,
+    SelectReq, TextReq, parse_value, resolve,
 )
 from .core.history import History
 from .core.layout import sheet_label
@@ -1235,7 +1235,7 @@ class MainWindow(QMainWindow):
         bar.setMovable(False)
         groups = [
             [("Move", "move", ("Copy", "copy")), ("Rotate", "rotate", ("Rotate 3D", "rotate3d")),
-             ("Scale", "scale"), ("Mirror", "mirror"),
+             ("Scale", "scale", ("Scale 2D", "scale2d")), ("Mirror", "mirror"),
              ("Orient: from 2 points", "orient",
               ("from 3 points", "orient3pt")),
              ("Set points", "setpt")],
@@ -1639,6 +1639,8 @@ class MainWindow(QMainWindow):
         # cleared. An option chip alone can reuse the current mouse point.
         if not use_cursor:
             self._cursor_preview = None
+        if isinstance(req, PointReq) and req.number_from is not None:
+            self._refresh_rubber(getattr(self, "_mouse_world", None))
         if req is not None and getattr(req, "preview_fn", None) and \
                 text.strip():
             shape = self.processor.preview_shape(text)
@@ -2131,9 +2133,12 @@ class MainWindow(QMainWindow):
         # whichever pane the cursor is in, which is not the same as the one
         # last clicked in: the whole point of picking across panes is that
         # you can leave the one you started in without clicking on the way
+        self._mouse_world = point
         self._refresh_rubber(point, source=self.sender())
         req = self.processor.request
-        if isinstance(req, PointReq) and getattr(req, "draft_fn", None):
+        typing = bool(self.command_line.input.text().strip())
+        if (isinstance(req, PointReq) and getattr(req, "draft_fn", None)
+                and not typing):
             # a draft is cheap enough to follow every move
             self._cursor_preview = (req, point)
             self._show_draft(req, point)
@@ -2207,6 +2212,12 @@ class MainWindow(QMainWindow):
         req = self.processor.request
         if not isinstance(req, PointReq):
             return
+        # a length typed along the prompt's own axis is where the band ends
+        typed = self.command_line.input.text().strip()
+        if typed and req.number_from is not None:
+            ok, value = parse_value(req, typed, self.ctx)
+            if ok and isinstance(value, tuple) and len(value) == 3:
+                cursor = value
         markers = []
         segs = []
         pts = list(req.rubber_pts or [])
