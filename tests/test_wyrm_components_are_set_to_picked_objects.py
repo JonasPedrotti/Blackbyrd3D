@@ -3978,3 +3978,19 @@ def test_custom_preview_opacity_is_checked_and_its_wires_saved(win):
     again = Graph.from_dict(editor.graph.to_dict())
     assert again.nodes[preview.id].extra == ("T",)
     assert len(again.wires) == len(editor.graph.wires)
+
+
+def test_the_pipelines_types_menu_stays_open_to_tick_several(win):
+    editor = _shown(win)
+    pipe = editor.add_component("pipeline", (0, 0))
+    menu = editor.node_menu(editor.canvas.node_items[pipe.id])
+    [types] = [a.menu() for a in menu.actions() if a.text() == "Types"]
+    types.popup(QPoint(100, 100))
+    QApplication.processEvents()
+    for title in ("Points", "Meshes"):
+        [action] = [a for a in types.actions() if a.text() == title]
+        QTest.mouseClick(types, Qt.MouseButton.LeftButton,
+                         pos=types.actionGeometry(action).center())
+        assert types.isVisible()
+    assert pipe.params["types"] == ["curve", "brep"]
+    types.close()
