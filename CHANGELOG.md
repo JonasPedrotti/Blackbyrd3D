@@ -12,6 +12,8 @@
   the scan points inside it; Delete takes them out of the cloud.
 - **Save As starts beside the open file.** The dialog opens in the folder
   of the file you opened, with a .3dm offered as a .byrd of the same name.
+- **Tick several pipeline types at once.** The Geometry Pipeline's Types
+  menu stays open while you check or uncheck entries.
 
 ## 0.9.0
 

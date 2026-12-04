@@ -62,6 +62,27 @@ class WyrmHead(QWidget):
     Wyrm tears off, moves and docks like any panel."""
 
 
+class StayOpenMenu(QMenu):
+    """A menu of check boxes that stays open as one is ticked, so several
+    can be set in one go."""
+
+    def _toggle(self, action) -> bool:
+        if action is None or not action.isCheckable() or not action.isEnabled():
+            return False
+        action.trigger()
+        return True
+
+    def mouseReleaseEvent(self, event):
+        if not self._toggle(self.actionAt(event.position().toPoint())):
+            super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):
+        if not (event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter,
+                                Qt.Key.Key_Space)
+                and self._toggle(self.activeAction())):
+            super().keyPressEvent(event)
+
+
 CLIPBOARD = "application/x-blackbyrd-wyrm"
 
 
@@ -542,7 +563,8 @@ class WyrmEditor(QWidget):
             group.addAction(action)
             action.triggered.connect(
                 lambda checked=False, p=path: self.set_pipe(node.id, layer=p))
-        types = menu.addMenu("Types")
+        types = StayOpenMenu("Types", menu)
+        menu.addMenu(types)
         for key, title in (("point", "Points"), ("curve", "Curves"),
                            ("brep", "Breps"), ("mesh", "Meshes")):
             action = types.addAction(title)
