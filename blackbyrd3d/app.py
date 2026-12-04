@@ -2959,6 +2959,9 @@ class MainWindow(QMainWindow):
                                        if not self._can_import(p)])
         if not paths:
             return
+        welcome = getattr(self, "_welcome", None)
+        if welcome is not None and welcome.isVisible():
+            welcome.reject()
         if self.processor.busy:
             self.processor.cancel()
         paper_drop = None

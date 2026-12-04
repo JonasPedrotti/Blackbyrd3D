@@ -215,6 +215,8 @@ class WelcomeScreen(CardDialog):
             self.setWindowFlags(Qt.WindowType.Window
                                 | Qt.WindowType.FramelessWindowHint)
         self.setWindowModality(Qt.WindowModality.NonModal)
+        # a file dropped on the card opens as one dropped on the window
+        self.setAcceptDrops(True)
         self.heading.hide()
         self.cards: list[DocCard] = []
         self._build()
@@ -335,6 +337,15 @@ class WelcomeScreen(CardDialog):
             self.reject()
             return False
         return super().eventFilter(obj, ev)
+
+    def dragEnterEvent(self, ev):
+        self.win.dragEnterEvent(ev)
+
+    def dragMoveEvent(self, ev):
+        self.win.dragEnterEvent(ev)
+
+    def dropEvent(self, ev):
+        self.win.dropEvent(ev)
 
     def _center(self):
         """Over the middle of the window, or of its screen while the window
