@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Dropping a file closes the welcome screen.** A file dragged onto the
+  window or onto the welcome screen itself opens and the screen goes away.
 - **Thousands of points stay smooth.** Point objects are drawn in one go,
   so a survey with 7000 points turns about 20 times faster.
 - **Points hide behind the scan.** A point cloud or surface in front now
