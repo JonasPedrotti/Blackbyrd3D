@@ -681,23 +681,18 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None):
     id_map = {}
     for ld in doc.get("layers", []):
         if ld["id"] == "default" or ld["name"].lower() == "default":
-            layers.rename("default", ld["name"])
-            layers.set_color("default", tuple(ld["color"]))
-            layers.set_visible("default", ld.get("visible", True))
-            layers.set_linetype("default", ld.get("linetype", "Continuous"))
-            _restore_widths(layers, "default", ld)
-            layers.set_hatch("default", ld.get("hatch", ""))
-            _copy_hatch_look(layers, "default", ld)
-            id_map[ld["id"]] = "default"
+            layer_id = DEFAULT_LAYER_ID
+            layers.rename(layer_id, ld["name"])
+            layers.set_color(layer_id, tuple(ld["color"]))
         else:
-            layer = layers.create(ld["name"], tuple(ld["color"]))
-            layers.set_visible(layer.id, ld.get("visible", True))
-            layers.set_linetype(layer.id, ld.get("linetype", "Continuous"))
-            layers.set_locked(layer.id, ld.get("locked", False))
-            _restore_widths(layers, layer.id, ld)
-            layers.set_hatch(layer.id, ld.get("hatch", ""))
-            _copy_hatch_look(layers, layer.id, ld)
-            id_map[ld["id"]] = layer.id
+            layer_id = layers.create(ld["name"], tuple(ld["color"])).id
+        layers.set_visible(layer_id, ld.get("visible", True))
+        layers.set_linetype(layer_id, ld.get("linetype", "Continuous"))
+        layers.set_locked(layer_id, ld.get("locked", False))
+        _restore_widths(layers, layer_id, ld)
+        layers.set_hatch(layer_id, ld.get("hatch", ""))
+        _copy_hatch_look(layers, layer_id, ld)
+        id_map[ld["id"]] = layer_id
 
     # The file's order is the user's, arrows and all: Default is not
     # nailed to the top, and creating the rest around it would put it back

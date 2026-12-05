@@ -5,6 +5,8 @@
 - **A too old OpenGL is named.** When the graphics driver refuses the
   shaders, the app says it needs OpenGL 3.3 and what to do, instead of
   quitting after pages of tracebacks.
+- **A locked Default layer stays locked.** Saved locked, it opens locked
+  again, like every other layer.
 
 ## 0.10.0
 
