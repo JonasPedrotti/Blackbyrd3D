@@ -1987,7 +1987,8 @@ class Viewport(QOpenGLWidget):
         # (level drawn, points drawn, points total) of the last frame, so
         # the status bar can say when a scan is being shown thinned
         self.cloud_lod = None
-        self._max_line_width = 1.0          # real cap read back in initializeGL
+        self._clouds_in_frame = False
+        self._max_line_width = 1.0         # real cap read back in initializeGL
         self._pane_ratio = 1.0              # read again every frame
         self._capturing = False             # capture_image is drawing
         self._uloc_cache: dict = {}
@@ -3688,6 +3689,7 @@ class Viewport(QOpenGLWidget):
             objects = self._batched(objects, locked_layers, mode, darken)
         objects = objects + see_through
         objects = self._cull(mvp, objects)
+        self._clouds_in_frame = False
         max_level = self._cloud_budget(
             [o for o in objects if not isinstance(o, _Batch)])
         # Uniform state belongs to the program, not the draw call. The
@@ -4573,6 +4575,7 @@ class Viewport(QOpenGLWidget):
         if gpu.cloud_levels is not None:
             count = gpu.cloud_levels[min(max_level, len(gpu.cloud_levels) - 1)]
         if count:
+            self._clouds_in_frame = True
             prog = self._point_prog
             self._use(prog)
             self._set_mvp(prog, mvp)
@@ -5810,6 +5813,15 @@ class Viewport(QOpenGLWidget):
         if selected is not None:
             self._draw_overlay(mvp, selected, (.44, .81, .48))
 
+    def _cloud_splat_offset(self) -> float:
+        """Polygon offset factor that evens a surface with this frame's
+        point clouds, 0 without any. A point is a square at its centre's
+        depth, so at a slant its outer half stands in front of the surface
+        it lies on by that surface's slope."""
+        if not self._clouds_in_frame:
+            return 0.0
+        return -0.5 * self.point_size
+
     def _draw_overlay(self, mvp, geometry, color, fill=.24, opacity=.92,
                       width=None, edge_color=None):
         """Triangles at `fill`, the rest at `opacity`; lines `width` pixels
@@ -5841,8 +5853,14 @@ class Viewport(QOpenGLWidget):
             self._preview.update(rebased(tris, self._frame_anchor))
             self._set_line_uniforms(mvp, (*color, fill))
             GL.glDepthMask(False)
+            offset = self._cloud_splat_offset()
+            if offset:
+                GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
+                GL.glPolygonOffset(offset, -1.0)
             GL.glBindVertexArray(self._preview.vao)
             GL.glDrawArrays(GL.GL_TRIANGLES, 0, len(tris))
+            if offset:
+                GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
             GL.glDepthMask(True)
         if len(segs):
             GL.glDisable(GL.GL_DEPTH_TEST)
