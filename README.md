@@ -29,7 +29,7 @@ Built on [Serpentine3D](https://github.com/chisomobanzi/Serpentine3D) by Chisomo
 <p align="center">
   <img src="https://img.shields.io/github/downloads/JonasPedrotti/Blackbyrd3D/total?label=downloads%20total"
        alt="Downloads in total">
-  <img src="https://img.shields.io/github/downloads/JonasPedrotti/Blackbyrd3D/latest/total?label=downloads%20current%20version"
+  <img src="https://img.shields.io/github/downloads/JonasPedrotti/Blackbyrd3D/latest/total?label=downloads%20latest"
        alt="Downloads of the current version">
 </p>
 
