@@ -109,8 +109,32 @@ fi
 # it from scratch costs a second and removes the whole class of problem.
 rm -rf "$ROOT/build"
 
+# python-appimage looks up its base image through the GitHub API without a
+# token, and CI runners share IPs, so it regularly hits the anonymous rate
+# limit (HTTP 403). Resolve the image here, with a token when there is one,
+# picking the same asset python-appimage would.
+BASE_IMAGE="$(python3 - "$PYVER" "$ARCH" << 'PY'
+import json, os, re, sys, urllib.request
+pyver, arch = sys.argv[1:]
+req = urllib.request.Request(
+    "https://api.github.com/repos/niess/python-appimage/releases/tags/python" + pyver,
+    headers={"Accept": "application/vnd.github+json"})
+token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+if token:
+    req.add_header("Authorization", "Bearer " + token)
+assets = json.load(urllib.request.urlopen(req, timeout=60))["assets"]
+plats = [m.group(1) for a in assets
+         if (m := re.search(r"manylinux([0-9]+)_" + arch, a["name"]))]
+cp = "cp" + pyver.replace(".", "")
+tag = f"{cp}-{cp}-manylinux{min(plats)}_{arch}"
+print(next(a["browser_download_url"] for a in assets
+           if a["name"].endswith(f"-{tag}.AppImage")))
+PY
+)"
+echo "Base image: $BASE_IMAGE"
+
 cd "$DIST"
-"${BUILDER[@]}" build app --python-version "$PYVER" "$RECIPE"
+"${BUILDER[@]}" build app --base-image "$BASE_IMAGE" "$RECIPE"
 
 BUILT="$(ls "$DIST"/Blackbyrd3D-*.AppImage 2>/dev/null | head -1)"
 ls -lh "$BUILT"
