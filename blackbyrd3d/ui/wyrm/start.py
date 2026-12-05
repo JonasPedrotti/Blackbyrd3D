@@ -121,6 +121,7 @@ class WyrmStart(QScrollArea):
     graphs last saved or opened, as cards. Escape continues."""
 
     COLUMNS = 3
+    MAX_CARDS = 2 * COLUMNS
 
     _QSS = (
         "WyrmStart, #wyrmStartPage { background: #1b1c20; }"
@@ -150,14 +151,11 @@ class WyrmStart(QScrollArea):
         root.setSpacing(12)
         grid = QGridLayout()
         grid.setSpacing(14)
-        # a new graph first, the examples, the one being worked on, the recent
+        # a new graph first, the one being worked on, the recent, and the
+        # examples in what room is left, so recent graphs push them out
         self.cards = [GraphCard("New Graph", "Start from an empty canvas",
                                 None, self.editor.new_graph,
                                 picture=_new_picture(*GraphCard.PREVIEW))]
-        for path, name, about in wyrm_examples():
-            self.cards.append(GraphCard(
-                name, about, read_graph(path),
-                lambda p=path: self.editor.open_path(p)))
         if current is not None:
             self.cards.append(GraphCard(
                 "Continue", "Where you left off", current,
@@ -166,6 +164,12 @@ class WyrmStart(QScrollArea):
             self.cards.append(GraphCard(
                 os.path.splitext(os.path.basename(path))[0],
                 _card_detail(path), read_graph(path),
+                lambda p=path: self.editor.open_path(p)))
+        for path, name, about in wyrm_examples():
+            if len(self.cards) >= self.MAX_CARDS:
+                break
+            self.cards.append(GraphCard(
+                name, about, read_graph(path),
                 lambda p=path: self.editor.open_path(p)))
         title = QLabel("RECENT GRAPHS")
         title.setObjectName("startTitle")

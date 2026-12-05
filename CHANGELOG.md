@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Wyrm's example makes room.** On the start page the example graph
+  comes after your recent graphs and drops off once they fill the page.
 - **A too old OpenGL is named.** When the graphics driver refuses the
   shaders, the app says it needs OpenGL 3.3 and what to do, instead of
   quitting after pages of tracebacks.
