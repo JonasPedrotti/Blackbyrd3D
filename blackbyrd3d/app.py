@@ -754,10 +754,13 @@ class MainWindow(QMainWindow):
                                    dock)
                 dock.setFloating(True)
                 dock.resize(1000, 600)
-            # closed, its preview goes with it; tabbed behind a panel, not
+            # closed, its preview goes with it; minimized or tabbed behind
+            # a panel, not
             dock.visibilityChanged.connect(
-                lambda shown: self.wyrm.set_active(not dock.isHidden()))
+                lambda shown: self.wyrm.set_active(
+                    self.wyrm.minimized or not dock.isHidden()))
             self._wyrm_dock = dock
+        self.wyrm.minimized = False
         self._wyrm_dock.show()
         self._wyrm_dock.raise_()
         if opening:
