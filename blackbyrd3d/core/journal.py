@@ -94,6 +94,16 @@ def _has_work(path: str) -> bool:
     return False
 
 
+def file_stamp(path: str) -> dict:
+    """Size and time of a file, to tell later whether it is still the
+    file a line of the journal speaks of."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return {}
+    return {"size": st.st_size, "mtime": st.st_mtime}
+
+
 def _b64(shape) -> str:
     return base64.b64encode(geometry.shape_to_bytes(shape)).decode("ascii")
 
@@ -269,7 +279,8 @@ class SessionJournal:
         if self._pending_ckpts:
             self._pending_ckpts.pop()    # the open's own checkpoint
         made = [oid for oid in self.scene._order if oid not in self._shadow]
-        self._write({"ev": "load", "path": path, "made": made})
+        self._write({"ev": "load", "path": path, "made": made,
+                     **file_stamp(path)})
         self._refresh_shadow()
         self._dirty = False
 
@@ -285,9 +296,23 @@ class SessionJournal:
         if self._pending_ckpts:
             self._pending_ckpts.pop()    # the import's own checkpoint
         made = [oid for oid in self.scene._order if oid not in self._shadow]
-        self._write({"ev": "import", "path": path, "made": made})
+        self._write({"ev": "import", "path": path, "made": made,
+                     **file_stamp(path)})
         self._refresh_shadow()
         self._dirty = False
+
+    @_safe
+    def note_document(self, path: str):
+        """The scene is now exactly what `path` holds: it was saved or
+        opened. Recovery starts from here while the file is unchanged."""
+        self.flush()
+        self._write({"ev": "doc", "path": path, **file_stamp(path)})
+
+    @_safe
+    def note_autosave(self, path: str):
+        """The autosave at `path` holds the scene as of this line."""
+        self.flush()
+        self._write({"ev": "autosaved", "path": path, **file_stamp(path)})
 
     def pause(self):
         """A context in which nothing is flushed: a file being read in.

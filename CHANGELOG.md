@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **A crash loses nothing.** After a crash or a forced quit, the next start
+  replays the session journal and brings back every command since the last
+  save, not just what the last autosave held. An autosave older than the
+  saved file is no longer offered, and the restore prompt matches the
+  other popups.
+- **Saving a big drawing no longer looks hung.** The progress bar keeps
+  moving while the file is written, and Cancel works until the end.
 - **A Wyrm mesh on a scan holds steady.** Tilting the view no longer
   changes how much of a preview mesh the point cloud covers.
 - **No pause on the first snap to a scan.** A big point cloud is indexed
