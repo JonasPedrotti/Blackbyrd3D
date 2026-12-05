@@ -88,6 +88,9 @@ of their own.
 
 ## Download
 
+<a href="https://github.com/JonasPedrotti/Blackbyrd3D/releases"><img src="https://img.shields.io/github/downloads/JonasPedrotti/Blackbyrd3D/total?label=downloads%20total" alt="Downloads in total"></a>
+<a href="https://github.com/JonasPedrotti/Blackbyrd3D/releases/latest"><img src="https://img.shields.io/github/downloads/JonasPedrotti/Blackbyrd3D/latest/total?label=downloads%20current%20version" alt="Downloads of the current version"></a>
+
 | Platform    | Download                                                                                                                           | Size        | Notes                                                                                                                                                               |
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Linux**   | [Blackbyrd3D-x86_64.AppImage](https://github.com/JonasPedrotti/Blackbyrd3D/releases/latest/download/Blackbyrd3D-x86_64.AppImage)   | 271&nbsp;MB | Make it executable and run it. Nothing to install.                                                                                                                  |
