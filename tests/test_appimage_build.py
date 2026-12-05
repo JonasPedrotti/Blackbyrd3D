@@ -42,7 +42,7 @@ def test_the_entrypoint_keeps_the_working_directory_off_sys_path():
 def test_clears_the_cache_before_the_build_runs_not_after():
     text = _text()
     purge = text.find("blackbyrd3d-*.whl")
-    build = text.find("build app --python-version")
+    build = text.find("build app ")
     assert purge != -1 and build != -1
     assert purge < build, "clearing the wheel cache after the build is useless"
 
@@ -54,7 +54,7 @@ def test_clears_setuptools_staging_before_building():
     wheel."""
     text = _text()
     purge = text.find('rm -rf "$ROOT/build"')
-    build = text.find("build app --python-version")
+    build = text.find("build app ")
     assert purge != -1, (
         "build-appimage.sh must clear setuptools' build/ staging directory, "
         "or a renamed or deleted package keeps riding along in the wheel")
