@@ -1722,7 +1722,7 @@ def test_a_graph_whose_file_is_still_there_is_offered_with_it(
         editor = again.show_wyrm()
         assert editor.starting()
         assert [c.title for c in editor.start.cards] == [
-            "New Graph", "Example file", "graph"]
+            "New Graph", "graph", "Example file"]
         # nothing is loaded until a card is opened
         assert editor.graph.nodes == {}
         assert editor.path is None
@@ -3000,13 +3000,13 @@ def test_continue_is_offered_only_for_what_the_file_does_not_hold(
     editor.save_graph()
     assert not editor.unsaved()
     editor = _reopen(win)
-    assert [c.title for c in editor.start.cards] == ["New Graph", "Example file", "graph"]
+    assert [c.title for c in editor.start.cards] == ["New Graph", "graph", "Example file"]
     editor.show_canvas()
     editor.add_component("mesh", (0, 120))       # changed after saving
     assert editor.unsaved()
     editor = _reopen(win)
     assert [c.title for c in editor.start.cards] == [
-        "New Graph", "Example file", "Continue", "graph"]
+        "New Graph", "Continue", "graph", "Example file"]
 
 
 # -- a mesh in the preview shows all its triangles --------------------------------
