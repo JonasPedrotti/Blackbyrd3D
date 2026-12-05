@@ -27,8 +27,10 @@ Built on [Serpentine3D](https://github.com/chisomobanzi/Serpentine3D) by Chisomo
 </div>
 
 <p align="center">
-  <img src="https://img.shields.io/github/downloads/JonasPedrotti/Blackbyrd3D/total"
-       alt="Downloads">
+  <img src="https://img.shields.io/github/downloads/JonasPedrotti/Blackbyrd3D/total?label=downloads%20total"
+       alt="Downloads in total">
+  <img src="https://img.shields.io/github/downloads/JonasPedrotti/Blackbyrd3D/latest/total?label=downloads%20latest"
+       alt="Downloads of the current version">
 </p>
 
 ## What it does
@@ -137,8 +139,8 @@ help, they get fixed. Thanks in advance!
 | Milestone                 | Progress                         |
 | ------------------------- | -------------------------------- |
 | **1. Solid basics**       | `█████████████████░░░` 85&nbsp;% |
-| **2. Expanding the base** | `█████████░░░░░░░░░░░` 45&nbsp;% |
-| **3. Wyrm**               | `███████░░░░░░░░░░░░░` 35&nbsp;% |
+| **2. Expanding the base** | `██████████░░░░░░░░░░` 50&nbsp;% |
+| **3. Wyrm**               | `████████░░░░░░░░░░░░` 40&nbsp;% |
 | **4. Laser**              | `██░░░░░░░░░░░░░░░░░░` 10&nbsp;% |
 | **5. CAM**                | `░░░░░░░░░░░░░░░░░░░░` 0&nbsp;%  |
 
