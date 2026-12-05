@@ -57,17 +57,24 @@ class AutosaveManager:
                                           f"autosave-{self.pid}.byrd")
         self._last_saved_revision = -1
         self.doc_path: str | None = None
+        self.journal_path: str | None = None
         self._write_lock()
 
     # -- session lock --
 
     def _write_lock(self):
         data = {"pid": self.pid, "started": time.time(),
-                "autosave": self.autosave_path, "doc_path": self.doc_path}
+                "autosave": self.autosave_path, "doc_path": self.doc_path,
+                "journal": self.journal_path}
         tmp = self.lock_path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f)
         os.replace(tmp, self.lock_path)
+
+    def set_journal(self, path: str | None):
+        """The session journal, which recovery replays past the autosave."""
+        self.journal_path = path
+        self._write_lock()
 
     def set_doc_path(self, path: str | None):
         self.doc_path = path
@@ -95,6 +102,16 @@ class AutosaveManager:
             return False
         self._last_saved_revision = self.scene.revision
         return True
+
+    def document_saved(self, revision: int):
+        """The document itself now holds this revision. An autosave from
+        before it is older than the file, and offered after a crash it
+        would be restored, and saved, over the newer work."""
+        self._last_saved_revision = revision
+        try:
+            os.unlink(self.autosave_path)
+        except OSError:
+            pass
 
     def clean_exit(self):
         for p in (self.autosave_path, self.lock_path):
@@ -125,15 +142,27 @@ class AutosaveManager:
             if pid == self.pid or _pid_alive(pid):
                 continue
             autosave = data.get("autosave", "")
-            if not autosave or not os.path.exists(autosave):
-                # crashed before any autosave: just clean the lock
+            has_autosave = bool(autosave) and os.path.exists(autosave)
+            journal = data.get("journal")
+            has_journal = bool(journal) and os.path.exists(journal)
+            if not (has_autosave or has_journal):
+                # crashed before leaving anything behind: just the lock
                 try:
                     os.unlink(path)
                 except OSError:
                     pass
                 continue
             data["lock_path"] = path
-            data["mtime"] = os.path.getmtime(autosave)
+            data["mtime"] = max(os.path.getmtime(p) for p, ok in
+                                ((autosave, has_autosave),
+                                 (journal, has_journal)) if ok)
+            doc = data.get("doc_path")
+            if not has_journal and doc and os.path.exists(doc) and (
+                    os.path.getmtime(doc) >= data["mtime"]):
+                # saved after it: the document has all of it and more.
+                # With a journal, recovery reads what came after instead.
+                self.discard(data)
+                continue
             out.append(data)
         out.sort(key=lambda d: -d["mtime"])
         return out
@@ -143,14 +172,21 @@ class AutosaveManager:
         path (may be None for unsaved documents)."""
         from ..fileio import native
         native.load_scene(self.scene, entry["autosave"])
-        for key in ("lock_path", "autosave"):
-            try:
-                os.unlink(entry[key])
-            except OSError:
-                pass
-        # protect the recovered state immediately
-        self._last_saved_revision = -1
-        self.autosave_now()
+        return self.adopt(entry, self.scene.revision)
+
+    def adopt(self, entry: dict, revision: int):
+        """Take a recovered autosave over as this session's own, once the
+        scene holds it: moved, not written again, which for a big scan
+        would hold the window up a second time."""
+        try:
+            os.replace(entry["autosave"], self.autosave_path)
+            self._last_saved_revision = revision
+        except OSError:
+            self._last_saved_revision = -1
+        try:
+            os.unlink(entry["lock_path"])
+        except OSError:
+            pass
         return entry.get("doc_path")
 
     @staticmethod

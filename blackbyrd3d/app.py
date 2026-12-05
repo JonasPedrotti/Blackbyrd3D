@@ -349,6 +349,7 @@ class MainWindow(QMainWindow):
             os.environ.get("BYRD3D_JOURNAL_DIR") or JOURNAL_DIR)
         if self.journal is not None:
             self.journal.attach(self.processor, self.scene, self.history)
+            self.autosave.set_journal(self.journal.path)
             # idle edits settle on a quiet moment, not on every mouse move
             self._journal_timer = QTimer(self)
             self._journal_timer.setSingleShot(True)
@@ -3099,13 +3100,27 @@ class MainWindow(QMainWindow):
     def mark_saved(self):
         self._saved_revision = self.scene.revision
         self.autosave.set_doc_path(getattr(self.ctx, "current_path", None))
+        self.autosave.document_saved(self.scene.revision)
+        path = getattr(self.ctx, "current_path", None)
+        if (self.journal is not None and path
+                and path.lower().endswith(".byrd") and os.path.exists(path)):
+            self.journal.note_document(os.path.abspath(path))
         if self.journal is not None:
             # a save is a moment the user believed in — anchor the replay
             self.journal.write_fingerprint()
         self._update_status()
 
     def _autosave_tick(self):
+        if self.processor.busy:
+            # half a command in the autosave, and the journal replaying
+            # all of it after, would make its objects twice
+            QTimer.singleShot(10_000, self._autosave_tick)
+            return
+        if self.journal is not None:
+            self.journal.flush()
         if self.autosave.maybe_autosave():
+            if self.journal is not None:
+                self.journal.note_autosave(self.autosave.autosave_path)
             self.statusBar().showMessage("Autosaved.", 2500)
 
     def _restore_window(self):
@@ -3187,7 +3202,11 @@ class MainWindow(QMainWindow):
         super().closeEvent(ev)
 
     def offer_recovery(self):
-        """Restore the newest crashed session, if any (called at startup)."""
+        """Bring back a session that ended without closing (called at
+        startup). Its journal is replayed past the newest state still on
+        disk, so what was drawn since is not lost; without a usable
+        journal its autosave is offered, unless the document was saved
+        after it, which would put newer work back to an older state."""
         if os.environ.get("BYRD3D_NO_RECOVER") == "1":
             # automation: never block startup on a modal recovery prompt
             return
@@ -3195,31 +3214,169 @@ class MainWindow(QMainWindow):
         if not candidates:
             return
         entry = candidates[0]
-        if os.environ.get("BYRD3D_AUTORESTORE") != "1":
-            import datetime
-            when = datetime.datetime.fromtimestamp(
-                entry["mtime"]).strftime("%H:%M")
-            doc = entry.get("doc_path") or "an unsaved document"
-            ret = QMessageBox.question(
-                self, "Recover unsaved work?",
-                f"Blackbyrd3D did not close cleanly last time.\n\n"
-                f"An autosave of {doc} from {when} was found. Restore it?",
-                QMessageBox.StandardButton.Yes
-                | QMessageBox.StandardButton.No)
-            if ret != QMessageBox.StandardButton.Yes:
-                self.autosave.discard(entry)
-                return
+        from .core import recovery
+        journal = entry.get("journal")
+        plan = (recovery.plan(journal)
+                if journal and os.path.exists(journal) else None)
+        if plan is not None:
+            self._offer_replay(entry, plan)
+            return
+        autosave = entry.get("autosave")
+        doc = entry.get("doc_path")
+        if not (autosave and os.path.exists(autosave)) or (
+                doc and os.path.exists(doc)
+                and os.path.getmtime(doc) >= os.path.getmtime(autosave)):
+            self.autosave.discard(entry)     # nothing newer than the file
+            return
+        self._offer_autosave(entry)
+
+    def _ask_restore(self, body: str) -> str:
+        from .ui import recovery_prompt
+        if os.environ.get("BYRD3D_AUTORESTORE") == "1":
+            return recovery_prompt.RESTORE
+        return recovery_prompt.ask_restore(
+            self, "Restore unsaved work?",
+            "Blackbyrd3D did not close cleanly last time. " + body)
+
+    def _offer_replay(self, entry: dict, plan):
+        from .ui import recovery_prompt
+        doc = entry.get("doc_path")
+        name = os.path.basename(doc) if doc else "the drawing"
+        if plan.base == "document":
+            since = "it was last saved"
+        elif plan.base == "autosave":
+            since = f"the autosave at {self._clock(plan.base_time)}"
+        else:
+            since = "the session started"
+        last = (f"{plan.last.capitalize()} at {self._clock(plan.last_time)}"
+                if plan.last else f"at {self._clock(plan.last_time)}")
+        answer = self._ask_restore(
+            f"{plan.commands} change(s) to {name} made since {since} can "
+            f"be restored, the last one {last}.")
+        if answer == recovery_prompt.DISCARD:
+            self.autosave.discard(entry)
+        if answer != recovery_prompt.RESTORE:
+            return
         try:
-            doc_path = self.autosave.recover(entry)
-            self.ctx.current_path = doc_path
-            self.autosave.set_doc_path(doc_path)
+            scene, problems = self._replay_showing_progress(plan)
+        except fileio.Cancelled:
+            self.command_line.echo("Recovery cancelled; it is offered "
+                                   "again at the next start.")
+            return
+        except Exception as exc:                              # noqa: BLE001
+            scene, problems = None, [str(exc)]
+        if scene is None or problems:
+            autosave = entry.get("autosave")
+            if autosave and os.path.exists(autosave):
+                self.command_line.echo(
+                    "The session could not be replayed exactly "
+                    f"({problems[0]}); restoring its autosave instead.")
+                self._restore_autosave(entry)
+                return
+            if scene is None:
+                QMessageBox.warning(self, "Recovery failed", problems[0])
+                return
+            self.command_line.echo(
+                f"Restored, but not exactly as recorded: {problems[0]}")
+        try:
+            self._write_showing_progress(scene, self.autosave.autosave_path)
+            self._restore_file(self.autosave.autosave_path)
+        except fileio.Cancelled:
+            self.command_line.echo("Recovery cancelled; it is offered "
+                                   "again at the next start.")
+            return
+        except Exception as exc:                              # noqa: BLE001
+            QMessageBox.warning(self, "Recovery failed", str(exc))
+            return
+        self.autosave._last_saved_revision = self.scene.revision
+        self.autosave.discard(entry)
+        self._restored_as(doc)
+        self.command_line.echo(
+            f"Restored {plan.commands} change(s) from the previous session.")
+
+    def _offer_autosave(self, entry: dict):
+        from .ui import recovery_prompt
+        doc = entry.get("doc_path")
+        answer = self._ask_restore(
+            "An autosave of "
+            f"{os.path.basename(doc) if doc else 'an unsaved document'}"
+            f" from {self._clock(os.path.getmtime(entry['autosave']))} "
+            "holds changes made after it was last saved.")
+        if answer == recovery_prompt.DISCARD:
+            self.autosave.discard(entry)
+        if answer != recovery_prompt.RESTORE:
+            return
+        self._restore_autosave(entry)
+
+    def _restore_autosave(self, entry: dict):
+        try:
+            self._restore_file(entry["autosave"])
+            doc_path = self.autosave.adopt(entry, self.scene.revision)
+            self._restored_as(doc_path)
             self.command_line.echo(
                 f"Recovered {len(self.scene.all())} object(s) from the "
                 "previous session's autosave.")
-            self.viewport.zoom_extents()
-            self._update_status()
+        except fileio.Cancelled:
+            self.command_line.echo("Recovery cancelled; the autosave is "
+                                   "kept for the next start.")
         except Exception as exc:                              # noqa: BLE001
             QMessageBox.warning(self, "Recovery failed", str(exc))
+
+    def _with_progress_card(self, label: str, work):
+        """Run `work(progress)` behind a progress card that can cancel."""
+        from .fileio.progress import Progress
+        from .ui.progress_card import ProgressCard
+        dlg = ProgressCard(self, "Restoring the previous session",
+                           title="Restoring", delay=0.0)
+
+        def report(fraction, message):
+            dlg.setLabelText(message)
+            dlg.setValue(int(fraction * 100))
+            QApplication.processEvents()
+            return not dlg.wasCanceled()
+
+        try:
+            return work(Progress(fileio.throttled(report), label))
+        finally:
+            dlg.finish()
+
+    def _replay_showing_progress(self, plan):
+        from .core import recovery
+        return self._with_progress_card(
+            "Replaying what was done…",
+            lambda progress: recovery.replay(plan, progress))
+
+    def _write_showing_progress(self, scene, path: str):
+        from .fileio import native
+        self._with_progress_card(
+            "Keeping it safe…",
+            lambda progress: native.save_scene(scene, path,
+                                               progress=progress))
+
+    def _restored_as(self, doc_path):
+        """Restored work belongs to its document: the title, Save and
+        the next crash all go by its name."""
+        self.ctx.current_path = doc_path
+        self.autosave.set_doc_path(doc_path)
+        self._update_status()
+
+    @staticmethod
+    def _clock(mtime: float) -> str:
+        import datetime
+        when = datetime.datetime.fromtimestamp(mtime)
+        if when.date() == datetime.date.today():
+            return when.strftime("%H:%M")
+        return when.strftime("%d.%m. %H:%M")
+
+    def _restore_file(self, path: str):
+        """Read recovered work in as an open does: behind a progress card,
+        and into the journal as one event rather than every object in it."""
+        self._import_showing_progress(path, replace=True)
+        if self.journal is not None:
+            self.journal.note_load(path)
+        if not self.apply_view_settings():
+            self.viewport.zoom_extents()
+        self._update_status()
 
     def offer_handoff(self):
         """Offer back unsaved work a scale restart handed over that no
@@ -3231,29 +3388,26 @@ class MainWindow(QMainWindow):
         entry = self.autosave.waiting_handoff()
         if entry is None:
             return
-        import datetime
-        when = datetime.datetime.fromtimestamp(
-            entry["mtime"]).strftime("%H:%M")
-        doc = entry["doc_path"] or "an unsaved document"
-        ret = QMessageBox.question(
-            self, "Recover unsaved work?",
-            f"A restart at {when} kept unsaved changes to {doc}, but they "
-            "were never reopened.\n\nRestore them?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
-        if ret != QMessageBox.StandardButton.Yes:
+        from .ui import recovery_prompt
+        doc = entry["doc_path"]
+        answer = recovery_prompt.ask_restore(
+            self, "Restore unsaved work?",
+            f"A restart at {self._clock(entry['mtime'])} kept unsaved "
+            f"changes to {os.path.basename(doc) if doc else 'an unsaved document'}"
+            ", but they were never reopened.")
+        if answer == recovery_prompt.DISCARD:
             self.autosave.discard_handoff()
+        if answer != recovery_prompt.RESTORE:
             return
         try:
-            fileio.import_file(self.scene, entry["path"], replace=True)
-            self.ctx.current_path = entry["doc_path"]
-            self.autosave.set_doc_path(entry["doc_path"])
+            self._restore_file(entry["path"])
+            self._restored_as(entry["doc_path"])
             self.autosave.discard_handoff()
             self.command_line.echo(
                 f"Recovered {len(self.scene.all())} object(s) a restart "
                 "had kept.")
-            if not self.apply_view_settings():
-                self.viewport.zoom_extents()
-            self._update_status()
+        except fileio.Cancelled:
+            self.command_line.echo("Recovery cancelled.")
         except Exception as exc:                              # noqa: BLE001
             QMessageBox.warning(self, "Recovery failed", str(exc))
 
@@ -4447,6 +4601,8 @@ def run_app(app, splash=None):
     if os.path.exists(template):
         try:
             fileio.import_file(window.scene, template, replace=True)
+            if window.journal is not None:
+                window.journal.note_load(template)
             window.apply_view_settings()
             window.mark_saved()
             window.command_line.echo(
@@ -4530,6 +4686,9 @@ def _open_launch_args(window, args: list[str]):
                 # behind the same card as File > Open: a double-clicked
                 # drawing is opened while the window is already up
                 window._import_showing_progress(arg, replace=True)
+                if window.journal is not None:
+                    # one event, not every object as an edit
+                    window.journal.note_load(os.path.abspath(arg))
                 if handoff is not None:
                     window.ctx.current_path = handoff["doc_path"]
                     window.autosave.discard_handoff()

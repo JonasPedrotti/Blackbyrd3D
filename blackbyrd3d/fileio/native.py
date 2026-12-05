@@ -29,11 +29,50 @@ PLAIN_VERSION = 2
 REQUIRES = "0.9.0"
 
 
+_CHUNK = 8 * 1024 * 1024
+
+
+def _member_label(name: str) -> str:
+    if name.startswith("meshes/"):
+        return "Writing display meshes…"
+    if name.startswith("blobs/"):
+        return "Writing point clouds…"
+    if name.startswith("images/"):
+        return "Writing pictures…"
+    return "Writing drawing…"
+
+
+def _write_member(z, name: str, data: bytes, compress_type: int,
+                  level: int | None, written, progress):
+    """One member, written in chunks so `progress` hears from it while a
+    few hundred MB go to disk."""
+    import time
+    import zipfile
+    info = zipfile.ZipInfo(name, date_time=time.localtime()[:6])
+    info.external_attr = 0o600 << 16
+    info.compress_type = compress_type
+    if hasattr(info, "compress_level"):
+        info.compress_level = level
+    else:
+        info._compresslevel = level
+    label = _member_label(name)
+    view = memoryview(data)
+    with z.open(info, "w", force_zip64=len(data) > zipfile.ZIP64_LIMIT) as f:
+        for start in range(0, len(view), _CHUNK):
+            f.write(view[start:start + _CHUNK])
+            written(min(_CHUNK, len(view) - start), label, progress)
+
+
 def _write_container(doc: dict, path: str, thumbnail: bytes | None,
-                     blobs: dict | None = None):
+                     blobs: dict | None = None, progress=None):
     """.byrd v2/v3: a zip with document.json, meta.json, a thumbnail and,
-    for v3, the point-cloud arrays as binary members."""
+    for v3, the point-cloud arrays as binary members.
+
+    Writing is most of a big save, so `progress` (a `Progress`) hears
+    from every chunk; the window answers meanwhile instead of looking
+    hung. A cancel or a failure leaves the file as it was."""
     import datetime
+    import os
     import zipfile
     version = doc.get("version", PLAIN_VERSION)
     meta = {
@@ -52,22 +91,41 @@ def _write_container(doc: dict, path: str, thumbnail: bytes | None,
         if session:
             meta["session"] = {k: session[k] for k in
                                ("id", "engine", "backbone") if k in session}
+    members = [("meta.json", json.dumps(meta, indent=1).encode("utf-8"),
+                zipfile.ZIP_DEFLATED, None),
+               ("document.json", json.dumps(doc).encode("utf-8"),
+                zipfile.ZIP_DEFLATED, None)]
+    if thumbnail:
+        members.append(("thumbnail.png", thumbnail, zipfile.ZIP_DEFLATED,
+                        None))
+    # Stored, not deflated: float32 coordinates barely compress and a
+    # million-point scan would spend seconds finding that out.
+    for name, data in (blobs or {}).items():
+        if name.startswith("meshes/"):
+            members.append((name, data, zipfile.ZIP_DEFLATED, 1))
+        else:
+            members.append((name, data, zipfile.ZIP_STORED, None))
+    total = max(1, sum(len(m[1]) for m in members))
+    done = [0]
+
+    def written(n, label, report):
+        done[0] += n
+        if report is not None:
+            report(done[0] / total, label)
+
     tmp = path + ".tmp"
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("meta.json", json.dumps(meta, indent=1))
-        z.writestr("document.json", json.dumps(doc))
-        if thumbnail:
-            z.writestr("thumbnail.png", thumbnail)
-        # Stored, not deflated: float32 coordinates barely compress and a
-        # million-point scan would spend seconds finding that out.
-        for name, data in (blobs or {}).items():
-            if name.startswith("meshes/"):
-                z.writestr(name, data, compress_type=zipfile.ZIP_DEFLATED,
-                           compresslevel=1)
-            else:
-                z.writestr(name, data, compress_type=zipfile.ZIP_STORED)
-    import os
-    os.replace(tmp, path)          # atomic: a crash never corrupts the file
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+            for name, data, compress_type, level in members:
+                _write_member(z, name, data, compress_type, level, written,
+                              progress)
+        os.replace(tmp, path)      # atomic: a crash never corrupts the file
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def read_meta(path: str) -> dict | None:
@@ -91,6 +149,9 @@ def read_thumbnail(path: str) -> bytes | None:
 
 def save_scene(scene, path: str, thumbnail: bytes | None = None,
                progress=None):
+    from .progress import Progress
+    if not isinstance(progress, Progress):
+        progress = Progress(progress)
     # Reading a hidden object's shape converts it, which notifies.
     batched = getattr(scene, "batched", None)
     if batched is None:
@@ -117,8 +178,7 @@ def _save_scene(scene, path, thumbnail, progress):
     from PySide6.QtGui import QGuiApplication
     keep_meshes = QGuiApplication.instance() is not None
     for n, obj in enumerate(drawn):
-        if progress is not None:
-            progress(0.9 * n / len(drawn))
+        progress(0.4 * n / len(drawn))
         objects.append(_object_to_json(obj))
         # What is on screen goes along, so opening the file shows it
         # without meshing everything again. Older readers never look.
@@ -281,7 +341,7 @@ def _save_scene(scene, path, thumbnail, progress):
     if any(isinstance(shape, LevelShape) for shape in new_shapes + in_blocks):
         doc["version"] = 12
         doc["requires"] = "0.9.0"
-    _write_container(doc, path, thumbnail, blobs)
+    _write_container(doc, path, thumbnail, blobs, progress.part(0.4, 1.0))
 
 
 def _object_to_json(obj) -> dict:
