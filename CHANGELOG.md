@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A Wyrm mesh on a scan holds steady.** Tilting the view no longer
+  changes how much of a preview mesh the point cloud covers.
 - **No pause on the first snap to a scan.** A big point cloud is indexed
   in the background once it is loaded, so drawing the first point or
   curve near it no longer stalls for seconds.
