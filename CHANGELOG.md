@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
 
 - **A crash loses nothing.** After a crash or a forced quit, the next start
   replays the session journal and brings back every command since the last
