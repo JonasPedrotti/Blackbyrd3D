@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **No pause on the first snap to a scan.** A big point cloud is indexed
+  in the background once it is loaded, so drawing the first point or
+  curve near it no longer stalls for seconds.
 - **Wyrm can be minimized.** A new button beside the cross hides Wyrm
   while its preview stays in the model; the Wyrm button brings it back.
 - **Wyrm's example makes room.** On the start page the example graph
