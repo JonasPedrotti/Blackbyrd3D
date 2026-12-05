@@ -8,12 +8,12 @@ the cursor each query.
 from __future__ import annotations
 
 import math
+import threading
 
 import numpy as np
 
 from . import geometry, occ
 from .pointcloud import PointCloudShape
-from .spatial import build_index
 
 SNAP_TYPES = ("end", "point", "mid", "center", "quad", "int", "appint", "perp",
               "near")
@@ -645,6 +645,30 @@ class SnapIndex:
             for t in SNAP_TYPES:
                 if t in osnaps:
                     self.types[t] = bool(osnaps[t])
+        if hasattr(scene, "add_listener"):
+            scene.add_listener(self._warm_clouds, kinds=("objects",))
+            self._warm_clouds()
+
+    def _warm_clouds(self):
+        """Index newly arrived scans in the background, so the first snap
+        on a big cloud does not stall drawing for seconds."""
+        objects = getattr(self.scene, "objects", None)
+        if not isinstance(objects, dict):
+            return
+        clouds = [obj for obj in list(objects.values())
+                  if obj.shape_ready and isinstance(obj.shape, PointCloudShape)
+                  and obj.shape._index is None]
+        if not clouds:
+            return
+
+        def build():
+            # a second thread for a cloud still building waits on its lock
+            for obj in clouds:
+                obj.shape.chunk_index()
+                obj.bbox()
+
+        threading.Thread(target=build, daemon=True,
+                         name="cloud-snap-index").start()
 
     def projected(self, point):
         """`point` at the Project height when Project is on."""
@@ -759,7 +783,7 @@ class SnapIndex:
             # survey coordinates is about its own origin; only the chunk
             # corners come out into the world, and there are eight of them
             # per chunk rather than one per point.
-            index = build_index(shape.local[:, None, :])
+            index = shape.chunk_index()
             corners = None
             if index is not None:
                 axes = np.array([[x, y, z] for x in (0, 1)

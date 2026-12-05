@@ -25,9 +25,14 @@ byte for byte what it always was.
 
 from __future__ import annotations
 
+import threading
+
 import numpy as np
 
 from ..utils.math3d import ANCHOR_NEAR, offsets_from, origin_for
+from .spatial import build_index
+
+_index_lock = threading.Lock()
 
 # The coarse-to-fine levels a scan comes in: 0 is the 10 cm pass, 2 the
 # 1 cm one. A reader on weak hardware draws every point with level <= L.
@@ -37,7 +42,8 @@ MAX_LEVEL = 2
 class PointCloudShape:
     """Immutable point cloud. Transform methods return new instances."""
 
-    __slots__ = ("local", "origin", "rgb", "conf", "level", "provenance")
+    __slots__ = ("local", "origin", "rgb", "conf", "level", "provenance",
+                 "_index")
 
     def __init__(self, xyz, rgb=None, conf=None, level=None,
                  provenance: dict | None = None, origin=None):
@@ -70,6 +76,7 @@ class PointCloudShape:
         # Where the scan came from (session, stream, backbone, ...): kept
         # so a file saved back carries what it was opened with.
         self.provenance = dict(provenance) if provenance else None
+        self._index = None
 
     # -- interrogation --
 
@@ -109,6 +116,19 @@ class PointCloudShape:
         mn = np.asarray(self.local.min(axis=0), np.float64) + self.origin
         mx = np.asarray(self.local.max(axis=0), np.float64) + self.origin
         return (tuple(float(v) for v in mn), tuple(float(v) for v in mx))
+
+    def chunk_index(self):
+        """The spatial index snapping narrows this cloud by, built once.
+
+        Built in the cloud's own offsets. Thread-safe, so a warm-up in the
+        background and the first snap share one build."""
+        held = self._index
+        if held is None:
+            with _index_lock:
+                held = self._index
+                if held is None:
+                    held = self._index = (build_index(self.local[:, None, :]),)
+        return held[0]
 
     def centroid(self):
         if not len(self.local):
