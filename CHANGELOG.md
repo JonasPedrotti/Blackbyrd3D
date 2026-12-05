@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **A too old OpenGL is named.** When the graphics driver refuses the
+  shaders, the app says it needs OpenGL 3.3 and what to do, instead of
+  quitting after pages of tracebacks.
+
 ## 0.10.0
 
 - **Dropping a file closes the welcome screen.** A file dragged onto the
