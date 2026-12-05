@@ -8,7 +8,8 @@ import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QColor, QFont, QMouseEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QLabel, QWidget
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QDialog,
+                               QLabel, QWidget)
 
 from blackbyrd3d.app import MainWindow
 from blackbyrd3d.core import geometry as geo
@@ -194,6 +195,25 @@ def test_closing_wyrm_takes_its_preview_away_and_reopening_brings_it_back(win):
     win.show_wyrm()
     QApplication.processEvents()
     assert win.scene.wyrm_preview is not None
+
+
+def test_minimized_wyrm_keeps_its_preview_and_the_wyrm_button_reopens_it(win):
+    win.show()
+    editor = win.show_wyrm()
+    box = win.scene.add(geo.make_box((0, 0, 0), 1, 1, 1))
+    editor.set_references(editor.add_component("brep", (0, 0)).id, [box.id])
+    QApplication.processEvents()
+    assert editor.min_btn.x() < editor.close_btn.x()
+    editor.min_btn.click()
+    QApplication.processEvents()
+    assert win._wyrm_dock.isHidden()
+    assert win.scene.wyrm_preview is not None
+    win.findChild(QWidget, "wyrmButton").findChild(QAbstractButton).click()
+    QApplication.processEvents()
+    assert win._wyrm_dock.isVisible() and not editor.minimized
+    editor.close_btn.click()
+    QApplication.processEvents()
+    assert win.scene.wyrm_preview is None
 
 
 def test_delete_removes_the_selected_component_not_the_models_selection(win):

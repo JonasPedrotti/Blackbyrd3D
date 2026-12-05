@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Wyrm can be minimized.** A new button beside the cross hides Wyrm
+  while its preview stays in the model; the Wyrm button brings it back.
 - **Wyrm's example makes room.** On the start page the example graph
   comes after your recent graphs and drops off once they fill the page.
 - **A too old OpenGL is named.** When the graphics driver refuses the

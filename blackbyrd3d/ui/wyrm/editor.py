@@ -17,7 +17,8 @@ import os
 import uuid
 
 from PySide6.QtCore import QEvent, QMimeData, QPointF, QRectF, QTimer, Qt
-from PySide6.QtGui import QActionGroup, QColor, QCursor, QKeySequence
+from PySide6.QtGui import (QActionGroup, QColor, QCursor, QKeySequence,
+                           QPainter, QPen)
 from PySide6.QtWidgets import (
     QApplication, QDialog, QDockWidget, QFileDialog, QHBoxLayout, QLabel,
     QLineEdit, QMenu, QMenuBar, QPushButton, QStackedWidget, QVBoxLayout,
@@ -58,8 +59,38 @@ _CLOSE_QSS = (
 )
 
 
+class HeadButton(QPushButton):
+    """Minimize or close, drawn with one stroke so the two match."""
+
+    ARM = 4.5
+
+    def __init__(self, kind: str, tip: str):
+        super().__init__()
+        self.kind = kind
+        self.setStyleSheet(_CLOSE_QSS)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setFixedSize(24, 24)
+        self.setToolTip(tip)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = "#e8e8ea" if self.underMouse() else "#8d8e93"
+        pen = QPen(QColor(color), 1.5)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        c, a = QRectF(self.rect()).center(), self.ARM
+        if self.kind == "close":
+            p.drawLine(c + QPointF(-a, -a), c + QPointF(a, a))
+            p.drawLine(c + QPointF(-a, a), c + QPointF(a, -a))
+        else:
+            p.drawLine(c + QPointF(-a, 0), c + QPointF(a, 0))
+        p.end()
+
+
 class WyrmHead(QWidget):
-    """The menus and the close cross, put up as the Wyrm dock's title. A
+    """The menus, minimize and close, put up as the Wyrm dock's title. A
     bare widget ignores a press, so one on its free room reaches the dock:
     Wyrm tears off, moves and docks like any panel."""
 
@@ -202,12 +233,13 @@ class WyrmEditor(QWidget):
         bar = QHBoxLayout(self.head)
         bar.setContentsMargins(6, 0, 6, 0)
         bar.setSpacing(2)
-        self.close_btn = QPushButton("✕")
-        self.close_btn.setStyleSheet(_CLOSE_QSS)
-        self.close_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.close_btn.setFixedSize(24, 24)
-        self.close_btn.setToolTip("Close Wyrm")
+        self.close_btn = HeadButton("close", "Close Wyrm")
         self.close_btn.clicked.connect(self._close_window)
+        self.minimized = False
+        self.min_btn = HeadButton(
+            "minimize", "Minimize Wyrm: its preview stays in the model, "
+            "the Wyrm button brings it back")
+        self.min_btn.clicked.connect(self._minimize_window)
         self.menus = self._menu_bar()
         bar.addWidget(self.menus)
         bar.addStretch(1)
@@ -215,6 +247,7 @@ class WyrmEditor(QWidget):
         self.status.setStyleSheet("color: #9a9b9e;")
         bar.addWidget(self.status)
         bar.addSpacing(6)
+        bar.addWidget(self.min_btn)
         bar.addWidget(self.close_btn)
 
         root = QVBoxLayout(self)
@@ -261,6 +294,13 @@ class WyrmEditor(QWidget):
         dock = self.parentWidget()
         if isinstance(dock, QDockWidget) and self.save_changes_first():
             dock.close()
+
+    def _minimize_window(self):
+        """Out of the way, but still showing what the graph makes."""
+        dock = self.parentWidget()
+        if isinstance(dock, QDockWidget):
+            self.minimized = True
+            dock.hide()
 
     def needs_saving(self) -> bool:
         """Whether closing would lose work: components that are not as
