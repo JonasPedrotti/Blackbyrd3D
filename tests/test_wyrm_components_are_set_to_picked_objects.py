@@ -1540,7 +1540,15 @@ def test_opening_wyrm_shows_the_recent_graphs_as_cards(
     assert editor.starting()
     titles = [card.title for card in editor.start.cards]
     # the last graph is its file as saved: its own card, no Continue
-    assert titles == ["New Graph", "Example file", "second", "first"]
+    assert titles == ["New Graph", "second", "first", "Example file"]
+
+
+def test_recent_graphs_push_the_example_off_the_start_page(
+        win, dialogs, tmp_path):
+    _save_graphs(win, dialogs, tmp_path, [f"g{i}" for i in range(5)])
+    editor = _reopen(win)
+    titles = [card.title for card in editor.start.cards]
+    assert titles == ["New Graph"] + [f"g{i}" for i in range(4, -1, -1)]
 
 
 def test_clicking_a_card_opens_that_graph(win, dialogs, tmp_path):
@@ -1603,7 +1611,7 @@ def test_a_graph_gone_from_disk_has_no_card(win, dialogs, tmp_path):
     os.remove(tmp_path / "gone.wyrm")
     editor = _reopen(win)
     assert [c.title for c in editor.start.cards] == [
-        "New Graph", "Example file", "Continue", "kept"]
+        "New Graph", "Continue", "kept", "Example file"]
 
 
 def test_adding_a_component_leaves_the_start_page(win, dialogs, tmp_path):
@@ -1676,7 +1684,7 @@ def test_unsaved_work_is_offered_to_continue_on_the_start_page(win):
         editor = again.show_wyrm()
         assert editor.starting()
         assert [c.title for c in editor.start.cards] == [
-            "New Graph", "Example file", "Continue"]
+            "New Graph", "Continue", "Example file"]
         _click_card(_card(editor, "Continue"))
         assert [n.key for n in editor.graph.nodes.values()] == ["curve"]
     finally:
