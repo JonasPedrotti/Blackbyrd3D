@@ -6690,10 +6690,9 @@ class Viewport(QOpenGLWidget):
                 bx, by, _ = self.snap_base
                 if self.point_frame:
                     x, y = square_corner(bx, by, x, y)
-                elif abs(x - bx) >= abs(y - by):
-                    y = by
                 else:
-                    x = bx
+                    x, y, _free = angle_step_point(bx, by, x, y,
+                                                   45.0 if shift else 90.0)
             return (float(x), float(y), 0.0)
         locked = self._locked_axis() or self.point_axis
         if locked is not None:
@@ -6808,12 +6807,12 @@ class Viewport(QOpenGLWidget):
                 hit = np.asarray(self.cplane.to_world(
                     *square_corner(bu, bv, u, v), bw))
                 free = (False, False)
-            elif abs(u - bu) >= abs(v - bv):
-                hit = np.asarray(self.cplane.to_world(u, bv, bw))
-                free = (True, False)
             else:
-                hit = np.asarray(self.cplane.to_world(bu, v, bw))
-                free = (False, True)
+                # Ortho holds to right angles, Shift alone also to the
+                # diagonals between them
+                u, v, free = angle_step_point(bu, bv, u, v,
+                                              45.0 if shift else 90.0)
+                hit = np.asarray(self.cplane.to_world(u, v, bw))
         hit, self._guide_rails = self.snaps.align(
             self.cplane, self.camera, cursor, hit, px, py, self.width(),
             self.height(), free)
@@ -9264,6 +9263,21 @@ def _side(a: np.ndarray, b: np.ndarray, p: np.ndarray) -> np.ndarray:
     """Which side of each 2D line a->b the point p falls; 0 is on it."""
     return ((b[:, 0] - a[:, 0]) * (p[1] - a[:, 1])
             - (b[:, 1] - a[:, 1]) * (p[0] - a[:, 0]))
+
+
+def angle_step_point(bu, bv, u, v, step_deg):
+    """(u, v) pulled onto the nearest ray from (bu, bv) at a multiple of
+    `step_deg`, plus which of u, v a guide may still set on that ray."""
+    du, dv = u - bu, v - bv
+    k = round(math.degrees(math.atan2(dv, du)) / step_deg)
+    angle = math.radians(k * step_deg)
+    c, s = math.cos(angle), math.sin(angle)
+    if abs(s) < 1e-9:
+        return u, bv, (True, False)
+    if abs(c) < 1e-9:
+        return bu, v, (False, True)
+    t = du * c + dv * s
+    return bu + t * c, bv + t * s, (False, False)
 
 
 def square_corner(bu, bv, u, v):

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Shift snaps to 45°.** Holding Shift while picking points now also
+  locks to the diagonals, not only to the axes.
 - **Update band shows what's new.** On the welcome screen, a new version
   lists its main changes and has a proper download button.
 - **No more crash while orbiting.** Turning the view with the right
