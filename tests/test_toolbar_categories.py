@@ -1,0 +1,118 @@
+"""A right-click on the tool strip opens a card that shows and hides whole
+categories; Dimension starts hidden and the choice outlives the session."""
+
+import json
+
+import pytest
+from PySide6.QtCore import QPoint
+from PySide6.QtWidgets import QToolBar, QToolButton
+
+from blackbyrd3d.ui.icons import command_icon
+from blackbyrd3d.ui.tool_palette import ToolPalette
+from blackbyrd3d.ui.toolbar_categories import ToolbarCategories
+
+
+@pytest.fixture
+def windows(tmp_path, monkeypatch, _qapp):
+    config = tmp_path / "settings.json"
+    monkeypatch.setenv("BYRD3D_CONFIG", str(config))
+    monkeypatch.setenv("BYRD3D_NO_RECOVER", "1")
+    opened = []
+
+    def open_window():
+        from blackbyrd3d.app import MainWindow
+
+        window = MainWindow()
+        opened.append(window)
+        window.setUpdatesEnabled(False)
+        window.show()
+        _qapp.processEvents()
+        return window
+
+    open_window.config = config
+    yield open_window
+    for window in opened:
+        window.close()
+
+
+def _palette(window):
+    bar = window.findChild(QToolBar, "toolPalette")
+    return bar, bar.findChild(ToolPalette)
+
+
+def _button(palette, text):
+    return next(b for b in palette.findChildren(QToolButton) if b.text() == text)
+
+
+def test_dim_has_an_icon():
+    assert command_icon("dim") is not None
+
+
+def test_dimension_starts_hidden(windows):
+    window = windows()
+    _bar, palette = _palette(window)
+    assert _button(palette, "Dimension").isHidden()
+    assert _button(palette, "Level mark").isHidden()
+    assert not _button(palette, "Line").isHidden()
+
+
+def test_right_click_opens_the_categories_card(windows, _qapp):
+    window = windows()
+    bar, _palette_ = _palette(window)
+    bar.customContextMenuRequested.emit(QPoint(5, 5))
+    _qapp.processEvents()
+    cards = [w for w in _qapp.topLevelWidgets()
+             if isinstance(w, ToolbarCategories) and w.isVisible()]
+    assert len(cards) == 1
+    boxes = cards[0].boxes
+    assert {"transform", "curves", "booleans", "dimension"} <= set(boxes)
+    assert not boxes["dimension"].isChecked()
+    assert boxes["curves"].isChecked()
+    cards[0].close()
+
+
+def test_ticking_a_category_shows_it_and_is_remembered(windows, _qapp):
+    window = windows()
+    _bar, palette = _palette(window)
+    card = window._show_toolbar_categories()
+    _qapp.processEvents()
+    card.boxes["dimension"].setChecked(True)
+    card.boxes["curves"].setChecked(False)
+    _qapp.processEvents()
+    assert not _button(palette, "Dimension").isHidden()
+    assert _button(palette, "Line").isHidden()
+    card.close()
+
+    stored = json.loads(windows.config.read_text(encoding="utf-8"))
+    assert stored["toolbar"]["hidden"] == ["curves"]
+
+    again = windows()
+    _bar, palette = _palette(again)
+    assert not _button(palette, "Level mark").isHidden()
+    assert _button(palette, "Circle: center, radius").isHidden()
+
+
+def test_a_hidden_group_leaves_no_gap(_qapp):
+    groups = [[("A", "a"), ("B", "b")], [("C", "c")], [("D", "d")]]
+    palette = ToolPalette(groups, lambda c: None, hidden=[1])
+    full = ToolPalette([groups[0], groups[2]], lambda c: None)
+    assert palette.natural_height() == full.natural_height()
+    assert palette.content_height() == full.content_height()
+    assert _button(palette, "D").pos() == _button(full, "D").pos()
+    palette.set_group_hidden(1, False)
+    assert palette.natural_height() > full.natural_height()
+
+
+def test_a_right_click_on_a_plain_tool_reaches_the_strip(windows, _qapp):
+    from PySide6.QtGui import QContextMenuEvent
+    window = windows()
+    _bar, palette = _palette(window)
+    button = _button(palette, "Mirror")
+    event = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, QPoint(5, 5),
+                              button.mapToGlobal(QPoint(5, 5)))
+    _qapp.sendEvent(button, event)
+    _qapp.processEvents()
+    cards = [w for w in _qapp.topLevelWidgets()
+             if isinstance(w, ToolbarCategories) and w.isVisible()]
+    assert len(cards) == 1
+    cards[0].close()

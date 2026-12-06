@@ -25,6 +25,9 @@
 - **Level node in Wyrm.** Level marks can be placed on points from a
   graph, and many level marks now draw much faster, with their figures
   filled.
+- **Choose the toolbar's categories.** A right-click on the tool strip
+  shows or hides whole categories. A new Dimension category with Dim and
+  Level mark starts hidden.
 
 ## 0.11.0
 
