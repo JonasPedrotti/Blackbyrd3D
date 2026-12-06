@@ -154,11 +154,13 @@ class ObjectChooser(QMenu):
 
     Emits `rowHovered` with the id the cursor (or the arrow keys) is on so
     the viewport can light it, and `None` on the way out. `objectChosen`
-    carries the id that was taken.
+    carries the id that was taken, `deleteRequested` the id Delete was
+    pressed on.
     """
 
     rowHovered = Signal(object)
     objectChosen = Signal(str)
+    deleteRequested = Signal(str)
 
     STYLE = """
     QMenu {
@@ -172,6 +174,7 @@ class ObjectChooser(QMenu):
     def __init__(self, rows: list[ChoiceRow], parent=None):
         super().__init__(parent)
         self.setStyleSheet(self.STYLE)
+        self.deletable = False
         self._widgets: dict = {}
         for row in rows:
             act = QWidgetAction(self)
@@ -198,6 +201,19 @@ class ObjectChooser(QMenu):
             first = next(iter(self._widgets))
             self.setActiveAction(first)
             self._row_entered(first)
+
+    def keyPressEvent(self, ev):
+        """Delete or Backspace takes the lit row's object out of the model,
+        where the rows are whole objects (`deletable`)."""
+        act = self.activeAction()
+        if (self.deletable
+                and ev.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace)
+                and act is not None and act.data()):
+            obj_id = act.data()
+            self.close()
+            self.deleteRequested.emit(obj_id)
+            return
+        super().keyPressEvent(ev)
 
     def _row_entered(self, act):
         for a, w in self._widgets.items():
