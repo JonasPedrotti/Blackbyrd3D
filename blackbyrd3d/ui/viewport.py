@@ -1776,6 +1776,7 @@ class _ThickBatch:
 
 class Viewport(QOpenGLWidget):
     objectClicked = Signal(str, object)     # object id, modifiers
+    deleteChosen = Signal(str)              # Delete on an object chooser row
     emptyClicked = Signal(object)           # modifiers
     boxSelected = Signal(list, object)      # picked ids, modifiers
     alignRequested = Signal(str)            # an align bar button: how
@@ -7898,6 +7899,8 @@ class Viewport(QOpenGLWidget):
         menu.objectChosen.connect(
             lambda obj_id: (setattr(self, "last_click_px", None),
                             self.objectClicked.emit(obj_id, mods)))
+        menu.deletable = True
+        menu.deleteRequested.connect(self.deleteChosen.emit)
         menu.aboutToHide.connect(self._chooser_closed)
         # Down and to the right of the cursor, so that letting the button up
         # without moving lands in the gap rather than on the first row.

@@ -13,6 +13,8 @@
 - **Offset works like Rhino.** The guide follows the curve, a typed
   distance is previewed on the cursor's side, and it is remembered until
   the program restarts.
+- **Delete in the object list.** Delete or Backspace in the list of
+  stacked objects deletes the highlighted one and closes the list.
 
 ## 0.11.0
 

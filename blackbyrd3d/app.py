@@ -972,6 +972,7 @@ class MainWindow(QMainWindow):
         vp.objectClicked.connect(
             lambda obj_id, mods, pane=vp: self._on_object_clicked(
                 obj_id, mods, pane))
+        vp.deleteChosen.connect(self._delete_chosen)
         vp.emptyClicked.connect(
             lambda mods, pane=vp: self._on_empty_clicked(mods, pane))
         vp.boxSelected.connect(self._on_box_selected)
@@ -2288,6 +2289,15 @@ class MainWindow(QMainWindow):
         if ((self.selection.ids or held or self.selection.cloud_points)
                 and not self.processor.busy):
             self.run_command("delete")
+
+    def _delete_chosen(self, obj_id: str):
+        """Delete pressed on a row of the object chooser: that object goes,
+        whatever was picked before."""
+        if self.processor.busy or self.scene.get(obj_id) is None:
+            return
+        self.selection.set(self.scene.expand_group_ids([obj_id]))
+        self._clicked_curves = {obj_id}
+        self.run_command("delete")
 
     def _copy_selected(self):
         """Copy asks where you are, because what is meant is in doubt.
