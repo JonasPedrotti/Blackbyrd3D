@@ -1238,13 +1238,13 @@ class MainWindow(QMainWindow):
         bar.setObjectName("toolPalette")
         bar.setOrientation(Qt.Orientation.Vertical)
         bar.setMovable(False)
-        groups = [
-            [("Move", "move", ("Copy", "copy")), ("Rotate", "rotate", ("Rotate 3D", "rotate3d")),
+        categories = [
+            ("transform", "Transform", [("Move", "move", ("Copy", "copy")), ("Rotate", "rotate", ("Rotate 3D", "rotate3d")),
              ("Scale", "scale", ("Scale 2D", "scale2d")), ("Mirror", "mirror"),
              ("Orient: from 2 points", "orient",
               ("from 3 points", "orient3pt")),
-             ("Set points", "setpt")],
-            [("Point", "point", ("Multiple points", "points")),
+             ("Set points", "setpt")]),
+            ("curves", "Curves", [("Point", "point", ("Multiple points", "points")),
              ("Line", "line"), ("Polyline", "polyline"),
              ("Curve", "curve", ("Curve through points", "interpcrv")),
              ("Circle: center, radius", "circle",
@@ -1254,35 +1254,77 @@ class MainWindow(QMainWindow):
              ("Arc: center, start, end", "arc",
               ("ends first, point on arc", "arc endsfirst")),
              ("Rectangle", "rectangle",
-              ("from 3 points", "rectangle 3point"))],
-            [("Trim", "trim"), ("Split", "split", ("Split with points", "splitpoints")),
+              ("from 3 points", "rectangle 3point"))]),
+            ("edit", "Curve Editing", [("Trim", "trim"), ("Split", "split", ("Split with points", "splitpoints")),
              ("Offset", "offset"),
-             ("Fillet", "fillet"), ("Chamfer", "chamfer")],
-            [("Plane, corner to corner", "plane"),
+             ("Fillet", "fillet"), ("Chamfer", "chamfer")]),
+            ("planes", "Planes", [("Plane, corner to corner", "plane"),
              ("Plane from 3 points", "plane3pt"),
-             ("Surface from 3 or 4 corners", "srfpt")],
-            [("Extrude", "extrude"), ("Revolve", "revolve"),
+             ("Surface from 3 or 4 corners", "srfpt")]),
+            ("surfaces", "Surfaces", [("Extrude", "extrude"), ("Revolve", "revolve"),
              ("Loft", "loft"),
-             ("Sweep along 1 rail", "sweep1", ("along 2 rails", "sweep2"))],
-            [("Box", "box"), ("Sphere", "sphere"), ("Cylinder", "cylinder")],
-            [("Boolean union", "booleanunion",
+             ("Sweep along 1 rail", "sweep1", ("along 2 rails", "sweep2"))]),
+            ("solids", "Solids", [("Box", "box"), ("Sphere", "sphere"),
+                                  ("Cylinder", "cylinder")]),
+            ("booleans", "Booleans", [("Boolean union", "booleanunion",
               ("Union and merge coplanar faces", "booleanunionmerge")),
              ("Boolean difference", "booleandifference",
               ("Boolean difference, deleting the input",
                "booleandifference DeleteInput=Yes")),
              ("Boolean intersection", "booleanintersection"),
-             ("Boolean split", "booleansplit")],
-            [("Join", "join"), ("Explode", "explode")],
+             ("Boolean split", "booleansplit")]),
+            ("join", "Join & Explode", [("Join", "join"), ("Explode", "explode")]),
+            ("dimension", "Dimension", [("Dimension", "dim"),
+                                        ("Level mark", "level")]),
         ]
+        self._tool_categories = [(key, title) for key, title, _ in categories]
+        self._tool_category_icons = [tools[0][1] for _, _, tools in categories]
+        hidden = set(self.cfg.get("toolbar", "hidden", default=[]) or [])
         # One widget rather than thirty-two actions: a toolbar hides the
         # actions it has no room for behind a chevron, where the palette
         # sizes the tools to the height it has and keeps them all in sight.
-        bar.addWidget(tool_strip(groups, self.run_command, bar))
+        self._tool_strip = tool_strip(
+            [tools for _, _, tools in categories], self.run_command, bar,
+            hidden=[i for i, (key, _, _) in enumerate(categories)
+                    if key in hidden])
+        bar.addWidget(self._tool_strip)
+        bar.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        bar.customContextMenuRequested.connect(
+            lambda pos: self._show_toolbar_categories(bar.mapToGlobal(pos)))
         # below the strip, which takes all the height it is given, so Wyrm
         # sits at the very bottom however tall the window is
         bar.addWidget(wyrm_button(lambda: self.run_command("wyrm"), bar))
         self.addToolBar(Qt.ToolBarArea.LeftToolBarArea, bar)
         self._tools_toolbar = bar
+
+    def _toolbar_category_shown(self, key: str) -> bool:
+        index = [k for k, _ in self._tool_categories].index(key)
+        return not self._tool_strip.widget().group_hidden(index)
+
+    def _set_toolbar_category_shown(self, key: str, shown: bool) -> None:
+        index = [k for k, _ in self._tool_categories].index(key)
+        self._tool_strip.set_group_hidden(index, not shown)
+        hidden = [k for i, (k, _) in enumerate(self._tool_categories)
+                  if self._tool_strip.widget().group_hidden(i)]
+        self.cfg.set("toolbar", "hidden", hidden)
+
+    def _show_toolbar_categories(self, at=None):
+        from .ui.toolbar_categories import ToolbarCategories
+        old = getattr(self, "_toolbar_categories_card", None)
+        if old is not None:
+            try:
+                old.close()
+            except RuntimeError:
+                pass
+        card = ToolbarCategories(
+            self,
+            [(key, title, icon) for (key, title), icon
+             in zip(self._tool_categories, self._tool_category_icons)],
+            self._toolbar_category_shown, self._set_toolbar_category_shown,
+            at=at)
+        self._toolbar_categories_card = card
+        card.show()
+        return card
 
     def menuBar(self):
         return self._title_bar.menu_bar

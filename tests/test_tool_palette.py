@@ -167,7 +167,8 @@ def test_the_tools_start_a_little_below_the_top(_qapp):
             QApplication.processEvents()
         bar = win.findChild(QToolBar, "toolPalette")
         palette = bar.findChild(ToolPalette)
-        items = palette.findChildren(QToolButton) + palette.rules()
+        items = [w for w in palette.findChildren(QToolButton) + palette.rules()
+                 if w.isVisibleTo(palette)]
         top = min(w.mapToGlobal(QPoint(0, 0)).y() for w in items)
         assert top - palette.mapToGlobal(QPoint(0, 0)).y() == TOP_GAP + MARGIN
     finally:

@@ -33,7 +33,7 @@ TOP_GAP = PITCH        # how far below the top the tools start
 class ToolPalette(QWidget):
     """Every tool button, stacked in one column at one size."""
 
-    def __init__(self, groups, invoke, parent=None):
+    def __init__(self, groups, invoke, parent=None, hidden=()):
         super().__init__(parent)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Minimum)
         # An empty column's worth, so that the size hint is answerable from
@@ -51,6 +51,7 @@ class ToolPalette(QWidget):
         # (the rule above it or None, its buttons): a column breaks
         # between groups, never inside one that fits
         self._groups: list[tuple[QFrame | None, list[QToolButton]]] = []
+        self._hidden: set[int] = set(hidden)
         for index, group in enumerate(groups):
             rule = None
             if index:
@@ -66,6 +67,9 @@ class ToolPalette(QWidget):
                 self._items.append((button, False))
                 members.append(button)
             self._groups.append((rule, members))
+        for index in self._hidden:
+            for button in self._groups[index][1]:
+                button.hide()
         self.reflow()
 
     def _button(self, label, command, invoke, alt=None) -> QToolButton:
@@ -97,6 +101,22 @@ class ToolPalette(QWidget):
     def rules(self) -> list[QFrame]:
         return list(self._rules)
 
+    def group_hidden(self, index: int) -> bool:
+        return index in self._hidden
+
+    def set_group_hidden(self, index: int, hidden: bool) -> None:
+        """Take a whole group off the strip, or put it back where it was."""
+        if hidden == (index in self._hidden):
+            return
+        if hidden:
+            self._hidden.add(index)
+        else:
+            self._hidden.discard(index)
+        for button in self._groups[index][1]:
+            button.setVisible(not hidden)
+        self.reflow()
+        self.updateGeometry()
+
     def set_lead(self, lead: int) -> None:
         """Start the column this far down."""
         if lead != self._lead:
@@ -114,8 +134,10 @@ class ToolPalette(QWidget):
 
     def natural_height(self) -> int:
         """The height of every tool in the one column."""
-        rules = len(self._rules)
-        tools = len(self._items) - rules
+        shown = [members for index, (_rule, members) in enumerate(self._groups)
+                 if index not in self._hidden and members]
+        rules = max(0, len(shown) - 1)
+        tools = sum(len(members) for members in shown)
         return MARGIN + tools * PITCH + rules * RULE - GAP + MARGIN
 
     def reflow(self) -> None:
@@ -137,9 +159,11 @@ class ToolPalette(QWidget):
             column += 1
             x, y = MARGIN + column * PITCH, MARGIN
 
-        for rule, members in self._groups:
+        for index, (rule, members) in enumerate(self._groups):
             if rule is not None:
                 rule.hide()
+            if index in self._hidden:
+                continue
             whole = len(members) * PITCH
             if y > MARGIN and not fits(RULE + whole):
                 next_column()                # the group goes whole
@@ -201,6 +225,11 @@ class _Strip(QScrollArea):
         super().resizeEvent(event)
         self.place_tools()
 
+    def set_group_hidden(self, index: int, hidden: bool) -> None:
+        self.widget().set_group_hidden(index, hidden)
+        self.place_tools()
+        self.updateGeometry()
+
 
 def wyrm_button(invoke, parent=None) -> QWidget:
     """Wyrm's logo, at the foot of the strip, sized like every tool."""
@@ -218,7 +247,7 @@ def wyrm_button(invoke, parent=None) -> QWidget:
     return host
 
 
-def tool_strip(groups, invoke, parent=None) -> QScrollArea:
+def tool_strip(groups, invoke, parent=None, hidden=()) -> QScrollArea:
     """The palette, in as many columns as the height needs. With room to
     spare the tools start TOP_GAP below the top of the strip."""
     area = _Strip(parent)
@@ -226,7 +255,7 @@ def tool_strip(groups, invoke, parent=None) -> QScrollArea:
     area.setFrameShape(QFrame.Shape.NoFrame)
     area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-    area.setWidget(ToolPalette(groups, invoke))
+    area.setWidget(ToolPalette(groups, invoke, hidden=hidden))
     area.setWidgetResizable(True)
     # Expanding, or the toolbar hands the strip its height hint and the
     # tools scroll in a window with room to spare.

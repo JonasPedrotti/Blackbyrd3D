@@ -638,6 +638,17 @@ def _distance(p):
     _dot(p, 18, 16, r=2.0)
 
 
+def _dim(p):
+    """A dimension line run past its ends, each end struck with an
+    architect's slash."""
+    p.drawLine(QPointF(1.5, 11), QPointF(20.5, 11))
+    p.save()
+    p.setPen(QPen(_ACCENT, 1.9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    for x in (6, 16):
+        p.drawLine(QPointF(x - 2.6, 16), QPointF(x + 2.6, 6))
+    p.restore()
+
+
 def _list_item(p):
     # three rows of a list, the middle one the item taken
     for y in (6, 11, 16):
@@ -1108,7 +1119,7 @@ _DRAWERS = {
     "zoomextents": _zoomextents, "zoomselected": _zoomselected,
     "hide": _hide, "isolate": _isolate, "lock": _lock,
     "lockother": _lockother,
-    "mesh": _mesh, "vector": _vector, "distance": _distance,
+    "mesh": _mesh, "vector": _vector, "distance": _distance, "dim": _dim,
     "wyrm": _wyrm, "listitem": _list_item,
     "listremove": _list_remove, "toggle": _toggle, "pipeline": _pipeline,
     "panel": _panel, "delaunay": _delaunay, "addition": _addition,

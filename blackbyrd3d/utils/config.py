@@ -130,6 +130,11 @@ DEFAULTS = {
         "ui_scale": 1.0,
         "interface_font": "",
     },
+    # Tool strip categories left off it, by key; a right-click on the
+    # strip changes them
+    "toolbar": {
+        "hidden": ["dimension"],
+    },
     # Window geometry, dock state and view layout from the last session,
     # written on close — see MainWindow._remember_window.
     "window": {
