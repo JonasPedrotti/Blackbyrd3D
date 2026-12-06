@@ -25,7 +25,13 @@ def _suggestions(dialog, table, typed):
     QApplication.processEvents()
     completer = editor.completer()
     model = completer.completionModel()
-    return [model.index(r, 0).data() for r in range(model.rowCount())]
+    found = [model.index(r, 0).data() for r in range(model.rowCount())]
+    # an open popup outliving its window can take the worker down with it
+    completer.popup().hide()
+    table.setFocus()
+    dialog.close()
+    QApplication.processEvents()
+    return found
 
 
 @pytest.mark.parametrize("table", ["alias_table", "key_table", "chord_table"])

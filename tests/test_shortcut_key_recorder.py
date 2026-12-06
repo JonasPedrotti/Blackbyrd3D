@@ -45,3 +45,4 @@ def test_leaving_the_recorder_without_a_key_keeps_the_binding(open_window):
     QTest.keyClick(recorder, Qt.Key.Key_Escape)
     QApplication.processEvents()
     assert dialog.key_table.item(row, 0).text() == "Ctrl+G"
+    dialog.close()
