@@ -1,4 +1,4 @@
-"""Concatenate, and Text Tag: lettering placed in the model."""
+"""Concatenate, Text Tag and Level: lettering placed in the model."""
 
 from __future__ import annotations
 
@@ -69,3 +69,43 @@ COMPONENTS["text_tag"] = Component(
     icon="texttag", solve=_text_tag,
     description="Text lying flat at P, H tall, reading along D: a label "
                 "on a plan, such as a contour's height")
+
+
+def _level(P, R, H, S, D, Side, units):
+    from ...level import LevelShape
+    if H <= 0:
+        raise WyrmError("Size must be more than 0")
+    along = np.array([*D.components[:2], 0.0], float)
+    if np.linalg.norm(along) < 1e-12:
+        along = np.array([1.0, 0.0, 0.0])
+    kind = "side" if Side else "plan"
+    return LevelShape(coordinates(P), tuple(along), (0.0, 0.0, 1.0),
+                      kind=kind, text_height=float(H),
+                      reference=float(R), suffix=as_text(S),
+                      model_units=units)
+
+
+COMPONENTS["level"] = Component(
+    "level", "Level", "Text",
+    inputs=(Port("P", "point", label="Point",
+                 description="The point whose height it writes"),
+            Port("R", "number", 0.0, label="Reference",
+                 description="The height that reads ±0, in model units"),
+            Port("H", "number", 1.0, label="Size",
+                 description="How tall its figures are; the symbol grows "
+                             "with them"),
+            Port("S", "any", "", label="Suffix",
+                 description="Written after the height, such as OKFF"),
+            Port("D", "vector", Vector((0.0, 0.0, 0.0), (1.0, 0.0, 0.0)),
+                 label="Direction",
+                 description="Which way its text reads, along X unless set"),
+            Port("Side", "boolean", False, label="Side",
+                 description="False for a plan mark, a quartered circle on "
+                             "the floor; True for a side mark, a triangle "
+                             "under a line standing upright along D")),
+    outputs=(Port("L", "geometry", label="Level",
+                  description="The level mark, cast into the model as one "
+                              "that keeps its height up to date"),),
+    icon="level", solve=_level, model_units=True,
+    description="A level mark (Kote) at P writing its height above R in "
+                "metres, as the Level command draws it")

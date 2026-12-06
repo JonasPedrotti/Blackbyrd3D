@@ -4,9 +4,11 @@ or section as a triangle standing on its point under a line."""
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import struct
+import threading
 
 import numpy as np
 from OCP.TopoDS import TopoDS_Compound
@@ -179,112 +181,117 @@ class LevelShape(TopoDS_Compound):
         return np.asarray(self._point), u, np.cross(n, u), n
 
     def _build(self):
-        from .text import text_curves
+        """The mark's lines, letters and fills, each letter and the symbol
+        put in place from one shared copy, so a thousand marks build and
+        draw about as fast as the ten digits they are written with."""
         origin, u, v, n = self.frame()
+        place = np.eye(4)
+        place[:3, 0], place[:3, 1], place[:3, 2] = u, v, n
+        place[:3, 3] = origin
         h = float(self._style["text_height"])
+        font = self._style["font_family"]
         gap = h * 0.4
 
         def world(x, y):
             return tuple(origin + u * x + v * y)
 
-        lines, faces, lettering = [], [], []
+        lines, segments, letters, fills = [], [], [], []
         self._texts = []
+        self._pieces = []          # (shared part's key, where it is put)
 
         def line(p, q):
             if math.dist(p, q) > 1e-12:
-                lines.append(geometry.make_line(world(*p), world(*q)))
-
-        def fill(outline):
-            try:
-                faces.extend(geometry.planar_regions([outline]))
-            except Exception:                              # noqa: BLE001
-                pass
+                a, b = world(*p), world(*q)
+                lines.append(geometry.make_line(a, b))
+                segments.append((a, b))
 
         def write(text, x, y, below=False):
             """`text` starting at x, its baseline at y, or its top at y
             when it hangs below. Its right end."""
-            if not text.strip():
+            laid = _layout(text, h, font) if text.strip() else None
+            if laid is None:
                 return x
-            curves = text_curves(text, h, self._style["font_family"])
-            if not curves:
-                return x
-            letters = geometry.make_compound(curves)
-            (x0, y0, _), (x1, y1, _) = geometry.bbox(letters)
-            place = np.eye(4)
-            place[:3, 0] = u
-            place[:3, 1] = v
-            place[:3, 2] = n
-            place[:3, 3] = world(x - min(0.0, x0), y - (y1 if below else 0.0))
-            lettering.append(geometry.apply_matrix(letters, place))
-            self._texts.append((text, place))
+            glyphs, (x0, _y0, x1, y1) = laid
+            at = place @ _shift(x - min(0.0, x0), y - (y1 if below else 0.0))
+            for char, offset in glyphs:
+                outlines, faces, _box = _glyph(char, h, font)
+                m = at @ _shift(offset, 0.0)
+                letters.append(_moved(outlines, m))
+                fills.extend(_moved(face, m) for face in faces)
+                self._pieces.append((("glyph", char, h, font), m))
+            self._texts.append((text, at))
             return x + (x1 - min(0.0, x0))
 
         second = self._style["second_line"]
         size = self.symbol_extent
-        if self._style["kind"] == "plan":
+        kind, symbol = self._style["kind"], self.symbol
+        if kind == "plan":
             r = size
-            reach = 1.4 * r
             start = r + 2 * gap
             end = max(write(self.label, start, gap),
                       write(second, start, -gap, below=True))
-            line((-reach, 0.0), (max(end, start) + gap, 0.0))
-            line((0.0, -reach), (0.0, reach))
-            lines.append(geometry.make_circle(world(0.0, 0.0), r,
-                                              normal=tuple(n)))
-            if self.symbol == "quarters":
-                for a in (math.pi / 2, 3 * math.pi / 2):
-                    fill(_sector(world, r, a))
+            line((-1.4 * r, 0.0), (max(end, start) + gap, 0.0))
         else:
             t = size
             w = t / math.sqrt(3)
-            tip, left, right = (0.0, 0.0), (-w, t), (w, t)
-            top = (0.0, t)
-            outline = geometry.make_polyline(
-                [world(*tip), world(*left), world(*right)], closed=True)
-            lines.append(outline)
-            symbol = self.symbol
-            if symbol == "filled":
-                fill(outline)
-            elif symbol == "half":
-                fill(geometry.make_polyline(
-                    [world(*tip), world(*top), world(*right)], closed=True))
             start = w + gap
             end = max(write(self.label, start, t + gap),
                       write(second, start, t - gap, below=True))
-            line(left, (max(end, start) + gap, t))
+            line((-w, t), (max(end, start) + gap, t))
+        outline, faces = _symbol(kind, symbol, size)
+        symbol_lines = _moved(outline, place)
+        self._symbol_fill = [_moved(face, place) for face in faces]
+        self._pieces.append((("symbol", kind, symbol, size), place))
+        self._segments = segments
 
-        self._linework = geometry.make_compound(lines)
-        self._symbol_fill = faces
-        self._lettering = (geometry.make_compound(lettering)
-                           if lettering else None)
-        return geometry.make_compound(lines + lettering)
+        self._linework = geometry.make_compound(lines + [symbol_lines])
+        self._lettering = geometry.make_compound(letters) if letters else None
+        filled = self._symbol_fill + fills
+        self._fill = geometry.make_compound(filled) if filled else None
+        return geometry.make_compound(lines + [symbol_lines] + letters)
 
     def drawn(self):
         """What a view draws: the lines, the symbol's filled parts and the
         figures filled as editable text is."""
-        fill = self.fill()
-        if fill is None:
+        if self._fill is None:
             return self
-        return geometry.make_compound([self._linework, fill])
+        return geometry.make_compound([self._linework, self._fill])
 
     def fill(self):
         """The filled parts of its symbol and its figures as planar faces,
         counters left open. None when there is nothing to fill."""
-        if not hasattr(self, "_fill"):
-            faces = list(self._symbol_fill)
-            if self._lettering is not None:
-                from . import occ
-                wires = []
-                explorer = occ.TopExp_Explorer(self._lettering, occ.WIRE)
-                while explorer.More():
-                    wires.append(geometry.copy_shape(explorer.Current()))
-                    explorer.Next()
-                try:
-                    faces += geometry.planar_regions(wires)
-                except Exception:                          # noqa: BLE001
-                    pass
-            self._fill = geometry.make_compound(faces) if faces else None
         return self._fill
+
+    def display_mesh(self):
+        """What a view draws, put together from the meshes of its shared
+        letters and symbol rather than meshed afresh."""
+        from .tessellate import _CURVATURE, DisplayMesh
+        verts, normals, tris, segs = [], [], [], []
+        count = 0
+        for key, m in self._pieces:
+            pv, pn, pt, ps = _part_mesh(key)
+            turn, at = m[:3, :3], m[:3, 3]
+            if len(pt):
+                verts.append(pv @ turn.T + at)
+                normals.append(pn @ turn.T)
+                tris.append(pt + count)
+                count += len(pv)
+            if len(ps):
+                segs.append(ps @ turn.T + at)
+        if self._segments:
+            segs.append(np.asarray(self._segments, float))
+        segments = np.concatenate(segs) if segs else np.zeros((0, 2, 3))
+        mesh = DisplayMesh()
+        mesh.place(vertices=np.concatenate(verts) if verts else None,
+                   edge_segments=segments)
+        if verts:
+            mesh.normals = np.concatenate(normals).astype(np.float32)
+            mesh.triangles = np.concatenate(tris).astype(np.uint32)
+            mesh.curvature = np.zeros(count, np.float32)
+            mesh.has_curvature = _CURVATURE
+            mesh.face_of_triangle = np.zeros(len(mesh.triangles), np.int32)
+        mesh.edge_of_segment = np.arange(len(segments), dtype=np.int32)
+        return mesh
 
     # --- editing ------------------------------------------------------------
 
@@ -397,6 +404,131 @@ def _children(compound):
             out.append(part)
         it.Next()
     return out
+
+
+def _shift(x, y):
+    m = np.eye(4)
+    m[0, 3], m[1, 3] = x, y
+    return m
+
+
+def _moved(shape, matrix):
+    """`shape` put where `matrix` says, sharing its geometry."""
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.gp import gp_Trsf
+    m = matrix
+    trsf = gp_Trsf()
+    trsf.SetValues(m[0, 0], m[0, 1], m[0, 2], m[0, 3],
+                   m[1, 0], m[1, 1], m[1, 2], m[1, 3],
+                   m[2, 0], m[2, 1], m[2, 2], m[2, 3])
+    return shape.Moved(TopLoc_Location(trsf))
+
+
+@functools.lru_cache(maxsize=4096)
+def _glyph(char, height, font):
+    """One letter on the origin, its baseline on x: (outlines, filled
+    faces, (x0, y0, x1, y1)), or None for one without outlines."""
+    from .text import text_curves
+    try:
+        curves = text_curves(char, height, font)
+    except geometry.GeometryError:
+        return None
+    outlines = geometry.make_compound(curves)
+    try:
+        faces = tuple(geometry.planar_regions(curves))
+    except Exception:                                      # noqa: BLE001
+        faces = ()
+    (x0, y0, _), (x1, y1, _) = geometry.bbox(outlines)
+    return outlines, faces, (x0, y0, x1, y1)
+
+
+@functools.lru_cache(maxsize=4096)
+def _layout(text, height, font):
+    """Where each letter of a line of `text` starts, as the font sets
+    it, and the box round all of them; None when none has outlines."""
+    from .text import cap_height_ratio, text_advance
+    scale = height / cap_height_ratio(font)
+    glyphs, box = [], None
+    for i, char in enumerate(text):
+        glyph = _glyph(char, height, font)
+        if glyph is None:
+            continue
+        offset = text_advance(text[:i], font) * scale
+        glyphs.append((char, offset))
+        x0, y0, x1, y1 = glyph[2]
+        here = (x0 + offset, y0, x1 + offset, y1)
+        box = here if box is None else (
+            min(box[0], here[0]), min(box[1], here[1]),
+            max(box[2], here[2]), max(box[3], here[3]))
+    return (tuple(glyphs), box) if glyphs else None
+
+
+@functools.lru_cache(maxsize=256)
+def _symbol(kind, symbol, size):
+    """A mark's symbol on the origin, the line its text stands on left
+    out: (its lines as one compound, its filled faces)."""
+    def world(x, y):
+        return (x, y, 0.0)
+
+    lines, faces = [], []
+
+    def fill(outline):
+        try:
+            faces.extend(geometry.planar_regions([outline]))
+        except Exception:                                  # noqa: BLE001
+            pass
+
+    if kind == "plan":
+        r = size
+        lines.append(geometry.make_line((0.0, -1.4 * r, 0.0),
+                                        (0.0, 1.4 * r, 0.0)))
+        lines.append(geometry.make_circle((0.0, 0.0, 0.0), r,
+                                          normal=(0.0, 0.0, 1.0)))
+        if symbol == "quarters":
+            for a in (math.pi / 2, 3 * math.pi / 2):
+                fill(_sector(world, r, a))
+    else:
+        t = size
+        w = t / math.sqrt(3)
+        outline = geometry.make_polyline(
+            [(0.0, 0.0, 0.0), (-w, t, 0.0), (w, t, 0.0)], closed=True)
+        lines.append(outline)
+        if symbol == "filled":
+            fill(outline)
+        elif symbol == "half":
+            fill(geometry.make_polyline(
+                [(0.0, 0.0, 0.0), (0.0, t, 0.0), (w, t, 0.0)], closed=True))
+    return geometry.make_compound(lines), tuple(faces)
+
+
+_PART_LOCK = threading.Lock()
+
+
+@functools.lru_cache(maxsize=4096)
+def _part_mesh(key):
+    """A shared letter's or symbol's (vertices, normals, triangles,
+    segments), meshed once on its own origin. Its fills are drawn without
+    their outlines, as a hatch is; a letter with no fill shows its
+    outlines instead."""
+    from .tessellate import tessellate
+    with _PART_LOCK:
+        if key[0] == "glyph":
+            outlines, faces, _box = _glyph(*key[1:])
+            lines = None if faces else outlines
+        else:
+            lines, faces = _symbol(*key[1:])
+        empty = np.zeros((0, 3))
+        verts, normals, tris = empty, empty, np.zeros((0, 3), np.int64)
+        if faces:
+            filled = tessellate(geometry.make_compound(list(faces)))
+            verts = np.asarray(filled.vertices, float)
+            normals = np.asarray(filled.normals, float)
+            tris = np.asarray(filled.triangles, np.int64)
+        segs = np.zeros((0, 2, 3))
+        if lines is not None:
+            segs = np.asarray(tessellate(lines).edge_segments,
+                              float).reshape(-1, 2, 3)
+        return verts, normals, tris, segs
 
 
 def _sector(world, r, start):
