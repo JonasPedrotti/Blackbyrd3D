@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.1
 
 - **Right-click on a tool stays on the tool.** Only a right-click beside
   the tools opens the toolbar categories now.
