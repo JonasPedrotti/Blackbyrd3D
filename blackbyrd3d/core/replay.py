@@ -19,6 +19,7 @@ import json
 from . import geometry
 from .cplane import CPlane
 from .history import History
+from .journal import fingerprint_size
 from .scene import Scene
 from .selection import SelectionManager
 
@@ -265,9 +266,7 @@ class Replayer:
                     f"{r['id']}: kind {r['kind']} became {obj.kind}")
                 continue
             try:
-                size = (geometry.volume(obj.shape) if obj.kind == "solid"
-                        else geometry.curve_length(obj.shape)
-                        if obj.kind == "curve" else 0.0)
+                size = fingerprint_size(obj.shape, obj.kind)
             except Exception:                              # noqa: BLE001
                 size = 0.0
             if abs(size - r["size"]) > _TOL * max(1.0, abs(r["size"])):

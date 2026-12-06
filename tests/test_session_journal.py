@@ -395,6 +395,36 @@ def test_the_fingerprint_confirms_a_faithful_replay(rig):
     assert r.fingerprints_checked == 1
 
 
+def test_a_fingerprint_measures_an_unchanged_object_once(rig, monkeypatch):
+    """Saving and closing both fingerprint the drawing, and a filleted
+    part took seconds to measure, so an object kept as it was is not
+    measured again; one that changed is."""
+    import blackbyrd3d.core.journal as journal_mod
+    scene, sel, hist, ctx, proc, journal = rig
+    proc.run("box 0,0,0 10,10,0 10")
+    proc.run("sphere 20,0,0 5")
+    measured = []
+    real = journal_mod.fingerprint_size
+
+    def counting(shape, kind):
+        measured.append(kind)
+        return real(shape, kind)
+
+    monkeypatch.setattr(journal_mod, "fingerprint_size", counting)
+    journal.write_fingerprint()
+    assert len(measured) == 2
+    journal.write_fingerprint()
+    assert len(measured) == 2
+    box = scene.all()[0]
+    scene.replace_shape(box.id, g.make_box((0, 0, 0), 5, 5, 5))
+    journal.write_fingerprint()
+    assert len(measured) == 3
+    events = _events_open(journal)
+    sizes = [e["objects"][0]["size"] for e in events if e["ev"] == "fp"]
+    assert sizes[0] == sizes[1] == pytest.approx(1000.0)
+    assert sizes[2] == pytest.approx(125.0)
+
+
 def test_the_fingerprint_catches_a_divergence(rig):
     scene, sel, hist, ctx, proc, journal = rig
     proc.run("box 0,0,0 10,10,0 10")
