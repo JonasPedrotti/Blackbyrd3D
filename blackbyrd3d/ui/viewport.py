@@ -1424,6 +1424,10 @@ class _MeshBuffers:
             self.iso_thick_count = len(idx)
 
     def _upload(self, target, data) -> int:
+        # An index buffer binds into whatever vertex array is bound: left
+        # bound by the grid's last draw, the Y axis took a batch's indices,
+        # and drew from address 0 once that batch was retired.
+        GL.glBindVertexArray(0)
         buf = GL.glGenBuffers(1)
         self._buffers.append(buf)
         self.nbytes += data.nbytes

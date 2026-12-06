@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **No more crash while orbiting.** Turning the view with the right
+  mouse button could crash the app in the grid's Y axis.
+
 ## 0.11.0
 
 - **A crash loses nothing.** After a crash or a forced quit, the next start
