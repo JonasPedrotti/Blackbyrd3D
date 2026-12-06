@@ -399,13 +399,24 @@ def parse_rhino_aliases(text: str) -> tuple[dict, list[str]]:
     return aliases, unmapped
 
 
+def tidy_macro(macro: str) -> str:
+    """'! _Move _Vertical' -> 'move vertical'.
+
+    Rhino's leading ! (cancel what runs) and the _ before each word
+    (English name) change nothing here, so a binding reads without them.
+    Everything else, a '-5' answer included, stays as written.
+    """
+    tokens = macro.strip().removeprefix("!").split()
+    return " ".join(tok.removeprefix("_").lower() for tok in tokens)
+
+
 def parse_shortcuts(text: str) -> dict:
     """Parse shortcut definitions: JSON, or lines 'F5 zoomextents' /
     'ctrl+shift+b=box'."""
     text = text.strip()
     if text.startswith("{"):
         data = json.loads(text)
-        return {str(k): str(v) for k, v in data.items()}
+        return {str(k): tidy_macro(str(v)) for k, v in data.items()}
     out = {}
     for raw in text.splitlines():
         line = raw.strip()
@@ -418,7 +429,7 @@ def parse_shortcuts(text: str) -> dict:
             if len(parts) != 2:
                 continue
             key, cmd = parts
-        out[key.strip()] = cmd.strip().lower()
+        out[key.strip()] = tidy_macro(cmd)
     return out
 
 

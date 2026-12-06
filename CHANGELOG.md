@@ -8,6 +8,9 @@
   tip and points at the feature. Turn them off with No more tips, bring
   them back under Help > Tips. Tools also has Shortcuts and Aliases
   entries now.
+- **Easier shortcuts and aliases.** Set a shortcut by pressing the keys,
+  command cells suggest matching commands, Rhino macros read plainly and
+  Settings got the popup look.
 
 ## 0.12.0
 
