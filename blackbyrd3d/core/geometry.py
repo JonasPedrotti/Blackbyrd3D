@@ -6243,6 +6243,21 @@ def free_boundaries(shape) -> list:
     return wires
 
 
+def faces_border(shape, indices) -> list:
+    """Outer border wires of a set of faces of ``shape``, as if they were
+    cut out on their own: edges shared between two picked faces drop out."""
+    from OCP.BRep import BRep_Builder
+    from OCP.TopoDS import TopoDS_Shell
+    faces = faces_of(shape)
+    builder = BRep_Builder()
+    shell = TopoDS_Shell()
+    builder.MakeShell(shell)
+    for i in sorted(set(indices)):
+        if 0 <= i < len(faces):
+            builder.Add(shell, faces[i])
+    return free_boundaries(shell)
+
+
 def naked_edges(shape) -> list:
     """Edges that border only one face: the open seams of a surface or
     polysurface. A closed solid has none."""

@@ -332,7 +332,21 @@ def cmd_edgesrf(ctx):
 @command("dupborder")
 def cmd_dupborder(ctx):
     """Copy the open borders of surfaces, or the boundary of hatches, as
-    curves."""
+    curves. Faces Ctrl+Shift-picked beforehand give back the border around
+    them."""
+    held = {oid: idxs for oid, idxs in ctx.held_parts().get("face", {}).items()
+            if ctx.scene.get(oid).kind in ("surface", "solid")}
+    if held:
+        made = []
+        for oid, idxs in held.items():
+            obj = ctx.scene.get(oid)
+            for w in g.faces_border(obj.shape, idxs):
+                made.append(ctx.scene.add(w, layer_id=obj.layer_id))
+        ctx.selection.set_subobjects([])
+        ctx.select_result(made)
+        ctx.echo(f"Duplicated {len(made)} border curve(s).")
+        yield from ()
+        return
     objs = yield SelectReq("Select surfaces, polysurfaces or hatches",
                            kinds=("surface", "solid", "hatch"))
     made = []
@@ -345,6 +359,7 @@ def cmd_dupborder(ctx):
         for w in borders:
             made.append(ctx.scene.add(w, layer_id=o.layer_id))
     if made:
+        ctx.select_result(made)
         ctx.echo(f"Duplicated {len(made)} border curve(s).")
     else:
         ctx.echo("No naked borders found (solids have none).")
