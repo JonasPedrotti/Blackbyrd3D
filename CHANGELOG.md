@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.0
 
 - **Shift snaps to 45°.** Holding Shift while picking points now also
   locks to the diagonals, not only to the axes.
