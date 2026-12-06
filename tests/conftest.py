@@ -174,3 +174,20 @@ class StubViewport:
     def active_cplane(self):
         """No detail is ever entered here, so it is the world plane."""
         return self.cplane
+
+
+def pytest_collection_modifyitems(config, items):
+    """CI splits the suite across parallel jobs: TEST_SHARD of TEST_SHARDS
+    keeps every n-th test file, so each job runs its own share."""
+    shards = int(os.environ.get("TEST_SHARDS", "1"))
+    if shards <= 1:
+        return
+    shard = int(os.environ["TEST_SHARD"])
+    files = sorted({item.nodeid.split("::")[0] for item in items})
+    mine = {f for i, f in enumerate(files) if i % shards == shard}
+    kept, dropped = [], []
+    for item in items:
+        (kept if item.nodeid.split("::")[0] in mine else dropped).append(item)
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+        items[:] = kept
