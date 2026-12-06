@@ -1,5 +1,7 @@
 """Editing commands: delete, join, hide/show, selection, undo/redo, layers."""
 
+import math
+
 from ..core import geometry as g
 from .base import (
     UNDO_POINT, NumberReq, OptionReq, PointReq, SelectReq, TextReq, command)
@@ -278,20 +280,82 @@ def cmd_join(ctx):
                  f"polysurfaces.")
 
 
+# Remembered while the program runs, as Rhino remembers it: a distance
+# typed once is what the next offset opens on. None until one is typed,
+# and until then the cursor says how far as well as which side.
+_OFFSET_STICKY = {"Distance": None, "ThroughPoint": "No"}
+
+
 @command("offset")
 def cmd_offset(ctx):
-    """Offset a curve to one side, by dragging or typing a distance."""
+    """Offset a curve to the side the cursor is on, by a typed distance
+    or through the clicked point. A typed distance is previewed while it
+    is typed and kept as the Distance option until the program restarts;
+    ThroughPoint=Yes ignores it and offsets through the click instead.
+
+    The guide runs from the nearest point of the curve to the cursor.
+    """
     objs = yield SelectReq("Select curve to offset", kinds=("curve",),
                            max_count=1)
     from . import dragging
-    from .base import PointReq
     shape = objs[0].shape
     mid = dragging.curve_middle(shape)
     out = dragging.offset_direction(shape, tuple(ctx.cplane.normal))
-    read = dragging.signed_along(mid, out)
+    lo, hi = g.bbox(shape)
+    eps = max(math.dist(lo, hi) * 1e-4, 1e-6)
+    try:
+        plus, minus = g.offset_curve(shape, eps), g.offset_curve(shape, -eps)
+    except g.GeometryError:
+        plus = minus = None
+    # a point a typed number became -> (its foot on the curve, signed distance)
+    typed = {}
+
+    def _foot(p):
+        try:
+            return g.closest_point_on(shape, p)
+        except g.GeometryError:
+            return mid
+
+    def _side(p):
+        """+1 where a positive offset goes, -1 on the other side."""
+        if plus is not None:
+            try:
+                return (1.0 if g.distance_point_to_shape(plus, p)
+                        <= g.distance_point_to_shape(minus, p) else -1.0)
+            except g.GeometryError:
+                pass
+        return 1.0 if sum((a - b) * c
+                          for a, b, c in zip(p, mid, out)) >= 0 else -1.0
+
+    def _through():
+        return (_OFFSET_STICKY["Distance"] is None
+                or ctx.opt("ThroughPoint",
+                           _OFFSET_STICKY["ThroughPoint"]) == "Yes")
+
+    def _signed(p):
+        hit = typed.get(tuple(p))
+        if hit is not None:
+            return hit[1]
+        d = (math.dist(p, _foot(p)) if _through()
+             else _OFFSET_STICKY["Distance"])
+        return _side(p) * d
+
+    def _typed_point(v):
+        cur = ctx.cursor_point()
+        foot, unit, sign = mid, out, 1.0
+        if cur is not None:
+            near = _foot(cur)
+            away = tuple(a - b for a, b in zip(cur, near))
+            n = math.dist(away, (0.0, 0.0, 0.0))
+            if n > 1e-9:
+                foot, unit = near, tuple(c / n for c in away)
+                sign = _side(cur)
+        pt = tuple(f + v * u for f, u in zip(foot, unit))
+        typed[pt] = (foot, sign * v)
+        return pt
 
     def _offset_to(p):
-        v = read(p)
+        v = _signed(p)
         if abs(v) < 1e-9:
             return None
         try:
@@ -299,15 +363,30 @@ def cmd_offset(ctx):
         except g.GeometryError:
             return None
 
-    dp = yield PointReq("Offset distance (click a side, or type a number)",
-                        axis_lock=(mid, out),
-                        number_from=(mid, out), rubber_from=mid,
-                        preview_fn=_offset_to)
-    dist = read(dp)
-    if abs(dist) < 1e-9:
-        ctx.echo("Zero offset — nothing created.")
+    def _guide(p):
+        hit = typed.get(tuple(p))
+        return [[hit[0] if hit is not None else _foot(p), p]]
+
+    dist = _OFFSET_STICKY["Distance"]
+    choices = None
+    if dist is not None:
+        cur = _OFFSET_STICKY["ThroughPoint"]
+        choices = {"Distance": [f"{dist:g}"],
+                   "ThroughPoint": [cur, "No" if cur == "Yes" else "Yes"]}
+    dp = yield PointReq("Side to offset (click a side, or type a distance)",
+                        number_from=_typed_point, choices=choices,
+                        preview_fn=_offset_to, guide_fn=_guide)
+    if dist is not None:
+        _OFFSET_STICKY["ThroughPoint"] = ctx.opt(
+            "ThroughPoint", _OFFSET_STICKY["ThroughPoint"])
+    hit = typed.get(tuple(dp))
+    value = _signed(dp)
+    if hit is not None and abs(value) > 1e-9:
+        _OFFSET_STICKY["Distance"] = abs(value)
+    if abs(value) < 1e-9:
+        ctx.echo("Zero offset, nothing created.")
         return
-    new_shape = g.offset_curve(shape, dist)
+    new_shape = g.offset_curve(shape, value)
     obj = ctx.scene.add(new_shape, layer_id=objs[0].layer_id)
     ctx.echo(f"Offset -> {obj.name}.")
 

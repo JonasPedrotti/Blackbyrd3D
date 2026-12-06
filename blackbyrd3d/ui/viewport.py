@@ -6505,6 +6505,12 @@ class Viewport(QOpenGLWidget):
         self._update_cursor()
         self.update()
 
+    def cursor_world(self):
+        """The world point under the cursor, or None before it has moved."""
+        if self._last_mouse is None:
+            return None
+        return self.world_point_at(self._last_mouse.x(), self._last_mouse.y())
+
     def world_point_at(self, px: float, py: float):
         """Point for the pixel: object snap if near one, else CPlane (z=0).
 
