@@ -1472,6 +1472,10 @@ class MainWindow(QMainWindow):
         self._action(m_tools, "Script Editor", "Ctrl+`",
                      self._toggle_console)
         self._action(m_tools, "Settings...", "Ctrl+,", self._show_settings)
+        self._action(m_tools, "Shortcuts...", None,
+                     lambda: self._show_settings("Shortcuts"))
+        self._action(m_tools, "Aliases...", None,
+                     lambda: self._show_settings("Aliases"))
 
         self._plugins_menu = mb.addMenu("&Plugins")
         self._action(self._plugins_menu, "Plugin folder...", None,
@@ -1482,6 +1486,7 @@ class MainWindow(QMainWindow):
         self._action(m_help, "Commands", None, self._show_commands)
         self._action(m_help, "Command Reference", None, self.show_help_browser)
         self._action(m_help, "What's New", None, self.show_whats_new)
+        self._action(m_help, "Tips", None, self.show_tips)
         self._action(m_help, "Check for Updates…", None,
                      self._check_updates_manual)
         if sys.platform.startswith("linux") and os.environ.get("APPIMAGE"):
@@ -3811,9 +3816,12 @@ class MainWindow(QMainWindow):
     def _toggle_console(self):
         self.command_workspace.toggle_script()
 
-    def _show_settings(self):
+    def _show_settings(self, page: str | None = None):
         from .ui.settings_dialog import SettingsDialog
-        SettingsDialog(self).exec()
+        dialog = SettingsDialog(self)
+        if page:
+            dialog.show_page(page)
+        dialog.exec()
 
     def apply_user_aliases(self):
         from .commands import base as cmd_base
@@ -3883,6 +3891,12 @@ class MainWindow(QMainWindow):
         from . import __version__
         from .whats_new import due
         return due(self.cfg, __version__)
+
+    def show_tips(self):
+        """Help > Tips: Byrdie's card from the first tip, even when the
+        tips were turned off."""
+        from .ui import byrdie_tips
+        byrdie_tips.show_tips(self, 0)
 
     def show_whats_new(self):
         """Help > What's New: this version's points, or the newest there
@@ -4700,6 +4714,9 @@ def run_app(app, splash=None):
     def after_welcome():
         if file_assoc.should_offer(window.cfg):
             _offer_default_app(window)
+        from .ui import byrdie_tips
+        if byrdie_tips.should_show(window):
+            byrdie_tips.show_tips(window)
 
     # an update's points ride on the welcome screen as a band; only
     # without it do they take a card of their own

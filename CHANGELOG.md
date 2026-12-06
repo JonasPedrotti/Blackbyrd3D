@@ -4,6 +4,10 @@
 
 - **Right-click on a tool stays on the tool.** Only a right-click beside
   the tools opens the toolbar categories now.
+- **Tips from Byrdie.** At each start our mascot Byrdie shows a short
+  tip and points at the feature. Turn them off with No more tips, bring
+  them back under Help > Tips. Tools also has Shortcuts and Aliases
+  entries now.
 
 ## 0.12.0
 
