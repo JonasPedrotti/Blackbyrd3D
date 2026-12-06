@@ -18,7 +18,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
-    QVBoxLayout, QWidget,
+    QPushButton, QVBoxLayout, QWidget,
 )
 
 from . import theme
@@ -388,7 +388,7 @@ class WelcomeScreen(CardDialog):
         return band
 
     def show_update(self, version: str, current: str, installs: bool,
-                    act) -> QFrame:
+                    act, highlights: list[str] | None = None) -> QFrame:
         """A newer release found while the screen is up, as a band under
         the header instead of a popup of its own."""
         import html
@@ -397,32 +397,57 @@ class WelcomeScreen(CardDialog):
             band = QFrame()
             band.setObjectName("update")
             row = QHBoxLayout(band)
-            row.setContentsMargins(12, 8, 12, 8)
+            row.setContentsMargins(12, 8, 8, 8)
+            row.setSpacing(12)
             band.text = QLabel()
             band.text.setObjectName("newsText")
             band.text.setWordWrap(True)
             row.addWidget(band.text, 1)
-            band.link = self._action_link("", lambda: None)
-            row.addWidget(band.link, 0, Qt.AlignmentFlag.AlignVCenter)
+            band.button = QPushButton()
+            band.button.setObjectName("primaryButton")
+            band.button.setMinimumWidth(160)
+            row.addWidget(band.button, 0, Qt.AlignmentFlag.AlignVCenter)
+            band.button.clicked.connect(lambda: band.act())
             # under the hidden heading and the header
             self.column.insertWidget(2, band)
             band.show()
-        band.text.setText(
-            f"<b style='color:{theme.ACCENT}'>Blackbyrd3D "
-            f"{html.escape(version)} is available.</b> "
-            f"You have version {html.escape(current)}.")
-        label = "Update now ›" if installs else "Download ›"
-        band.link.setText(
-            f'<a style="color:{theme.ACCENT};text-decoration:none" '
-            f'href="#">{label}</a>')
-        band.link.linkActivated.disconnect()
+        band.button.setText("Update now" if installs else "Download now")
+        words = self._fitting(band, f"Blackbyrd3D {version} is available:    ",
+                              highlights or [])
+        if words:
+            band.text.setText(
+                f"<b style='color:{theme.ACCENT}'>Blackbyrd3D "
+                f"{html.escape(version)} is available:</b>"
+                + "&nbsp;" * 4 + " · ".join(f"<b style='color:#e8e8ea'>{html.escape(w)}</b>"
+                             for w in words))
+        else:
+            band.text.setText(
+                f"<b style='color:{theme.ACCENT}'>Blackbyrd3D "
+                f"{html.escape(version)} is available.</b> "
+                f"You have version {html.escape(current)}.")
 
-        def go(_u):
+        def go():
             self.accept()
             act()
-        band.link.linkActivated.connect(go)
+        band.act = go
         self._refit()
         return band
+
+    def _fitting(self, band, lead: str, words: list[str]) -> list[str]:
+        """As many of the words as keep the band to one line."""
+        font = QFont(band.text.font())
+        font.setBold(True)
+        fm = QFontMetrics(font)
+        margins = band.layout().contentsMargins()
+        room = (self.column.contentsRect().width() - margins.left()
+                - margins.right() - band.layout().spacing()
+                - band.button.sizeHint().width() - 8)
+        fit: list[str] = []
+        for w in words:
+            if fm.horizontalAdvance(lead + " · ".join(fit + [w])) > room:
+                break
+            fit.append(w)
+        return fit
 
     def _refit(self):
         self.setMinimumSize(0, 0)

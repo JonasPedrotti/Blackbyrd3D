@@ -139,8 +139,8 @@ def test_on_the_welcome_screen_the_release_is_a_band(monkeypatch, tmp_path):
         assert win._welcome.height() > before
         win._on_update_available(rel)
         assert len(win._welcome.findChildren(QFrame, "update")) == 1
-        assert "Download" in band.link.text()
-        band.link.linkActivated.emit("#")
+        assert "Download" in band.button.text()
+        band.button.click()
         assert opened == ["https://setup.exe"]
         assert not win._welcome.isVisible()
     finally:

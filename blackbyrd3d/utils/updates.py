@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import os
 
 REPO = "JonasPedrotti/Blackbyrd3D"
@@ -96,10 +97,30 @@ def _sha256_of(asset: dict | None) -> str | None:
     return None
 
 
+def highlights(body: str | None) -> list[str]:
+    """The bold leads of a release description, New before Faster before
+    Fixed."""
+    sections: dict[str, list[str]] = {}
+    current = None
+    for line in (body or "").splitlines():
+        head = re.match(r"#{2,4}\s*(\w+)", line.strip())
+        if head:
+            current = head.group(1).lower()
+            continue
+        lead = re.match(r"[-*]\s+\*\*(.+?)\*\*", line.strip())
+        if lead and current:
+            sections.setdefault(current, []).append(
+                lead.group(1).rstrip(".").strip())
+    out: list[str] = []
+    for name in ("new", "faster", "fixed"):
+        out += sections.get(name, [])
+    return out
+
+
 def parse_release(data: dict, system: str,
                   machine: str | None = None) -> dict:
     """Normalise a GitHub release payload to
-    {version, url, download, sha256, size}."""
+    {version, url, download, sha256, size, highlights}."""
     asset = _pick_asset(data.get("assets", []), system, machine)
     return {
         "version": str(data.get("tag_name", "")).lstrip("vV"),
@@ -107,6 +128,7 @@ def parse_release(data: dict, system: str,
         "download": asset.get("browser_download_url") if asset else None,
         "sha256": _sha256_of(asset),
         "size": int((asset or {}).get("size") or 0),
+        "highlights": highlights(data.get("body")),
     }
 
 

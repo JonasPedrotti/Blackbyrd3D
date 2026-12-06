@@ -3896,7 +3896,8 @@ class MainWindow(QMainWindow):
         welcome = getattr(self, "_welcome", None)
         if welcome is not None and welcome.isVisible():
             welcome.show_update(rel["version"], __version__, installs,
-                                self._download_update)
+                                self._download_update,
+                                rel.get("highlights"))
             return
         box = getattr(self, "_update_box", None)
         if box is None:
