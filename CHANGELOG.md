@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Opening, saving and closing no longer stall.** A check after each of
+  them measured every solid exactly and took seconds on detailed models;
+  it is now quick and skips what has not changed.
+- **Rhino blocks stay blocks.** Instances share their definition's
+  geometry, so a block placed many times is converted, meshed and saved
+  once. A file with shared blocks needs 0.12.2 or newer to open.
+
 ## 0.12.1
 
 - **Right-click on a tool stays on the tool.** Only a right-click beside
