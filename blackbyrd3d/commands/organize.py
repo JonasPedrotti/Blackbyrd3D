@@ -19,6 +19,7 @@ def cmd_group(ctx):
         for o in objs:
             ctx.scene.update(o.id, group_id=grouped_in(gid, o.group_id))
     ctx.select_result(objs)
+    ctx.flash(objs)
     ctx.echo(f"Grouped {len(objs)} object(s) — clicking one now selects "
              "them all.")
 
@@ -33,6 +34,7 @@ def cmd_ungroup(ctx):
         for o in grouped:
             ctx.scene.update(o.id, group_id=ungrouped_once(o.group_id))
     ctx.select_result(objs)
+    ctx.flash(grouped)
     ctx.echo(f"Ungrouped {len(grouped)} object(s).")
 
 

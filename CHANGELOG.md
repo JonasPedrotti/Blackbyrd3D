@@ -8,6 +8,8 @@
   mouse button could crash the app in the grid's Y axis.
 - **Shift follows the cursor.** Moving from a raised point with Shift
   held now runs along the axis the cursor points to.
+- **Group and Ungroup light up.** The objects flash briefly, as after
+  Split, so you see what was grouped or ungrouped.
 
 ## 0.11.0
 
