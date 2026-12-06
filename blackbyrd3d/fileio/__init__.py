@@ -374,6 +374,13 @@ def _add_items(scene, items: list, adding, layer_map=None,
         if meta.get("clip_plane"):
             added.clip_plane = {**meta["clip_plane"],
                                 "on_in": list(meta["clip_plane"]["on_in"])}
+        block = meta.get("block")
+        if block:
+            scene.block_defs.setdefault(
+                block["id"], {"name": block["name"],
+                              "shapes": block["shapes"]})
+            added.block_id = block["id"]
+            added.block_member = block.get("member")
         adding.tick(done / count, f"Adding object {done} of {count}")
     return len(items)
 
