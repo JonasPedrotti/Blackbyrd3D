@@ -946,7 +946,8 @@ def tessellate(shape, deflection: float | None = None,
     if isinstance(shape, PointCloudShape):
         return cloud_to_display(shape)
     from .text_object import TextShape
-    if deflection is None and isinstance(shape, TextShape):
+    from .level import LevelShape
+    if deflection is None and isinstance(shape, (TextShape, LevelShape)):
         drawn = shape.display_mesh()
         if drawn is not None:
             return drawn

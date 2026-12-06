@@ -254,7 +254,10 @@ class Graph:
         for nid in self.order():
             node = self.nodes[nid]
             self._show_extra(node, results)
-            source = (copy.deepcopy(node.params), tuple(
+            params = copy.deepcopy(node.params)
+            if node.component.model_units:
+                params["units"] = _units(scene)
+            source = (params, tuple(
                 (w.source, w.output, w.input, results[w.source])
                 for w in self.wires if w.target == nid))
             kept = before.get(nid)
@@ -296,7 +299,7 @@ class Graph:
     def _made(self, node: Node, scene, results) -> Result:
         comp = node.component
         if comp.solve is not None:
-            return self._compute(node, results)
+            return self._compute(node, results, _units(scene))
         if comp.made is not None:
             return comp.made(self, node, scene, results)
         if not comp.picks:
@@ -384,7 +387,7 @@ class Graph:
                       if (w.target, w.input) != (node_id, input)]
         return len(tree)
 
-    def _compute(self, node: Node, results) -> Result:
+    def _compute(self, node: Node, results, units="mm") -> Result:
         comp = node.component
         # the extra inputs not shown work at their defaults
         inputs = all_inputs(node)
@@ -430,6 +433,8 @@ class Graph:
                         return Result(empty, "error", wrong)
                     item.update({k: node.params.get(k, comp.params.get(k))
                                  for k in comp.settings})
+                    if comp.model_units:
+                        item["units"] = units
                     try:
                         value = comp.solve(**item)
                     except (WyrmError, g.GeometryError, ValueError,
@@ -593,6 +598,10 @@ def all_inputs(node) -> tuple:
     """Every input its component has, the extra ones shown or not."""
     comp = COMPONENTS[node.key]
     return comp.inputs + comp.extra
+
+
+def _units(scene) -> str:
+    return getattr(scene, "units", None) or "mm"
 
 
 def _reads_model(node) -> bool:

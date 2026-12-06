@@ -82,9 +82,10 @@ def _unplaced(shape):
     anything else as it is, with no matrix."""
     from OCP.TopLoc import TopLoc_Location
     from OCP.TopoDS import TopoDS_Shape
+    from ...core.level import LevelShape
     from ...core.text_object import TextShape
-    # unplaced, text would be bare outlines and lose its glyphs
-    if not isinstance(shape, TopoDS_Shape) or isinstance(shape, TextShape):
+    # unplaced, text or a level mark would be bare outlines, unfilled
+    if not isinstance(shape, TopoDS_Shape)             or isinstance(shape, (TextShape, LevelShape)):
         return shape, None
     trsf = shape.Location().Transformation()
     matrix = np.array([[trsf.Value(r, c) for c in range(1, 5)]

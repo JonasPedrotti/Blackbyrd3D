@@ -22,6 +22,9 @@
   along a Tab lock or the cursor, a rectangle or box side shows at once,
   a 3 point width stands square to the edge, and a typed angle shows the
   rotation.
+- **Level node in Wyrm.** Level marks can be placed on points from a
+  graph, and many level marks now draw much faster, with their figures
+  filled.
 
 ## 0.11.0
 

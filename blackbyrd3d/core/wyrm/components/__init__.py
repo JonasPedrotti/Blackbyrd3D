@@ -37,6 +37,8 @@ class Component:
     # params handed to `solve` beside the inputs, as its right-click
     # settings
     settings: tuple[str, ...] = ()
+    # `solve` is handed the model's unit as `units`
+    model_units: bool = False
 
     @property
     def plural(self) -> str:
@@ -77,6 +79,7 @@ NICKNAMES = {
     "contour": ("con", "section", "slice"),
     "round": ("int",), "concatenate": ("concat", "join", "&"),
     "text_tag": ("tag", "label", "text"),
+    "level": ("kote", "lvl", "height", "elevation", "spot"),
     "deconstruct_point": ("dpt", "decon", "xyz"),
     "point_on_curve": ("poc", "eval"),
     "divide_curve": ("divide", "divlength", "dl"),

@@ -676,6 +676,7 @@ class WyrmEditor(QWidget):
         if self.window.processor.busy:
             self.status.setText("Finish or cancel the active command first")
             return []
+        from ...core.level import LevelShape
         from ...core.mesh import MeshShape
         from ...core.text_object import TextShape
         from ...script_runtime import isolated_copy
@@ -683,10 +684,11 @@ class WyrmEditor(QWidget):
         self.window.history.checkpoint("Wyrm: Cast")
         def model_copy(shape):
             # a mesh goes in as flat triangles, the way the graph shows it,
-            # and lettering as text to edit, not as its outlines
+            # lettering as text to edit, not as its outlines, and a level
+            # mark as one that still follows its point
             if isinstance(shape, MeshShape):
                 return wyrm.faceted(shape)
-            if isinstance(shape, TextShape):
+            if isinstance(shape, (TextShape, LevelShape)):
                 return shape.copy()
             return isolated_copy(shape)
         placed = _grouped_shapes(shapes)
