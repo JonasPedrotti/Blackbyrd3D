@@ -4,7 +4,8 @@ import numpy as np
 
 from ..core import geometry as g
 from .base import (
-    UNDO_POINT, IntReq, PointReq, SelectReq, command, frame_sides, quadrant)
+    UNDO_POINT, IntReq, PointReq, SelectReq, command, frame_sides, quadrant,
+    side_then_cursor, square_off)
 
 
 def _back_at_the_start(p, pts) -> bool:
@@ -441,7 +442,9 @@ def _rect_from_center(ctx):
         "Corner, or length", rubber_from=cpt, preview_fn=_corner_to,
         rubber_sides=lambda p: (2 * abs(cp.from_world(p)[0] - uc),
                                 2 * abs(cp.from_world(p)[1] - vc)),
-        allow_number=True)
+        allow_number=True,
+        typed_at=side_then_cursor(ctx, cp, cpt,
+                                  lambda v: abs(ctx.from_typed(v)) / 2))
     if isinstance(c2, float):
         du = abs(ctx.from_typed(c2)) / 2
         if du < 1e-9:
@@ -499,7 +502,7 @@ def _rect_from_edge(ctx):
 
     wp = yield PointReq(
         "Width (click, or type a number; Ctrl+click an end to stand it up)",
-        number_from=lambda v: tuple(pb + v * side),
+        number_from=square_off(ctx, a, b, side),
         rubber_pts=[a, b], newest_snaps=True, preview_fn=_lean_to)
     shape = _lean_to(wp)
     if shape is None:
@@ -541,6 +544,8 @@ def cmd_rectangle(ctx):
     c2 = yield PointReq("Opposite corner, or length", rubber_from=c1,
                         preview_fn=_rect_to, rubber_sides=frame_sides(c1, cp),
                         allow_number=True,
+                        typed_at=side_then_cursor(ctx, cp, c1,
+                                                  ctx.from_typed),
                         pick_plane=(tuple(c1), tuple(cp.normal)))
     if isinstance(c2, float):
         c2 = ctx.from_typed(c2)
