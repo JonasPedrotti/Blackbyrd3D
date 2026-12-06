@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Right-click on a tool stays on the tool.** Only a right-click beside
+  the tools opens the toolbar categories now.
+
 ## 0.12.0
 
 - **Shift snaps to 45°.** Holding Shift while picking points now also

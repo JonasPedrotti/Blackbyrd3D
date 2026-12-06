@@ -5,7 +5,7 @@ import json
 
 import pytest
 from PySide6.QtCore import QPoint
-from PySide6.QtWidgets import QToolBar, QToolButton
+from PySide6.QtWidgets import QToolBar, QToolButton, QWidget
 
 from blackbyrd3d.ui.icons import command_icon
 from blackbyrd3d.ui.tool_palette import ToolPalette
@@ -103,16 +103,50 @@ def test_a_hidden_group_leaves_no_gap(_qapp):
     assert palette.natural_height() > full.natural_height()
 
 
-def test_a_right_click_on_a_plain_tool_reaches_the_strip(windows, _qapp):
+def _cards(_qapp):
+    return [w for w in _qapp.topLevelWidgets()
+            if isinstance(w, ToolbarCategories) and w.isVisible()]
+
+
+def _right_click(_qapp, widget):
     from PySide6.QtGui import QContextMenuEvent
+    event = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, QPoint(5, 5),
+                              widget.mapToGlobal(QPoint(5, 5)))
+    _qapp.sendEvent(widget, event)
+    _qapp.processEvents()
+
+
+def test_a_right_click_on_a_plain_tool_leaves_the_card_shut(windows, _qapp):
     window = windows()
     _bar, palette = _palette(window)
-    button = _button(palette, "Mirror")
-    event = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, QPoint(5, 5),
-                              button.mapToGlobal(QPoint(5, 5)))
-    _qapp.sendEvent(button, event)
-    _qapp.processEvents()
-    cards = [w for w in _qapp.topLevelWidgets()
-             if isinstance(w, ToolbarCategories) and w.isVisible()]
+    _right_click(_qapp, _button(palette, "Mirror"))
+    assert _cards(_qapp) == []
+
+
+def test_a_right_click_on_a_two_click_tool_runs_its_alternative(windows, _qapp):
+    window = windows()
+    _bar, palette = _palette(window)
+    ran = []
+    button = _button(palette, "Move")
+    button.customContextMenuRequested.disconnect()
+    button.customContextMenuRequested.connect(lambda _pos: ran.append("copy"))
+    _right_click(_qapp, button)
+    assert ran == ["copy"]
+    assert _cards(_qapp) == []
+
+
+def test_a_right_click_on_wyrm_leaves_the_card_shut(windows, _qapp):
+    window = windows()
+    bar, _palette_ = _palette(window)
+    host = bar.findChild(QWidget, "wyrmButton")
+    _right_click(_qapp, host.findChild(QToolButton))
+    assert _cards(_qapp) == []
+
+
+def test_a_right_click_beside_the_tools_opens_the_card(windows, _qapp):
+    window = windows()
+    _bar, palette = _palette(window)
+    _right_click(_qapp, palette)
+    cards = _cards(_qapp)
     assert len(cards) == 1
     cards[0].close()

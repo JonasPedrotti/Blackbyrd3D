@@ -90,6 +90,9 @@ class ToolPalette(QWidget):
             button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             button.customContextMenuRequested.connect(
                 lambda _pos, c=alt_command: invoke(c))
+        else:
+            # a right-click on a tool is no right-click on the strip
+            button.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
         button.setToolTip(tip)
         button.clicked.connect(lambda _=False, c=command: invoke(c))
         return button
@@ -243,6 +246,7 @@ def wyrm_button(invoke, parent=None) -> QWidget:
     button.move(MARGIN, MARGIN)
     button.setAutoRaise(True)
     button.setToolTip("Wyrm  (wyrm)")
+    button.setContextMenuPolicy(Qt.ContextMenuPolicy.PreventContextMenu)
     button.clicked.connect(lambda _=False: invoke())
     return host
 
