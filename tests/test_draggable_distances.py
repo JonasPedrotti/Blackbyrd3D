@@ -202,10 +202,9 @@ def test_pushpull_still_takes_typed_numbers(env):
     assert g.volume(scene.get(obj.id).shape) == pytest.approx(1400, rel=1e-3)
 
 
-def _outward_from(proc, radius):
-    """Where the offset drag starts, and the way out of the circle from it."""
-    base, _dir = proc.request.number_from
-    return base, tuple(c / radius for c in base)
+def _width(shape):
+    lo, hi = g.bbox(shape)
+    return hi[0] - lo[0]
 
 
 def test_offset_grows_when_you_drag_away_from_the_curve(env):
@@ -217,11 +216,9 @@ def test_offset_grows_when_you_drag_away_from_the_curve(env):
     proc.run("offset")
     assert proc.request.number_from is not None, (
         "an offset distance should be draggable off the curve")
-    base, out = _outward_from(proc, 5)
-    ghost = proc.preview_for(tuple(b + 3 * o for b, o in zip(base, out)))
+    ghost = proc.preview_for((0.0, 8.0, 0.0))
     assert ghost is not None, "no ghost while dragging the offset"
-    lo, hi = g.bbox(ghost)
-    assert hi[0] - lo[0] == pytest.approx(16, rel=1e-3)
+    assert _width(ghost) == pytest.approx(16, rel=1e-3)
 
 
 def test_offset_shrinks_when_you_drag_into_the_curve(env):
@@ -229,12 +226,10 @@ def test_offset_shrinks_when_you_drag_into_the_curve(env):
     circ = scene.add(g.make_circle((0, 0, 0), 5))
     sel.set([circ.id])
     proc.run("offset")
-    base, out = _outward_from(proc, 5)
-    proc.provide(tuple(b - 2 * o for b, o in zip(base, out)))
+    proc.provide((-3.0, 0.0, 0.0))
     assert not proc.busy
     made = [o for o in scene.all() if o.id != circ.id]
-    lo, hi = g.bbox(made[0].shape)
-    assert hi[0] - lo[0] == pytest.approx(6, rel=1e-3)
+    assert _width(made[0].shape) == pytest.approx(6, rel=1e-3)
 
 
 def test_offset_still_takes_typed_numbers(env):
@@ -246,6 +241,63 @@ def test_offset_still_takes_typed_numbers(env):
     assert not proc.busy
     made = [o for o in scene.all() if o.id != circ.id]
     assert len(made) == 1
+
+
+def test_a_typed_offset_goes_to_the_cursors_side(env):
+    """The number says how far, the cursor which side, and the ghost shows
+    it while the number is still being typed."""
+    scene, sel, _hist, ctx, proc = env
+    circ = scene.add(g.make_circle((0, 0, 0), 5))
+    sel.set([circ.id])
+    ctx.cursor_point = lambda: (1.0, 0.0, 0.0)
+    proc.run("offset")
+    ghost = proc.preview_shape("2")
+    assert ghost is not None, "no ghost for the number being typed"
+    assert _width(ghost) == pytest.approx(6, rel=1e-3)
+    proc.provide_text("2")
+    made = [o for o in scene.all() if o.id != circ.id]
+    assert _width(made[0].shape) == pytest.approx(6, rel=1e-3)
+
+
+def test_the_offset_guide_starts_on_the_curve_nearest_the_cursor(env):
+    scene, sel, _hist, _ctx, proc = env
+    line = scene.add(g.make_line((0, 0, 0), (10, 0, 0)))
+    sel.set([line.id])
+    proc.run("offset")
+    assert proc.request.axis_lock is None
+    (start, end), = proc.request.guide_fn((8.0, 3.0, 0.0))
+    assert start == pytest.approx((8.0, 0.0, 0.0), abs=1e-6)
+    assert end == (8.0, 3.0, 0.0)
+
+
+def test_offset_remembers_the_typed_distance(env):
+    """A distance typed once is what the next offset opens on: a click
+    then only says which side."""
+    scene, sel, _hist, _ctx, proc = env
+    circ = scene.add(g.make_circle((0, 0, 0), 5))
+    sel.set([circ.id])
+    proc.run("offset")
+    proc.provide_text("2")
+    sel.set([circ.id])
+    proc.run("offset")
+    assert proc.request.choices["Distance"] == ["2"]
+    proc.provide((0.0, 9.0, 0.0))
+    widths = sorted(_width(o.shape) for o in scene.all() if o.id != circ.id)
+    assert widths == pytest.approx([14, 14], rel=1e-3)
+
+
+def test_offset_through_point_ignores_the_remembered_distance(env):
+    scene, sel, _hist, _ctx, proc = env
+    circ = scene.add(g.make_circle((0, 0, 0), 5))
+    sel.set([circ.id])
+    proc.run("offset")
+    proc.provide_text("2")
+    sel.set([circ.id])
+    proc.run("offset")
+    proc.set_option("ThroughPoint", "Yes")
+    proc.provide((0.0, 9.0, 0.0))
+    widths = sorted(_width(o.shape) for o in scene.all() if o.id != circ.id)
+    assert widths == pytest.approx([14, 18], rel=1e-3)
 
 
 def test_shell_thickness_is_dragged_off_the_wall(env):

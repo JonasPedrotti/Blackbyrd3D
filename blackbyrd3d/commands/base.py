@@ -650,6 +650,15 @@ class CommandContext:
                 return aim
         return None
 
+    def cursor_point(self):
+        """The world point under the cursor, or None with no cursor to ask."""
+        for vp in self._aiming_panes():
+            fn = getattr(vp, "cursor_world", None)
+            p = fn() if fn is not None else None
+            if p is not None:
+                return tuple(float(c) for c in p)
+        return None
+
     def _aiming_panes(self):
         """The panes to ask which way, the cursor's own first.
 

@@ -45,13 +45,17 @@ def _wyrm_closes_without_asking(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _fresh_fillet_options():
-    """Fillet remembers its radius and Trim for as long as the program
-    runs; a test is a fresh program, not the one before it."""
+    """Fillet remembers its radius and Trim, Offset its distance, for as
+    long as the program runs; a test is a fresh program, not the one
+    before it."""
     from blackbyrd3d.commands import edit
     was = dict(edit._FILLET_STICKY)
+    offset_was = dict(edit._OFFSET_STICKY)
     yield
     edit._FILLET_STICKY.clear()
     edit._FILLET_STICKY.update(was)
+    edit._OFFSET_STICKY.clear()
+    edit._OFFSET_STICKY.update(offset_was)
 
 
 @pytest.fixture(scope="session", autouse=True)

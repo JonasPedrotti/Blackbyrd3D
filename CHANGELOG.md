@@ -10,6 +10,9 @@
   held now runs along the axis the cursor points to.
 - **Group and Ungroup light up.** The objects flash briefly, as after
   Split, so you see what was grouped or ungrouped.
+- **Offset works like Rhino.** The guide follows the curve, a typed
+  distance is previewed on the cursor's side, and it is remembered until
+  the program restarts.
 
 ## 0.11.0
 

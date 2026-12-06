@@ -187,7 +187,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `join` (`j`) | Join curves into one curve, or surfaces that share edges into a polysurface. |
 | `layer` | Layer actions: New, Current, Show, Hide, Rename, Weight, Linetype or Hatch. |
 | `material` (`mat`) | Assign a look (metallic/roughness/opacity) for rendered display and GLB/USD export. |
-| `offset` | Offset a curve to one side, by dragging or typing a distance. |
+| `offset` | Offset a curve to the side the cursor is on, by a typed distance or through the clicked point. A typed distance is previewed while it is typed and kept as the Distance option until the program restarts; ThroughPoint=Yes ignores it and offsets through the click instead. |
 | `plugins` | List loaded plugins and where they came from. |
 | `rebuild` | Rebuild curves with a set point count and degree. |
 | `recordhistory` (`history`) | Toggle record history: loft/extrude/revolve outputs rebuild when their input curves are edited. |
