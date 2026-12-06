@@ -734,8 +734,16 @@ def cmd_rotate(ctx):
         held, objs = yield from _what_to_transform(ctx, "Select objects to rotate")
     center = yield PointReq("Center of rotation")
     axis = (0.0, 0.0, 1.0) if lv is not None else tuple(ctx.cplane.normal)
+    def _typed_turn(a):
+        if not isinstance(a, float):
+            return None                 # a reference point turns nothing yet
+        return _preview_of(ctx, held, objs,
+                           lambda s: g.rotate(s, center, axis, a),
+                           action=("rotate", center, axis, a))
+
     ref = yield PointReq("Angle in degrees, or first reference point",
-                         rubber_from=center, allow_number=True)
+                         rubber_from=center, allow_number=True,
+                         preview_fn=_typed_turn)
     if isinstance(ref, float):
         angle = ref
     else:
@@ -1539,10 +1547,23 @@ def cmd_rotate3d(ctx):
             return [axis_line]
         return [axis_line, _turn(c, p, 2 * math.pi)]
 
+    pieces = []
+
+    def _turned(a):
+        if held and ctx.opt("Copy", "No") == "Yes":
+            if not pieces:
+                pieces.extend(_detached_parts(ctx, held))
+            return _ghost_of([_transform_piece(shape, lambda s: g.rotate(
+                s, p1, axis, a)) for shape, _src in pieces])
+        return _preview_of(ctx, held, objs,
+                           lambda s: g.rotate(s, p1, axis, a))
+
     ref = yield PointReq("Angle in degrees, or first reference point",
                          rubber_pts=[p1, p2], rubber_band=False,
                          guide_fn=_circle_guide, allow_number=True,
-                         choices={"Copy": ["No", "Yes"]})
+                         choices={"Copy": ["No", "Yes"]},
+                         preview_fn=lambda a: _turned(a)
+                         if isinstance(a, float) else None)
     if isinstance(ref, float):
         angle = ref
     else:
@@ -1556,15 +1577,8 @@ def cmd_rotate3d(ctx):
             return math.degrees(math.atan2(
                 float(np.dot(np.cross(v1, v2), unit)), float(np.dot(v1, v2))))
 
-        pieces = _detached_parts(ctx, held) if held else []
-
         def _preview(p):
-            a = p if isinstance(p, float) else _angle(p)
-            if held and ctx.opt("Copy", "No") == "Yes":
-                return _ghost_of([_transform_piece(shape, lambda s: g.rotate(
-                    s, p1, axis, a)) for shape, _src in pieces])
-            return _preview_of(ctx, held, objs,
-                               lambda s: g.rotate(s, p1, axis, a))
+            return _turned(p if isinstance(p, float) else _angle(p))
 
         center = _foot(ref)
 

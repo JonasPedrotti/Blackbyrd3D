@@ -308,7 +308,7 @@ Commands that need a file open a filtered chooser by default. Append
 |---|---|
 | `blendcrv` (`blend`) | Blend curve between two curve ends, Tangent or Position. |
 | `blendsrf` | G1 blend surface between two Ctrl+Shift-picked surface edges. |
-| `dupborder` | Copy the open borders of surfaces, or the boundary of hatches, as curves. |
+| `dupborder` | Copy the open borders of surfaces, or the boundary of hatches, as curves. Faces Ctrl+Shift-picked beforehand give back the border around them. |
 | `dupedge` | Duplicate Ctrl+Shift-picked edges as curves. |
 | `dupfaceborder` | Duplicate the border wires of Ctrl+Shift-picked faces as curves. |
 | `edgesrf` (`srfedges`) | Surface from 2, 3 or 4 connected edge curves. |

@@ -7,7 +7,7 @@ def _dist(a, b) -> float:
     return math.dist(a, b)
 
 from ..core import geometry as g
-from .base import PointReq, aimed_along, command, quadrant
+from .base import PointReq, aimed_along, command, quadrant, side_then_cursor
 
 
 @command("box")
@@ -41,6 +41,7 @@ def cmd_box(ctx):
     c2 = yield PointReq("Opposite corner of base, or length", rubber_from=c1,
                         preview_fn=_rect_to, rubber_sides=_base_sides,
                         allow_number=True,
+                        typed_at=side_then_cursor(ctx, cp, c1, float),
                         pick_plane=(tuple(c1), tuple(cp.normal)))
     if isinstance(c2, float):
         if abs(c2) < 1e-9:
@@ -109,7 +110,8 @@ def _box_from_center(ctx):
         "Corner of base, or length", rubber_from=cpt, preview_fn=_corner_to,
         rubber_sides=lambda p: (2 * abs(cp.from_world(p)[0] - uc),
                                 2 * abs(cp.from_world(p)[1] - vc)),
-        allow_number=True)
+        allow_number=True,
+        typed_at=side_then_cursor(ctx, cp, cpt, lambda v: abs(v) / 2))
     if isinstance(c2, float):
         du = abs(c2) / 2
         if du < 1e-9:

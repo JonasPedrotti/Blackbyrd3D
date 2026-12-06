@@ -23,7 +23,7 @@ from . import commands as cmd_pkg
 from . import fileio
 from .commands.base import (
     CommandContext, CommandProcessor, EdgeReq, FileReq, OptionReq, PointReq,
-    SelectReq, TextReq, parse_value, resolve,
+    SelectReq, TextReq, parse_value, resolve, typed_point,
 )
 from .core.history import History
 from .core.layout import sheet_label
@@ -1606,6 +1606,9 @@ class MainWindow(QMainWindow):
             self.command_line.echo("Direction locked (Tab to release)")
         else:
             self.command_line.echo("Direction released")
+        typed = self.command_line.input.text()
+        if typed.strip():
+            self._live_preview(typed)
         vp.update()
 
     def _tap_guide(self):
@@ -1644,7 +1647,7 @@ class MainWindow(QMainWindow):
         # cleared. An option chip alone can reuse the current mouse point.
         if not use_cursor:
             self._cursor_preview = None
-        if isinstance(req, PointReq) and req.number_from is not None:
+        if isinstance(req, PointReq):
             self._refresh_rubber(getattr(self, "_mouse_world", None))
         if req is not None and getattr(req, "preview_fn", None) and \
                 text.strip():
@@ -2217,11 +2220,13 @@ class MainWindow(QMainWindow):
         req = self.processor.request
         if not isinstance(req, PointReq):
             return
-        # a length typed along the prompt's own axis is where the band ends
+        # whatever point the typed text stands for is where the band ends:
+        # along the prompt's own axis, a Tab lock, or the way the cursor aims
         typed = self.command_line.input.text().strip()
-        if typed and req.number_from is not None:
+        if typed:
             ok, value = parse_value(req, typed, self.ctx)
-            if ok and isinstance(value, tuple) and len(value) == 3:
+            value = typed_point(req, value) if ok else None
+            if isinstance(value, tuple) and len(value) == 3:
                 cursor = value
         markers = []
         segs = []

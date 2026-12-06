@@ -4,7 +4,7 @@ import numpy as np
 
 from ..core import geometry as g
 from .base import (NumberReq, PointReq, SelectReq, aimed_along, command,
-                   frame_sides)
+                   frame_sides, square_off)
 
 
 def _corner_surface(pts):
@@ -70,8 +70,14 @@ def _plane_from_edge(ctx):
         off -= edge * float(off @ edge) / length2
         return _corner_surface([pa, pb, pb + off, pa + off])
 
-    c = yield PointReq("Width (Ctrl+click an end to stand it up)",
+    side = np.cross(np.asarray(ctx.cplane.normal, float), edge)
+    if np.linalg.norm(side) < 1e-12:        # an edge standing up off the plane
+        side = np.asarray(ctx.cplane.xdir, float)
+    side /= np.linalg.norm(side)
+    c = yield PointReq("Width (click, or type a number; Ctrl+click an end "
+                       "to stand it up)",
                        rubber_pts=[a, b], preview_fn=_plane_to,
+                       number_from=square_off(ctx, a, b, side),
                        newest_snaps=True)
     shape = _plane_to(c)
     if shape is None:

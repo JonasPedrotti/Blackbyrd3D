@@ -57,6 +57,9 @@ class PointReq(Req):
     number_from: object = None            # (base, dir) or point-fn: '10' ->
                                           # base+10*dir / number_from(10.0)
     allow_number: bool = False            # bare number returns the float
+    # float -> point: where that bare number would put the cursor, so the
+    # band and the ghost can show it before Enter
+    typed_at: object = None
     option_changed: object = None         # update constraints before notifying
     # This prompt is one of a run of points, which Ctrl+Z walks back one at a
     # time rather than ending the command. The command offers the UNDO_POINT
@@ -119,6 +122,44 @@ def quadrant(ctx, cplane=None):
         u = sum(a * b for a, b in zip(d, cplane.xdir))
         v = sum(a * b for a, b in zip(d, cplane.ydir))
     return (-1.0 if u < 0 else 1.0), (-1.0 if v < 0 else 1.0)
+
+
+def side_then_cursor(ctx, cplane, corner, length_of):
+    """A `typed_at` for an "or length" corner prompt.
+
+    The typed side runs along the plane's x the way the cursor points, and
+    the cursor keeps setting the width, as the width prompt after it does.
+    """
+    def at(value):
+        u1, v1, w1 = cplane.from_world(corner)
+        su, _sv = quadrant(ctx, cplane)
+        cur = ctx.cursor_point()
+        pv = cplane.from_world(cur)[1] if cur is not None else v1
+        return tuple(cplane.to_world(u1 + su * length_of(value), pv, w1))
+    return at
+
+
+def square_off(ctx, a, b, fallback):
+    """A `number_from` for a width hung off the edge a-b.
+
+    The typed width stands square to the edge; the cursor only says which
+    way, and `fallback` is that way when there is no cursor to ask.
+    """
+    import numpy as np
+    pa, pb = np.asarray(a, float), np.asarray(b, float)
+    edge = pb - pa
+    length2 = float(edge @ edge) or 1.0
+
+    def along(v):
+        way = np.asarray(fallback, float)
+        cur = ctx.cursor_point()
+        if cur is not None:
+            off = np.asarray(cur, float) - pa
+            off -= edge * float(off @ edge) / length2
+            if np.linalg.norm(off) > 1e-9:
+                way = off / np.linalg.norm(off)
+        return tuple(float(c) for c in pb + v * way)
+    return along
 
 
 def aimed_along(ctx, base, direction):
@@ -832,6 +873,17 @@ def parse_point(text: str, last_point: Point | None = None,
     return tuple(vals)
 
 
+def typed_point(req: Req, value):
+    """A bare number at a prompt with `typed_at`, as the point it stands for."""
+    fn = getattr(req, "typed_at", None)
+    if fn is None or not isinstance(value, float):
+        return value
+    try:
+        return fn(value)
+    except Exception:                                      # noqa: BLE001
+        return None
+
+
 def parse_value(req: Req, text: str, ctx: CommandContext):
     """Parse typed text against a request. Returns (ok, value_or_error)."""
     text = text.strip()
@@ -1462,7 +1514,9 @@ class CommandProcessor:
         if req is None or getattr(req, "preview_fn", None) is None:
             return None
         ok, value = parse_value(req, text, self.ctx)
-        return self.preview_for(value) if ok else None
+        if not ok:
+            return None
+        return self.preview_for(typed_point(req, value))
 
     def preview_for(self, value):
         """Ghost shape for a candidate value (e.g. the mouse point)."""

@@ -18,6 +18,10 @@
 - **DupBorder on picked faces.** Faces Ctrl+Shift-picked on a solid or
   polysurface give back the border around them, and the new curves stay
   selected.
+- **Typed numbers show before Enter.** A typed length is previewed
+  along a Tab lock or the cursor, a rectangle or box side shows at once,
+  a 3 point width stands square to the edge, and a typed angle shows the
+  rotation.
 
 ## 0.11.0
 
