@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Update band shows what's new.** On the welcome screen, a new version
+  lists its main changes and has a proper download button.
 - **No more crash while orbiting.** Turning the view with the right
   mouse button could crash the app in the grid's Y axis.
 
