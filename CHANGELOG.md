@@ -6,6 +6,8 @@
   lists its main changes and has a proper download button.
 - **No more crash while orbiting.** Turning the view with the right
   mouse button could crash the app in the grid's Y axis.
+- **Shift follows the cursor.** Moving from a raised point with Shift
+  held now runs along the axis the cursor points to.
 
 ## 0.11.0
 

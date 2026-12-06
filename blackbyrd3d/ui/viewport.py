@@ -6778,6 +6778,17 @@ class Viewport(QOpenGLWidget):
                      & Qt.KeyboardModifier.ShiftModifier)
         if self.snap_base is not None and (self.ortho != shift):
             bu, bv, bw = self.cplane.from_world(self.snap_base)
+            # read the cursor at the base's height: in perspective the hit
+            # on the plane below a raised base lies off to one side of it
+            # and would pick the axis the cursor is not pointing along
+            level = ray_plane(origin, direction,
+                              np.asarray(self.snap_base, float),
+                              self.cplane.normal)
+            if level is not None:
+                hit = level
+                if self.grid_snap:
+                    hit = np.asarray(
+                        self.cplane.snap_to_grid(hit, self.grid_snap_step))
             u, v, _w = self.cplane.from_world(hit)
             # the constrained point lies on an axis THROUGH the base, so
             # every coordinate but the driven one is the base's — `bw`,
