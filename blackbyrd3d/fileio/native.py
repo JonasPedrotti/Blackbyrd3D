@@ -14,7 +14,7 @@ from __future__ import annotations
 import base64
 import json
 
-from ..core import geometry, tessellate, user_text, view_settings
+from ..core import blocks, geometry, tessellate, user_text, view_settings
 from ..utils.units import convert, converted_note, rescale
 from ..core.layers import (DEFAULT_CUT_LINE_WIDTH, DEFAULT_LAYER_ID,
                            DEFAULT_SCREEN_WIDTH, PRINT_BLACK, Layer,
@@ -22,7 +22,7 @@ from ..core.layers import (DEFAULT_CUT_LINE_WIDTH, DEFAULT_LAYER_ID,
 
 # The newest version this reader understands. Anything newer is refused
 # with the version it asks for, never a traceback.
-FORMAT_VERSION = 12
+FORMAT_VERSION = 13
 # What a document with none of the version-3 kinds is written as.
 PLAIN_VERSION = 2
 # The Blackbyrd3D release a version-3 file asks its reader to be.
@@ -183,7 +183,8 @@ def _save_scene(scene, path, thumbnail, progress):
         # What is on screen goes along, so opening the file shows it
         # without meshing everything again. Older readers never look.
         if (keep_meshes and obj.kind != "mesh" and obj.mesh_ready
-                and not obj.mesh.is_cloud):
+                and not obj.mesh.is_cloud
+                and "instance" not in objects[-1]):
             name = f"meshes/{n}.npz"
             blobs[name] = tessellate.mesh_to_bytes(obj.mesh)
             objects[-1]["display"] = name
@@ -200,15 +201,7 @@ def _save_scene(scene, path, thumbnail, progress):
                  linetype=obj.linetype, draw_order=obj.draw_order,
                  annotation=obj.annotation, user_text=obj.user_text)
             for obj in scene.all() if obj.kind == "picture"], blobs),
-        "block_defs": {
-            bid: {
-                "name": bd["name"],
-                "shapes": [base64.b64encode(
-                    geometry.shape_to_bytes(s)).decode("ascii")
-                    for s in bd["shapes"]],
-            }
-            for bid, bd in scene.block_defs.items()
-        },
+        "block_defs": _block_defs_to_json(scene, blobs, keep_meshes),
         "layouts": layouts_to_json(scene.layouts),
         "sheet_groups": sheet_groups_to_json(scene.sheet_groups),
         "annot_styles": {k: dict(v) for k, v in scene.annot_styles.items()},
@@ -341,10 +334,42 @@ def _save_scene(scene, path, thumbnail, progress):
     if any(isinstance(shape, LevelShape) for shape in new_shapes + in_blocks):
         doc["version"] = 12
         doc["requires"] = "0.9.0"
+    # A release before shared block instances finds an object with no
+    # geometry of its own and cannot place it.
+    if any("instance" in od for od in objects):
+        doc["version"] = 13
+        doc["requires"] = "0.12.2"
     _write_container(doc, path, thumbnail, blobs, progress.part(0.4, 1.0))
 
 
+def _block_defs_to_json(scene, blobs: dict, keep_meshes: bool) -> dict:
+    """The block definitions, each with the meshes its instances are moved
+    from, so opening the file meshes none of them again."""
+    out = {}
+    for bid, bd in scene.block_defs.items():
+        entry = {"name": bd["name"],
+                 "shapes": [base64.b64encode(
+                     geometry.shape_to_bytes(s)).decode("ascii")
+                     for s in bd["shapes"]]}
+        meshes = {}
+        for i, shape in enumerate(bd["shapes"]):
+            mesh = scene.block_meshes.get(shape) if keep_meshes else None
+            if mesh is not None:
+                name = f"blocks/{bid}/{i}.npz"
+                blobs[name] = tessellate.mesh_to_bytes(mesh)
+                meshes[str(i)] = name
+        if meshes:
+            entry["meshes"] = meshes
+        out[bid] = entry
+    return out
+
+
 def _object_to_json(obj) -> dict:
+    # A block instance that still places its definition is written as where
+    # it stands, not as the geometry over again.
+    placed = (obj._scene.instance_base(obj)
+              if obj._scene is not None and obj.block_member is not None
+              else None)
     return {
         "id": obj.id,
         "name": obj.name,
@@ -368,11 +393,14 @@ def _object_to_json(obj) -> dict:
                       else None),
         "group": obj.group_id,
         "block": obj.block_id,
-        "brep": (None if obj.kind == "mesh" else
+        "brep": (None if obj.kind == "mesh" or placed is not None else
                  base64.b64encode(geometry.shape_to_bytes(
                      obj.shape)).decode("ascii")),
         "mesh": (_mesh_to_json(obj.shape)
                  if obj.kind == "mesh" else None),
+        **({"instance": {"member": obj.block_member,
+                         "matrix": blocks.flat(placed[1])}}
+           if placed is not None else {}),
     }
 
 
@@ -520,7 +548,8 @@ def load_scene(scene, path: str, progress=None):
     sync_units(scene)
 
 
-_CARRIED_FIELDS = ("visible", "locked", "group_id", "block_id", "color",
+_CARRIED_FIELDS = ("visible", "locked", "group_id", "block_id",
+                   "block_member", "color",
                    "material", "clip_plane", "annotation", "linetype",
                    "draw_order", "print_width", "section_fill",
                    "hatch_style", "user_text")
@@ -790,12 +819,20 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None):
                      user_text=user_text.cleaned(plane.get("user_text")),
                      linetype=plane.get("linetype", "ByLayer"),
                      draw_order=plane.get("draw_order", 0))
+    meshes_fit = (blobs is not None and doc.get("display_meshes")
+                  == tessellate.mesh_cache_key())
     for bid, bd in doc.get("block_defs", {}).items():
-        scene.block_defs[bid] = {
-            "name": bd["name"],
-            "shapes": [geometry.shape_from_bytes(base64.b64decode(s))
-                       for s in bd["shapes"]],
-        }
+        shapes = [geometry.shape_from_bytes(base64.b64decode(s))
+                  for s in bd["shapes"]]
+        scene.block_defs[bid] = {"name": bd["name"], "shapes": shapes}
+        for i, name in (bd.get("meshes") or {}).items():
+            if meshes_fit and 0 <= int(i) < len(shapes):
+                try:
+                    scene.block_meshes.put(
+                        shapes[int(i)],
+                        tessellate.mesh_from_bytes(blobs.read(name)))
+                except Exception:                          # noqa: BLE001
+                    pass                # meshed afresh when first drawn
     from ..core.layout import (layouts_from_json, lettered_by_font_size,
                                lettered_in_builtin_styles,
                                sheet_groups_from_json)
@@ -822,13 +859,15 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None):
     scene.history_records = list(doc.get("history_records", []))
 
     objects = doc.get("objects", [])
-    meshes_fit = (blobs is not None and doc.get("display_meshes")
-                  == tessellate.mesh_cache_key())
     for n, od in enumerate(objects):
         if progress is not None:
             progress(0.9 * n / len(objects))
         if od.get("mesh"):
             shape = _mesh_from_json(od["mesh"])
+        elif od.get("instance"):
+            shape = _placed_instance(scene, od)
+            if shape is None:
+                continue
         else:
             shape = geometry.shape_from_bytes(base64.b64decode(od["brep"]))
         obj = scene.add(shape, name=od["name"],
@@ -875,6 +914,8 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None):
             updates["group_id"] = od["group"]
         if od.get("block"):
             updates["block_id"] = od["block"]
+        if od.get("instance"):
+            updates["block_member"] = int(od["instance"]["member"])
         if updates:
             scene.update(obj.id, **updates)
 
@@ -930,6 +971,16 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None):
     scene.trajectories = list(doc.get("trajectories", []))
     scene.session = doc.get("session") or None
     _drop_unsaved_default(scene, doc, id_map)
+
+
+def _placed_instance(scene, od: dict):
+    """A shared block instance's shape: its definition's, moved into place."""
+    inst = od["instance"]
+    shapes = (scene.block_defs.get(od.get("block")) or {}).get("shapes", ())
+    member = int(inst.get("member", -1))
+    if not 0 <= member < len(shapes):
+        return None
+    return blocks.place(shapes[member], blocks.unflat(inst["matrix"]))
 
 
 def _drop_unsaved_default(scene, doc, id_map):

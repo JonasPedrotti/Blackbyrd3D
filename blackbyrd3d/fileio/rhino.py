@@ -21,7 +21,7 @@ import numpy as np
 import rhino3dm as r3
 from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf
 
-from ..core import geometry, occ, user_text
+from ..core import blocks as shared, geometry, occ, user_text
 from ..core.deferred import DeferredShape
 from ..core.layers import PATH_SEPARATOR
 from ..core.scene import GROUP_SEP, group_chain
@@ -1605,9 +1605,7 @@ def _xform_matrix(xform):
 def flatten_instance(geo, blocks: dict, depth: int = 0) -> list:
     """An instance as [(member geometry, member attributes, 4x4, text)].
 
-    Blackbyrd3D has no block object of its own, so an instance comes in as
-    its content moved into place — the same trade Rhino's Explode makes. A
-    definition can hold instances of other definitions, and each level's
+    A definition can hold instances of other definitions, and each level's
     transform applies to everything below it, so this walks down composing
     them.
 
@@ -1615,20 +1613,29 @@ def flatten_instance(geo, blocks: dict, depth: int = 0) -> list:
     member sits in, outermost first, which the member's own attributes
     cannot say; None when it sits in none or they carry none.
     """
+    return [leaf[:4] for leaf in flatten_members(geo, blocks, depth)]
+
+
+def flatten_members(geo, blocks: dict, depth: int = 0) -> list:
+    """flatten_instance, each piece also saying where in the file it is
+    defined: (definition id, index among that definition's members)."""
     if depth >= MAX_BLOCK_DEPTH:
         return []
     here = _xform_matrix(geo.Xform)
-    definition = blocks.get(str(geo.ParentIdefId)) or {}
+    definition_id = str(geo.ParentIdefId)
+    definition = blocks.get(definition_id) or {}
     out = []
-    for member_geo, member_attrs in definition.get("members", ()):
+    for index, (member_geo, member_attrs) in enumerate(
+            definition.get("members", ())):
         if isinstance(member_geo, r3.InstanceReference):
             nested = user_text_of(member_attrs)
-            for inner_geo, inner_attrs, inner, text in flatten_instance(
+            for inner_geo, inner_attrs, inner, text, source in flatten_members(
                     member_geo, blocks, depth + 1):
                 out.append((inner_geo, inner_attrs, here @ inner,
-                            user_text.merged(nested, text)))
+                            user_text.merged(nested, text), source))
         else:
-            out.append((member_geo, member_attrs, here, None))
+            out.append((member_geo, member_attrs, here, None,
+                        (definition_id, index)))
     return out
 
 
@@ -1659,34 +1666,129 @@ def _part_name(instance_name: str, member_attrs, index: int,
     return f"{instance_name}: {member or f'part {index + 1}'}"
 
 
-def instance_to_objects(geo, instance_name: str, instance_meta: dict,
-                        blocks: dict, layers: dict, materials: dict,
-                        report=None) -> list:
-    """One placed block as the [(name, shape, meta)] it brings with it.
+def instance_parts(geo, instance_name: str, instance_meta: dict,
+                   blocks: dict, layers: dict, materials: dict,
+                   key: str) -> list:
+    """One placed block as [(name, meta, (definition id, member), 4x4)],
+    a piece for each member it places, none of them converted yet.
 
     A piece keeps its own user text, as Rhino's Explode leaves it, and
     takes any key it lacks from the blocks it sits in: a door's room is
-    said once, on the door, and is no less true of its handle.
+    said once, on the door, and is no less true of its handle. The pieces
+    are grouped, so a click picks the whole block as it does in Rhino;
+    `key` names the instance that group is made for.
     """
-    step = report or Progress()
-    parts = flatten_instance(geo, blocks)
+    leaves = flatten_members(geo, blocks)
+    together = GROUP_SEP.join(
+        [*group_chain(instance_meta.get("group")), f"3dm-instance-{key}"])
     out = []
-    for index, (member_geo, member_attrs, matrix, text) in enumerate(parts):
+    for index, (_geo, member_attrs, matrix, text, source) in enumerate(leaves):
         meta = object_appearance(member_attrs, layers, materials,
                                  parent=instance_meta)
         meta["user_text"] = user_text.merged(
             instance_meta.get("user_text"), text, meta["user_text"]) or {}
-        name = _part_name(instance_name, member_attrs, index, len(parts))
-        for shape in object_to_shapes(member_geo, step):
-            if shape is None or shape.IsNull():
-                continue
-            try:
-                placed = geometry.apply_matrix(shape, matrix)
-            except Exception:                               # noqa: BLE001
-                # A transform OCCT will not perform is better skipped than
-                # allowed to put the piece in the wrong place.
-                continue
-            out.append((name, _says_what_it_said(shape, placed), meta))
+        meta["group"] = GROUP_SEP.join(
+            [*group_chain(together), *group_chain(meta.get("group"))])
+        out.append((_part_name(instance_name, member_attrs, index,
+                               len(leaves)), meta, source, matrix))
+    return out
+
+
+class Definitions:
+    """The file's block definitions, each converted once, however many
+    instances place it.
+
+    A definition is the flat list of the shapes its own members convert
+    to, in member order; an instance then places them where it stands.
+    Each gets an id of this import's own, so bringing the same file in
+    twice does not mix the two drawings' blocks.
+    """
+
+    def __init__(self, blocks: dict):
+        self.blocks = blocks
+        self._made: dict = {}
+
+    def add(self, definition_id: str, members: dict,
+            name: str | None = None) -> dict:
+        """Take a definition converted elsewhere: {member index: [shapes]}."""
+        import uuid
+        shapes, at = [], {}
+        for index in sorted(members):
+            at[index] = []
+            for shape in members[index]:
+                if shape is None or shape.IsNull():
+                    continue
+                at[index].append(len(shapes))
+                shapes.append(shape)
+        definition = self.blocks.get(definition_id) or {}
+        entry = {"id": uuid.uuid4().hex[:8],
+                 "name": name or definition.get("name") or "Block",
+                 "shapes": shapes, "at": at}
+        self._made[definition_id] = entry
+        return entry
+
+    def entry(self, definition_id: str, report=None) -> dict:
+        found = self._made.get(definition_id)
+        if found is not None:
+            return found
+        return self.add(definition_id,
+                        convert_definition(self.blocks, definition_id, report))
+
+    def place(self, name: str, meta: dict, source: tuple, matrix,
+              report=None) -> list:
+        """The [(name, shape, meta)] one instance's member brings in."""
+        entry = self.entry(source[0], report)
+        out = []
+        for at in entry["at"].get(source[1], ()):
+            base = entry["shapes"][at]
+            shape = shared.place(base, matrix)
+            member = at
+            if shape is None:
+                # Scaled or mirrored, or not plain geometry: a copy of its
+                # own, as every instance used to come in.
+                member = None
+                try:
+                    shape = _says_what_it_said(
+                        base, geometry.apply_matrix(base, matrix))
+                except Exception:                           # noqa: BLE001
+                    # A transform OCCT will not perform is better skipped
+                    # than allowed to put the piece in the wrong place.
+                    continue
+            own = dict(meta)
+            own["block"] = {"id": entry["id"], "name": entry["name"],
+                            "shapes": entry["shapes"], "member": member,
+                            "matrix": np.asarray(matrix, float)}
+            out.append((name, shape, own))
+        return out
+
+
+def convert_definition(blocks: dict, definition_id: str,
+                       report=None) -> dict:
+    """{member index: [shapes]} for the members a definition holds itself;
+    the instances it holds of others are theirs to convert."""
+    step = report or Progress()
+    out = {}
+    definition = blocks.get(definition_id) or {}
+    for index, (member_geo, _attrs) in enumerate(
+            definition.get("members", ())):
+        if isinstance(member_geo, r3.InstanceReference):
+            continue
+        out[index] = object_to_shapes(member_geo, step)
+    return out
+
+
+def instance_to_objects(geo, instance_name: str, instance_meta: dict,
+                        blocks: dict, layers: dict, materials: dict,
+                        report=None, definitions: Definitions | None = None,
+                        key: str = "") -> list:
+    """One placed block as the [(name, shape, meta)] it brings with it,
+    each piece sharing its definition's geometry where it can."""
+    definitions = definitions or Definitions(blocks)
+    out = []
+    for name, meta, source, matrix in instance_parts(
+            geo, instance_name, instance_meta, blocks, layers, materials,
+            key or instance_name):
+        out.extend(definitions.place(name, meta, source, matrix, report))
     return out
 
 
@@ -2677,8 +2779,26 @@ def in_units(items: list, file_units: str | None, units: str,
         notes.append(converted_note(_OUR_UNITS.get(file_units,
                                                    file_units.lower()),
                                     units))
-    return [(name, rescale(shape, factor), meta)
-            for name, shape, meta in items]
+    out, definitions = [], {}
+    for name, shape, meta in items:
+        block = meta.get("block")
+        if block is None:
+            out.append((name, rescale(shape, factor), meta))
+            continue
+        # A definition is scaled once, and what shares it placed again,
+        # or scaling would give every instance its own copy after all.
+        scaled = definitions.get(id(block["shapes"]))
+        if scaled is None:
+            scaled = definitions[id(block["shapes"])] = (
+                block["shapes"], [rescale(s, factor) for s in block["shapes"]])
+        matrix = shared.rescaled(block["matrix"], factor)
+        placed = (shared.place(scaled[1][block["member"]], matrix)
+                  if block["member"] is not None else None)
+        if placed is None:
+            placed = rescale(shape, factor)
+        meta["block"] = {**block, "shapes": scaled[1], "matrix": matrix}
+        out.append((name, placed, meta))
+    return out
 
 
 def import_3dm(path: str, progress=None, units: str = "mm",
@@ -2727,6 +2847,7 @@ def import_3dm(path: str, progress=None, units: str = "mm",
         layer_table.extend(layer_chains(layers))
     materials = read_materials(model)
     blocks = read_blocks(model)
+    definitions = Definitions(blocks)
     units = adopted_units(model.Settings.ModelUnitSystem.name, units, adopt)
     if pages is not None:
         from .rhino_pages import read_pages
@@ -2753,7 +2874,8 @@ def import_3dm(path: str, progress=None, units: str = "mm",
         if isinstance(obj.Geometry, r3.InstanceReference):
             name = placed_block_name(attrs, obj.Geometry, blocks, index)
             for part in instance_to_objects(obj.Geometry, name, meta, blocks,
-                                            layers, materials, step):
+                                            layers, materials, step,
+                                            definitions, str(attrs.Id)):
                 counter += 1
                 out.append(part)
             continue

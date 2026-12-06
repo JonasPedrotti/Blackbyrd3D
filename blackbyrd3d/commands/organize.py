@@ -232,10 +232,22 @@ def cmd_insert(ctx):
                    if v["name"] == choice)
     compound = g.make_compound(bd["shapes"])
     placed = g.translate(compound, point)
-    count = sum(1 for o in ctx.scene.all() if o.block_id == bid) + 1
+    count = _instances(ctx.scene.all()).get(bid, 0) + 1
     inst = ctx.scene.add(placed, name=f"{choice} {count:02d}")
     ctx.scene.update(inst.id, block_id=bid)
     ctx.echo(f"Inserted '{choice}' at {point}.")
+
+
+def _instances(objs) -> dict:
+    """{block id: how many instances} among `objs`.
+
+    An instance brought in from Rhino is one object a member, held
+    together as a group, so it is the group that is counted once."""
+    seen = {}
+    for o in objs:
+        if o.block_id:
+            seen.setdefault(o.block_id, set()).add(o.group_id or o.id)
+    return {bid: len(keys) for bid, keys in seen.items()}
 
 
 @command("blocklist", aliases=("blockmanager",), mutates=False)
@@ -246,8 +258,9 @@ def cmd_blocklist(ctx):
         ctx.echo("No block definitions.")
     else:
         lines = []
+        counts = _instances(ctx.scene.all())
         for bid, bd in defs.items():
-            n = sum(1 for o in ctx.scene.all() if o.block_id == bid)
+            n = counts.get(bid, 0)
             lines.append(f"{bd['name']}: {n} instance(s), "
                          f"{len(bd['shapes'])} shape(s)")
         ctx.echo("Blocks — " + "; ".join(lines))
@@ -262,9 +275,10 @@ def cmd_count(ctx):
     by_kind = {}
     for o in objs:
         by_kind[o.kind] = by_kind.get(o.kind, 0) + 1
-        if o.block_id and o.block_id in ctx.scene.block_defs:
-            bname = ctx.scene.block_defs[o.block_id]["name"]
-            by_block[bname] = by_block.get(bname, 0) + 1
+    for bid, n in _instances(objs).items():
+        if bid in ctx.scene.block_defs:
+            bname = ctx.scene.block_defs[bid]["name"]
+            by_block[bname] = by_block.get(bname, 0) + n
     parts = [f"{n}× {k}" for k, n in sorted(by_kind.items())]
     ctx.echo(f"{len(objs)} visible object(s): " + ", ".join(parts))
     if by_block:

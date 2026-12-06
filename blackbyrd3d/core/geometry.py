@@ -570,7 +570,7 @@ def apply_matrix(shape, matrix):
         trsf.SetValues(m[0, 0], m[0, 1], m[0, 2], m[0, 3],
                        m[1, 0], m[1, 1], m[1, 2], m[1, 3],
                        m[2, 0], m[2, 1], m[2, 2], m[2, 3])
-        return BRepBuilderAPI_Transform(shape, trsf, True).Shape()
+        return _apply_trsf(shape, trsf)
     gt = gp_GTrsf()
     gt.SetVectorialPart(gp_Mat(*a.flatten()))
     gt.SetTranslationPart(gp_XYZ(*m[:3, 3]))
@@ -5627,6 +5627,9 @@ def _apply_trsf(shape, trsf: gp_Trsf, copy: bool = True) -> TopoDS_Shape:
     from .level import LevelShape
     if isinstance(shape, (TextShape, HatchShape, DimensionShape, LevelShape)):
         return shape.transformed(_transform_matrix(trsf))
+    from . import blocks
+    if blocks.is_shared(shape) and blocks.keeps_sharing(trsf):
+        return blocks.moved(shape, trsf)
     return BRepBuilderAPI_Transform(shape, trsf, copy).Shape()
 
 

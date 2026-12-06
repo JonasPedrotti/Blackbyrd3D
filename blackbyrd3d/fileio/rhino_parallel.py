@@ -80,6 +80,9 @@ MAX_WORKERS = 16
 # the kind the file claims, which is all the parent needs to come back for
 # it later. See `rhino.worth_deferring`.
 DEFERRED = "deferred"
+# A piece of a block instance, sent as (BLOCKREF, (definition id, member),
+# matrix) rather than converted: its definition comes once, on its own.
+BLOCKREF = "blockref"
 
 # Without fork every worker holds its own copy of the model, so the ceiling
 # is memory rather than cores.
@@ -350,18 +353,20 @@ def _convert(indices: list[int]):
                         ("brep", len(geo.Faces))))
             continue
         if isinstance(geo, r3.InstanceReference):
-            # Expanded whole, however big its members are: sharing one out
-            # would mean reading a mesh in ranges and then placing the ranges
-            # separately, and a definition holding a survey mesh is not a
-            # drawing anyone has yet brought us.
+            # Where each piece stands and what it places, not the piece
+            # itself: a definition is converted once, by _convert_definition,
+            # however many instances place it.
             name = rhino.placed_block_name(attrs, geo, _BLOCKS, i)
             try:
-                parts = rhino.instance_to_objects(geo, name, meta, _BLOCKS,
-                                                  _LAYERS, _MATERIALS)
+                parts = rhino.instance_parts(geo, name, meta, _BLOCKS,
+                                             _LAYERS, _MATERIALS,
+                                             str(attrs.Id))
             except Exception:                                   # noqa: BLE001
                 parts = []
-            out.append((i, [(part_name, part_meta, [_encode(shape)])
-                            for part_name, shape, part_meta in parts], None))
+            out.append((i, [(part_name, part_meta,
+                             [(BLOCKREF, source, matrix.tolist())])
+                            for part_name, part_meta, source, matrix in parts],
+                        None))
             continue
         try:
             shapes = rhino.object_to_shapes(geo, source=(_PATH, i))
@@ -371,6 +376,42 @@ def _convert(indices: list[int]):
                    if s is not None and not s.IsNull()]
         out.append((i, [(attrs.Name or "", meta, encoded)], None))
     return out
+
+
+def _convert_member(job):
+    """(definition id, member index, [encoded shape]) for one member of a
+    block definition: a member a job, so a block's heavy parts convert side
+    by side rather than one after another in a single worker."""
+    from . import rhino
+    definition_id, index = job
+    members = (_BLOCKS.get(definition_id) or {}).get("members", ())
+    try:
+        shapes = rhino.object_to_shapes(members[index][0])
+    except Exception:                                           # noqa: BLE001
+        shapes = []
+    return definition_id, index, [_encode(s) for s in shapes
+                                  if s is not None and not s.IsNull()]
+
+
+def _member_jobs(wanted) -> tuple[list, dict]:
+    """The (definition id, member index) each wanted definition converts,
+    and each definition's name."""
+    from . import rhino
+    blocks = rhino.read_blocks(_MODEL)
+    jobs, names = [], {}
+    for definition_id in sorted(wanted):
+        definition = blocks.get(definition_id) or {}
+        names[definition_id] = definition.get("name")
+        for index, (geo, _attrs) in enumerate(definition.get("members", ())):
+            if not isinstance(geo, r3.InstanceReference):
+                jobs.append((definition_id, index))
+    return jobs, names
+
+
+def _is_blockref(payload) -> bool:
+    """Whether a worker sent where a block's piece stands, not the piece."""
+    return (isinstance(payload, tuple) and len(payload) == 3
+            and payload[0] == BLOCKREF)
 
 
 def _read_piece(job):
@@ -468,6 +509,7 @@ def _convert_in_pool(path: str, workers: int, cancel=None,
     ctx = mp.get_context("fork" if hasattr(os, "fork") else "spawn")
     done = 0
     deferred = {}
+    wanted = set()
     with ctx.Pool(min(workers, len(batches)),
                   initializer=_init_worker, initargs=(path,)) as pool:
         converted = pool.imap_unordered(_convert, batches)
@@ -483,6 +525,8 @@ def _convert_in_pool(path: str, workers: int, cancel=None,
                 if size is not None:
                     deferred[index] = (parts[0][0], parts[0][1], size)
                     continue
+                wanted.update(payload[1][0] for _n, _m, payloads in parts
+                              for payload in payloads if _is_blockref(payload))
                 # Counted whether or not it brought anything with it: a
                 # definition's own content is an object the workers are done
                 # with, and leaving it out held the bar short of the end.
@@ -490,6 +534,14 @@ def _convert_in_pool(path: str, workers: int, cancel=None,
                 if parts:
                     rows.append((index, parts))
             yield ("batch", done, total, rows)
+        if wanted:
+            yield ("status", done / total, "Converting blocks…")
+            jobs, names = _member_jobs(wanted)
+            found = {d: (names[d], {}) for d in names}
+            for definition_id, index, encoded in pool.imap_unordered(
+                    _convert_member, jobs):
+                found[definition_id][1][index] = encoded
+            yield ("definitions", found)
         if deferred:
             yield from _share_out(pool, deferred, done, total, workers,
                                   cancel, path)
@@ -648,6 +700,7 @@ def _assemble(messages, report, opening: str = "", path: str = "",
     of them is known and they can share one reopening of the file.
     """
     total, rows, file_units, found_cameras = None, [], None, {}
+    definitions = {}
     ended = False
     # What to repaint between messages. The bar must not creep while the
     # helper is thinking, so a heartbeat repeats the last real update rather
@@ -660,8 +713,8 @@ def _assemble(messages, report, opening: str = "", path: str = "",
         if kind == "batch":
             _, done, total, results = message
             rows.extend((index, [(name, meta,
-                                  [p if _is_deferred(p) else _decode(p)
-                                   for p in encoded])
+                                  [p if _is_deferred(p) or _is_blockref(p)
+                                   else _decode(p) for p in encoded])
                                  for name, meta, encoded in parts])
                         for index, parts in results)
             latest = (done / (total or 1),
@@ -679,6 +732,11 @@ def _assemble(messages, report, opening: str = "", path: str = "",
             units = rhino_module().adopted_units(file_units, units, adopt)
         elif kind == "cameras":
             found_cameras = message[1]
+        elif kind == "definitions":
+            for definition_id, (name, members) in message[1].items():
+                definitions[definition_id] = (name, {
+                    index: [_decode(p) for p in encoded]
+                    for index, encoded in members.items()})
         elif kind == "end":
             ended = True
         elif kind == "layers":
@@ -712,10 +770,19 @@ def _assemble(messages, report, opening: str = "", path: str = "",
     pending = (rhino_module().PendingFile(path, owed, objects=total)
                if owed else None)
 
+    placing = rhino_module().Definitions({})
+    for definition_id, (name, members) in definitions.items():
+        placing.add(definition_id, members, name)
     out, counter = [], 0
     for _, parts in rows:
         for name, meta, shapes in parts:
             for shape in shapes:
+                if _is_blockref(shape):
+                    _, source, matrix = shape
+                    if source[0] in definitions:
+                        out.extend(placing.place(name, meta, tuple(source),
+                                                 matrix))
+                    continue
                 counter += 1
                 if _is_deferred(shape):
                     shape = rhino_module()._deferred_from_file(

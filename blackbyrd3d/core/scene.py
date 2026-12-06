@@ -102,6 +102,9 @@ class SceneObject:
     # groups it sits in, outermost first, joined by GROUP_SEP
     group_id: str | None = None
     block_id: str | None = None        # instance of a block definition
+    # which of its definition's shapes this object places, when it shares
+    # that shape's geometry (core/blocks.py); None for a copy of its own
+    block_member: int | None = None
     color: tuple[float, float, float] | None = None   # None -> layer color
     # {"metallic","roughness","opacity"} and optionally "color", which only
     # rendered mode reads — see Scene.render_color_of
@@ -195,7 +198,11 @@ class SceneObject:
         if self._mesh is None:
             with _tess_lock(shape):
                 if self._mesh is None:
-                    self._mesh = tessellate(shape)
+                    placed = (self._scene.instance_mesh(self, shape)
+                              if self.block_member is not None
+                              and self._scene is not None else None)
+                    self._mesh = (placed if placed is not None
+                                  else tessellate(shape))
         return self._mesh
 
     @property
@@ -249,6 +256,8 @@ class Scene:
         self.sheet_groups: list = []    # SheetGroups the sheets sit in
         self.units: str = "mm"          # document units (utils/units.py)
         self.block_defs: dict = {}      # id -> {"name", "shapes": [TopoDS]}
+        from .blocks import DefinitionMeshes
+        self.block_meshes = DefinitionMeshes()
         self.annot_styles: dict = {}    # name -> text/dim style overrides
         # the built-in styles the sheets are lettered in, "metric" or
         # "inch"; None for the ones the units give (layout.style_set)
@@ -371,6 +380,31 @@ class Scene:
         self._order.append(obj.id)
         self.notify("objects")
         return obj
+
+    def instance_base(self, obj, shape=None):
+        """(definition shape, placement matrix) when `obj` is a block
+        instance sharing its definition's geometry, else None."""
+        from . import blocks
+        if obj.block_member is None:
+            return None
+        bd = self.block_defs.get(obj.block_id)
+        shapes = bd.get("shapes", ()) if bd else ()
+        if not 0 <= obj.block_member < len(shapes):
+            return None
+        base = shapes[obj.block_member]
+        matrix = blocks.matrix_of(obj.shape if shape is None else shape, base)
+        return None if matrix is None else (base, matrix)
+
+    def instance_mesh(self, obj, shape):
+        """An instance's mesh, moved from its definition's, or None when it
+        has geometry of its own and is meshed as anything else is."""
+        from . import blocks
+        found = self.instance_base(obj, shape)
+        if found is None:
+            return None
+        base, matrix = found
+        return blocks.placed_mesh(self.block_meshes.of(base, tessellate),
+                                  matrix)
 
     def add_from(self, shape, like: SceneObject) -> SceneObject:
         """Add a shape carrying over another object's display attributes
@@ -804,6 +838,8 @@ class Scene:
         self.layouts = []
         self.sheet_groups = []
         self.block_defs = {}
+        from .blocks import DefinitionMeshes
+        self.block_meshes = DefinitionMeshes()
         self.annot_styles = {}
         self.annot_style_set = None
         self.text_height_measures = "capitals"

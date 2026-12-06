@@ -94,6 +94,30 @@ def _has_work(path: str) -> bool:
     return False
 
 
+# How closely a fingerprint integrates a volume. The exact measure took
+# three seconds on one filleted chair part, after every open, save and
+# close; this one takes a fraction of that and lands within a few parts
+# in a million, far inside what replay allows.
+_FINGERPRINT_EPS = 1e-3
+
+
+def fingerprint_size(shape, kind: str) -> float:
+    """What a fingerprint records as an object's size. Journal and replay
+    both measure through here, so they agree however rough it is."""
+    if kind == "curve":
+        return geometry.curve_length(shape)
+    if kind != "solid":
+        return 0.0
+    from OCP.TopoDS import TopoDS_Shape
+    if not isinstance(shape, TopoDS_Shape):
+        return geometry.volume(shape)
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    props = GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape, props, _FINGERPRINT_EPS)
+    return props.Mass()
+
+
 def file_stamp(path: str) -> dict:
     """Size and time of a file, to tell later whether it is still the
     file a line of the journal speaks of."""
@@ -137,6 +161,7 @@ class SessionJournal:
         self._cmd_layouts_at_start: set = set()
         self._pending_ckpts: list[str] = []
         self._last_cp = None
+        self._sizes: dict = {}       # id -> (shape, kind, size), see write_fingerprint
         from .. import __version__
         self._write({"ev": "session", "ver": self.VERSION,
                      "app": __version__})
@@ -370,6 +395,7 @@ class SessionJournal:
         """A checkable summary of the scene, for replay verification."""
         self.flush()
         objs = []
+        sizes = {}
         for o in self.scene.all():
             if not o.shape_ready:
                 # Measuring it would convert it: on a file whose hidden
@@ -377,12 +403,15 @@ class SessionJournal:
                 # work after every open, and what deferring exists to avoid.
                 objs.append({"id": o.id, "kind": o.kind, "deferred": True})
                 continue
-            try:
-                size = (geometry.volume(o.shape) if o.kind == "solid"
-                        else geometry.curve_length(o.shape)
-                        if o.kind == "curve" else 0.0)
-            except Exception:                              # noqa: BLE001
-                size = 0.0
+            known = self._sizes.get(o.id)
+            if known is not None and known[0] is o.shape and known[1] == o.kind:
+                size = known[2]
+            else:
+                try:
+                    size = fingerprint_size(o.shape, o.kind)
+                except Exception:                          # noqa: BLE001
+                    size = 0.0
+            sizes[o.id] = (o.shape, o.kind, size)
             try:
                 mn, mx = o.bbox()
             except Exception:                              # noqa: BLE001
@@ -390,6 +419,7 @@ class SessionJournal:
             objs.append({"id": o.id, "kind": o.kind,
                          "size": round(float(size), 6),
                          "bb": [round(float(v), 6) for v in (*mn, *mx)]})
+        self._sizes = sizes
         self._write({"ev": "fp", "objects": objs})
 
     @_safe

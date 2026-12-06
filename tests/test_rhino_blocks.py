@@ -183,8 +183,20 @@ def test_parts_are_named_after_the_instance_that_placed_them(by_name):
 def _summary(objects):
     """What an import came to, in a form two paths can be compared by."""
     out = []
+    groups = {}
     for name, shape, meta in objects:
         lo, hi = _bbox(shape)
+        meta = dict(meta)
+        if meta.get("group"):
+            # an import gives its groups ids of its own: which go together
+            # is what both paths must agree on
+            meta["group"] = groups.setdefault(meta["group"], len(groups))
+        block = meta.pop("block", None)
+        if block is not None:
+            # its id is this import's own and its shapes are geometry
+            meta["block"] = (block["name"], block["member"],
+                             len(block["shapes"]),
+                             tuple(np.round(block["matrix"], 6).ravel()))
         out.append((name, meta, tuple(np.round(lo, 6)),
                     tuple(np.round(hi, 6))))
     return out
