@@ -15,6 +15,9 @@
   the program restarts.
 - **Delete in the object list.** Delete or Backspace in the list of
   stacked objects deletes the highlighted one and closes the list.
+- **DupBorder on picked faces.** Faces Ctrl+Shift-picked on a solid or
+  polysurface give back the border around them, and the new curves stay
+  selected.
 
 ## 0.11.0
 

@@ -156,6 +156,27 @@ def test_dupborder_command(env):
     assert g.curve_length(curves[0].shape) == pytest.approx(30.0)
 
 
+def test_dupborder_on_a_held_face_of_a_solid(env):
+    scene, sel, hist, ctx, proc = env
+    box = scene.add(g.make_box((0, 0, 0), 10, 10, 10))
+    sel.set_subobjects([(box.id, "face", 0)])
+    proc.run("dupborder")
+    assert not proc.busy
+    curves = [o for o in scene.all() if o.kind == "curve"]
+    assert len(curves) == 1
+    assert g.curve_length(curves[0].shape) == pytest.approx(40.0)
+
+
+def test_dupborder_on_held_neighbour_faces_skips_the_shared_edge(env):
+    scene, sel, hist, ctx, proc = env
+    box = scene.add(g.make_box((0, 0, 0), 10, 10, 10))
+    sel.set_subobjects([(box.id, "face", 0), (box.id, "face", 2)])
+    proc.run("dupborder")
+    curves = [o for o in scene.all() if o.kind == "curve"]
+    assert len(curves) == 1
+    assert g.curve_length(curves[0].shape) == pytest.approx(60.0)
+
+
 def test_dupedge_command(env):
     scene, sel, hist, ctx, proc = env
     box = scene.add(g.make_box((0, 0, 0), 2, 2, 2))

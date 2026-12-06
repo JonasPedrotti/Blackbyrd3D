@@ -156,13 +156,35 @@ def test_an_ordinary_command_still_lets_go_when_it_is_done(env):
     """Picking objects to tell a command which ones is a pick it spends."""
     scene, sel, proc = env
     # Not explode (#143 leaves its pieces selected) nor a transform (it
-    # keeps what it moves): dupborder acts on the pick and is done with it.
+    # keeps what it moves): edgesrf acts on the pick and is done with it.
+    a = scene.add(g.make_line((0, 0, 0), (10, 0, 0)))
+    b = scene.add(g.make_line((0, 10, 0), (10, 10, 0)))
+    sel.set([a.id, b.id])
+    proc.run("edgesrf")
+    assert len(scene.all()) == 3, "it made the surface"
+    assert sel.ids == []
+
+
+def test_dupborder_leaves_the_curves_it_made_selected(env):
+    scene, sel, proc = env
     srf = scene.add(g.extrude(g.make_line((0, 0, 0), (10, 0, 0)),
                               (0.0, 0.0, 1.0), 10.0))
     sel.set([srf.id])
     proc.run("dupborder")
-    assert len(scene.all()) == 2, "it made the border"
-    assert sel.ids == []
+    border = [o for o in scene.all() if o.kind == "curve"]
+    assert len(border) == 1
+    assert sel.ids == [border[0].id]
+
+
+def test_dupborder_on_a_held_face_leaves_its_border_selected(env):
+    scene, sel, proc = env
+    box = scene.add(g.make_box((0, 0, 0), 10, 10, 10))
+    sel.set_subobjects([(box.id, "face", 0)])
+    proc.run("dupborder")
+    border = [o for o in scene.all() if o.kind == "curve"]
+    assert len(border) == 1
+    assert sel.ids == [border[0].id]
+    assert sel.subobjects == []
 
 
 @pytest.mark.parametrize("command,answers", [
