@@ -16,11 +16,11 @@ jobs:
   tests:
     if: github.repository == 'JonasPedrotti/Blackbyrd3D'
     runs-on: ubuntu-latest
-    # four runners side by side, each with a quarter of the test files
+    # six runners side by side, each with a sixth of the tests
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5]
     name: tests (${{ matrix.shard }})
     steps:
       - uses: actions/checkout@v5
@@ -40,13 +40,15 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          # one job saves the shared cache, the others only read it
+          save-cache: ${{ matrix.shard == 0 }}
       - name: Install
         run: uv sync --extra dev --locked --python 3.12
       - name: Unit tests
         env:
           QT_QPA_PLATFORM: offscreen
           TEST_SHARD: ${{ matrix.shard }}
-          TEST_SHARDS: 4
+          TEST_SHARDS: 6
         # -n auto: the tests are independent and each one brings its own
         # settings, journal and autosave directories, so they run one per
         # core. Memory is the limit, not cores: each worker can pass 2 GB,
@@ -65,6 +67,8 @@ jobs:
           sudo apt-get update && sudo apt-get install -y libgl1 libegl1 \
             libfontconfig1
       - uses: astral-sh/setup-uv@v7
+        with:
+          save-cache: false
       - name: Install
         run: uv sync --locked --python 3.12
       - name: byrd3d-batch smoke test
