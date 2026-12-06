@@ -166,6 +166,12 @@ class SettingsDialog(QDialog):
         root.addLayout(footer)
         self._show_scale_state()
 
+    def show_page(self, name: str):
+        """Open on the page with this sidebar name."""
+        found = self.sidebar.findItems(name, Qt.MatchFlag.MatchExactly)
+        if found:
+            self.sidebar.setCurrentItem(found[0])
+
     # ------------------------------------------------------------- mouse
 
     def _mouse_page(self) -> QWidget:
