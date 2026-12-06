@@ -9,13 +9,18 @@ language, live apply, and one-click import for Rhino alias files.
 
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import QRect, QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFontComboBox,
-    QFrame, QHBoxLayout, QHeaderView, QLabel,
-    QListWidget, QMessageBox, QPushButton, QRadioButton, QSlider, QSpinBox,
-    QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QComboBox, QCompleter, QDialog, QFileDialog,
+    QFontComboBox, QFrame, QHBoxLayout, QHeaderView, QKeySequenceEdit, QLabel,
+    QLineEdit,
+    QListWidget, QMessageBox, QPushButton, QRadioButton, QSizeGrip, QSlider,
+    QSpinBox,
+    QStackedWidget, QStyledItemDelegate, QTableWidget, QTableWidgetItem,
+    QVBoxLayout, QWidget,
 )
 
 from ..commands import base as cmd_base
@@ -23,13 +28,50 @@ from ..ai.model_discovery import ModelDiscovery as _ModelDiscovery
 from ..core.snaps import SNAP_TYPES
 from ..utils.config import (
     DEFAULT_SHORTCUTS, parse_chord, parse_rhino_aliases, parse_shortcuts,
+    tidy_macro,
 )
 from .. import launcher
 from . import theme
-from .dialogs import untether
+from .card_dialog import CardDialog
 
 # the slider's range, which launcher._apply_ui_scale also holds to
 SCALE_MIN, SCALE_MAX = 100, 150
+
+
+class _KeyRecorder(QStyledItemDelegate):
+    """Edits a shortcut cell by pressing the keys instead of typing them."""
+
+    def createEditor(self, parent, option, index):
+        editor = QKeySequenceEdit(parent)
+        editor.setMaximumSequenceLength(1)
+        editor.editingFinished.connect(lambda: self._finish(editor))
+        return editor
+
+    def _finish(self, editor):
+        self.commitData.emit(editor)
+        self.closeEditor.emit(editor)
+
+    def setEditorData(self, editor, index):
+        editor.setKeySequence(QKeySequence(index.data() or ""))
+
+    def setModelData(self, editor, model, index):
+        sequence = editor.keySequence()
+        if not sequence.isEmpty():
+            model.setData(index, sequence.toString())
+
+
+class _CommandCompleter(QStyledItemDelegate):
+    """Edits a command cell with the known command names offered as you type."""
+
+    def createEditor(self, parent, option, index):
+        editor = QLineEdit(parent)
+        names = [c.name for c in cmd_base.all_commands()]
+        completer = QCompleter(names, editor)
+        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        completer.setFilterMode(Qt.MatchFlag.MatchStartsWith)
+        completer.setMaxVisibleItems(12)
+        editor.setCompleter(completer)
+        return editor
 
 
 class _ScalePreview(QLabel):
@@ -114,14 +156,16 @@ def _section(title: str, subtitle: str) -> QWidget:
     return w
 
 
-class SettingsDialog(QDialog):
+class SettingsDialog(CardDialog):
     def __init__(self, window):
-        super().__init__(window)
+        super().__init__(window, "Settings", title="Blackbyrd3D Settings")
+        if sys.platform.startswith("linux"):
+            # a panel you read beside the drawing, see dialogs.untether
+            self.setWindowFlags(Qt.WindowType.Window
+                                | Qt.WindowType.FramelessWindowHint)
         self.window = window
         self.cfg = window.cfg
-        self.setWindowTitle("Blackbyrd3D Settings")
-        self.resize(760, 620)
-        untether(self, over=window)   # a panel you read beside the drawing
+        self.resize(800, 660)
 
         self.sidebar = QListWidget()
         self.sidebar.setFixedWidth(160)
@@ -143,6 +187,7 @@ class SettingsDialog(QDialog):
         btn_defaults = QPushButton("Restore Defaults")
         btn_defaults.clicked.connect(self._restore_defaults)
         btn_close = QPushButton("Close")
+        btn_close.setObjectName("primaryButton")
         btn_close.setDefault(True)
         btn_close.clicked.connect(self.accept)
         # while a new interface scale waits, the footer says so beside
@@ -157,13 +202,18 @@ class SettingsDialog(QDialog):
         footer.addSpacing(12)
         footer.addWidget(self.btn_restart_now)
         footer.addWidget(btn_close)
+        # frameless, so the corner grip is what resizes it
+        grip = QSizeGrip(self.card)
+        grip.setStyleSheet("background: transparent;")
+        footer.addWidget(grip, 0,
+                         Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignRight)
 
         body = QHBoxLayout()
         body.addWidget(self.sidebar)
         body.addWidget(self.pages, 1)
-        root = QVBoxLayout(self)
-        root.addLayout(body, 1)
-        root.addLayout(footer)
+        self.column.addSpacing(6)
+        self.column.addLayout(body, 1)
+        self.column.addLayout(footer)
         self._show_scale_state()
 
     def show_page(self, name: str):
@@ -281,10 +331,15 @@ class SettingsDialog(QDialog):
                           "What you press to run a command, by key or by "
                           "mouse button.")
         layout.addWidget(_section("Keyboard",
-                                  "Any key, any command. Import accepts "
+                                  "Any key, any command. Click a shortcut "
+                                  "and press the new keys. Import accepts "
                                   "simple text files ('F5 zoomextents' or "
                                   "'ctrl+b=box' per line) or JSON."))
         self.key_table = self._binding_table("Shortcut", self._shortcuts_changed)
+        self.key_table.setItemDelegateForColumn(0, _KeyRecorder(self.key_table))
+        self.key_table.cellClicked.connect(
+            lambda row, col: col == 0 and self.key_table.editItem(
+                self.key_table.item(row, 0)))
         with QSignalBlocker(self.key_table):
             for key, cmd in sorted(
                     (self.cfg.get("shortcuts", default={}) or {}).items()):
@@ -325,6 +380,7 @@ class SettingsDialog(QDialog):
         for col in (0, 1):
             table.horizontalHeader().setSectionResizeMode(
                 col, QHeaderView.ResizeMode.Stretch)
+        table.setItemDelegateForColumn(1, _CommandCompleter(table))
         table.itemChanged.connect(on_change)
         return table
 
@@ -339,7 +395,7 @@ class SettingsDialog(QDialog):
             if not chord_item or not cmd_item:
                 continue
             chord = chord_item.text().strip()
-            cmd = cmd_item.text().strip().lower()
+            cmd = self._command_text(self.chord_table, cmd_item)
             if not chord or not cmd or parse_chord(chord) is None:
                 continue
             chords[chord] = cmd
@@ -354,7 +410,7 @@ class SettingsDialog(QDialog):
             if not key_item or not cmd_item:
                 continue
             key = key_item.text().strip()
-            cmd = cmd_item.text().strip().lower()
+            cmd = self._command_text(self.key_table, cmd_item)
             if not key or not cmd:
                 continue
             sequence = QKeySequence(key)
@@ -416,6 +472,8 @@ class SettingsDialog(QDialog):
             0, QHeaderView.ResizeMode.Stretch)
         self.alias_table.horizontalHeader().setSectionResizeMode(
             1, QHeaderView.ResizeMode.Stretch)
+        self.alias_table.setItemDelegateForColumn(
+            1, _CommandCompleter(self.alias_table))
         for alias, cmd in sorted(
                 (self.cfg.get("aliases", default={}) or {}).items()):
             self._add_row(self.alias_table, alias, cmd)
@@ -434,7 +492,7 @@ class SettingsDialog(QDialog):
             if not a_item or not c_item:
                 continue
             alias = a_item.text().strip().lower()
-            cmd = c_item.text().strip().lower()
+            cmd = self._command_text(self.alias_table, c_item)
             if alias and cmd:
                 aliases[alias] = cmd
         self.cfg.set("aliases", aliases)
@@ -917,7 +975,17 @@ class SettingsDialog(QDialog):
 
     # ------------------------------------------------------------ shared
 
+    @staticmethod
+    def _command_text(table: QTableWidget, item: QTableWidgetItem) -> str:
+        """The cell's command, tidied in the cell too as it is read."""
+        cmd = tidy_macro(item.text())
+        if cmd != item.text():
+            with QSignalBlocker(table):
+                item.setText(cmd)
+        return cmd
+
     def _add_row(self, table: QTableWidget, a: str, b: str):
+        b = tidy_macro(b)
         # avoid duplicate keys: update in place
         keyboard = table is getattr(self, "key_table", None)
         if keyboard:
