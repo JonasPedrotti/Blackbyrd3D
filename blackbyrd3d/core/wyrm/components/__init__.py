@@ -72,6 +72,8 @@ NICKNAMES = {
     "rotate": ("rot",), "move": ("mv",),
     "list_item": ("item", "li"),
     "remove_item": ("cull", "delete", "ri"),
+    "merge": ("mrg", "combine", "entwine"),
+    "weave": ("wv", "interleave", "zip"),
     "addition": ("add", "plus", "+"), "subtraction": ("sub", "minus"),
     "multiplication": ("mul", "times", "*"), "division": ("div", "/"),
     "series": ("ser",), "range": ("rng",), "random": ("rnd", "rand"),

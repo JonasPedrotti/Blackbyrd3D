@@ -66,7 +66,7 @@ def test_the_add_menu_offers_the_geometries_with_their_icons(win):
         "Point", "Curve", "Brep", "Mesh", "Boolean Toggle", "Colour Swatch",
         "Geometry Pipeline", "Panel", "Number Slider", "Addition",
         "Subtraction", "Multiplication", "Division", "Series", "Range",
-        "Random", "Round", "List Item", "Remove Item", "Concatenate",
+        "Random", "Round", "List Item", "Remove Item", "Merge", "Weave", "Concatenate",
         "Text Tag", "Level", "Construct Point", "Vector", "Distance", "Unit X", "Unit Y", "Unit Z",
         "Deconstruct Point", "Contour", "Point On Curve", "Divide Curve",
         "Curve Corners",
@@ -2546,7 +2546,7 @@ def test_the_node_bar_shows_every_component_by_category(win):
         "Input": ["toggle", "swatch", "pipeline", "panel", "slider"],
         "Math": ["addition", "subtraction", "multiplication", "division",
                  "series", "range", "random", "round"],
-        "List": ["list_item", "remove_item"],
+        "List": ["list_item", "remove_item", "merge", "weave"],
         "Text": ["concatenate", "text_tag", "level"],
         "Vector": ["construct_point", "vector", "distance", "unit_x",
                    "unit_y", "unit_z", "deconstruct_point"],
@@ -2582,7 +2582,7 @@ def test_a_tab_shows_its_own_components_and_only_those(win):
     QApplication.processEvents()
     shown = {key for key, button in bar.buttons.items()
              if button.isVisibleTo(bar)}
-    assert shown == {"list_item", "remove_item"}
+    assert shown == {"list_item", "remove_item", "merge", "weave"}
 
 
 def test_the_node_bar_opens_on_the_tab_last_chosen(win):
