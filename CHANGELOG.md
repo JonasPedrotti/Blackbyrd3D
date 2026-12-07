@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.1
 
 - **Pictures at their map position.** An image with a world file beside
   it (.jgw, .pgw, .wld) can go straight to where it lies, as a Picture,
