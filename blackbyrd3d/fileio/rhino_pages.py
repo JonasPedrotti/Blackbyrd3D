@@ -510,11 +510,11 @@ def _view_angles(direction, up) -> tuple:
     """(azimuth, elevation) of a camera looking along `direction`, as our
     views have them. Looking straight up or down, the azimuth is what puts
     Rhino's up at the top of the window."""
-    elevation = math.asin(max(-1.0, min(1.0, -direction[2])))
+    from .rhino import camera_angles
+    azimuth, elevation = camera_angles(direction, up)
     if abs(direction[2]) > 0.999:
-        return (math.atan2(-up[1], -up[0]),
-                math.copysign(math.pi / 2, elevation))
-    return math.atan2(-direction[1], -direction[0]), elevation
+        elevation = math.copysign(math.pi / 2, elevation)
+    return azimuth, elevation
 
 
 def _plain(text) -> str:

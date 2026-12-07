@@ -2382,6 +2382,8 @@ def dimension_to_shape(geo, styles: dict):
     kind, which is left out as it always was."""
     from ..core.dimension import DimensionShape
     kind = str(geo.AnnotationType).rsplit(".", 1)[-1]
+    if kind in ("Radius", "Diameter", "Angular", "Angular3pt"):
+        return _round_dimension_to_shape(geo, kind, styles)
     if kind not in ("Rotated", "Aligned"):
         return None
     points = _linear_points(geo)
@@ -2400,6 +2402,44 @@ def dimension_to_shape(geo, styles: dict):
                               tuple(o + x * xl + y * yl), direction=tuple(x),
                               normal=tuple(np.cross(x, y)), **style)
     except geometry.GeometryError:
+        return None
+
+
+def _round_dimension_to_shape(geo, kind: str, styles: dict):
+    """A Rhino radius, diameter or angle dimension as a model one, from
+    the points rhino3dm gives in the world: the centre, the point on the
+    circle and the knee of the leader, or the vertex, a point on each side
+    and where the arc passes."""
+    from ..core.dimension import (AngularDimensionShape,
+                                  DiameterDimensionShape,
+                                  RadialDimensionShape)
+    try:
+        points = {k: (p.X, p.Y, p.Z) for k, p in geo.Points.items()}
+    except Exception:                                      # noqa: BLE001
+        return None
+    plane = geo.Plane
+    normal = np.cross([plane.XAxis.X, plane.XAxis.Y, plane.XAxis.Z],
+                      [plane.YAxis.X, plane.YAxis.Y, plane.YAxis.Z])
+    style = dict(styles.get(str(geo.DimensionStyleId), {}))
+    # the R, Ø or ° is the dimension's own; only the number tells the look
+    said = str(geo.PlainText or "").strip()
+    number = said.lstrip("RrØø⌀ ").rstrip("° ")
+    try:
+        if kind in ("Radius", "Diameter"):
+            shape_kind = (DiameterDimensionShape if kind == "Diameter"
+                          else RadialDimensionShape)
+            shape = shape_kind(points["centerpt"], points["radiuspt"],
+                               points.get("kneept", points["dimlinept"]),
+                               normal=tuple(normal), **style)
+        else:
+            shape = AngularDimensionShape(
+                points["centerpt"], points["defpt1"], points["defpt2"],
+                points["dimlinept"], normal=tuple(normal), **style)
+        look = _written_look(number, shape.measured)
+        if kind.startswith("Angular"):
+            look.pop("suffix", None)
+        return shape.edited(**look)
+    except (KeyError, TypeError, geometry.GeometryError):
         return None
 
 
@@ -2763,18 +2803,38 @@ def _camera_state(vp, default_fov: float, math):
             return None
         target = loc + d * along
         distance = along
-    back = -d                                  # target to eye
-    elevation = math.asin(float(np.clip(back[2], -1.0, 1.0)))
-    if abs(math.cos(elevation)) < 1e-3:
-        # looking straight up or down: the up vector says which way round
-        sign = 1.0 if back[2] > 0 else -1.0
-        azimuth = math.atan2(-up[1] * sign, -up[0] * sign)
-    else:
-        azimuth = math.atan2(back[1], back[0])
+    azimuth, elevation = camera_angles(d, up)
     return {"target": target.tolist(), "distance": float(distance),
             "azimuth": float(azimuth), "elevation": float(elevation),
             "fov": float(fov),
             "projection": "parallel" if parallel else "perspective"}
+
+
+def camera_angles(direction, up) -> tuple:
+    """(azimuth, elevation) of a Rhino camera looking along `direction`
+    with `up` at the top of its window, as our views have them.
+
+    Our views keep world Z up and cannot roll. Looking straight up or
+    down, the azimuth is what puts Rhino's up at the top. A camera a few
+    degrees off the vertical whose up points back past the pole, as Rhino
+    leaves a Perspective turned to look down, would otherwise come in
+    upside down: there too the up vector decides, and the view leans the
+    few degrees the other way rather than turning half round."""
+    import math
+    d = np.asarray(direction, float)
+    d = d / np.linalg.norm(d)
+    up = np.asarray(up, float)
+    back = -d                                  # target to eye
+    elevation = math.asin(float(np.clip(back[2], -1.0, 1.0)))
+    sign = 1.0 if back[2] > 0 else -1.0
+    from_up = math.atan2(-up[1] * sign, -up[0] * sign)
+    if abs(math.cos(elevation)) < 1e-3 or np.linalg.norm(up[:2]) < 1e-12:
+        return (from_up if np.linalg.norm(up[:2]) >= 1e-12
+                else math.atan2(back[1], back[0])), elevation
+    natural = np.array([0.0, 0.0, 1.0]) - d * d[2]
+    if abs(math.cos(elevation)) < 0.1 and float(np.dot(up, natural)) < 0:
+        return from_up, elevation
+    return math.atan2(back[1], back[0]), elevation
 
 
 def scaled_cameras(cameras: dict, file_units: str | None,

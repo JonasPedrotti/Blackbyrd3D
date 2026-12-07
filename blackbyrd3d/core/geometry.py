@@ -5506,6 +5506,53 @@ def curvature_at(shape, near_point: Point) -> dict:
     }
 
 
+def circle_at(shape, near_point: Point) -> dict:
+    """The circle a curve follows at the point closest to `near_point`:
+    its own for a circle or an arc, the circle of curvature for any other
+    curve. Its center, radius, plane normal and the point on the curve."""
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    from OCP.BRepLProp import BRepLProp_CLProps
+    from OCP.GeomAbs import GeomAbs_CurveType
+    edges = edges_of(shape)
+    if not edges:
+        raise GeometryError("Not a curve")
+    v = BRepBuilderAPI_MakeVertex(_pnt(near_point)).Vertex()
+    best = None
+    for edge in edges:
+        dist = BRepExtrema_DistShapeShape(v, edge)
+        if dist.IsDone() and (best is None or dist.Value() < best[0]):
+            best = (dist.Value(), edge, dist.PointOnShape2(1),
+                    dist.ParOnEdgeS2(1)
+                    if dist.SupportTypeShape2(1).value == 1 else None)
+    if best is None:
+        raise GeometryError("Not a curve")
+    _, edge, pt, t = best
+    ad = occ.edge_adaptor(edge)
+    if ad.GetType() == GeomAbs_CurveType.GeomAbs_Circle:
+        circ = ad.Circle()
+        axis = circ.Axis().Direction()
+        return {"center": pnt_tuple(circ.Location()),
+                "radius": circ.Radius(),
+                "normal": (axis.X(), axis.Y(), axis.Z()),
+                "point": pnt_tuple(pt)}
+    if t is None:
+        t = ad.FirstParameter() if pt.Distance(ad.Value(
+            ad.FirstParameter())) < pt.Distance(ad.Value(
+                ad.LastParameter())) else ad.LastParameter()
+    props = BRepLProp_CLProps(ad, t, 2, 1e-9)
+    k = props.Curvature()
+    if not props.IsTangentDefined() or k < 1e-12:
+        raise GeometryError("The curve is straight there")
+    centre, tangent, normal = gp_Pnt(), gp_Dir(), gp_Dir()
+    props.CentreOfCurvature(centre)
+    props.Tangent(tangent)
+    props.Normal(normal)
+    axis = tangent.Crossed(normal)
+    return {"center": pnt_tuple(centre), "radius": 1.0 / k,
+            "normal": (axis.X(), axis.Y(), axis.Z()),
+            "point": pnt_tuple(ad.Value(t))}
+
+
 def explode(shape) -> list:
     """Decompose: wires -> edges, shells/solids -> faces, compounds -> parts.
 
@@ -6264,7 +6311,13 @@ def shape_from_bytes(data: bytes):
     from .hatch import HATCH_TAG, HatchShape
     if data.startswith(HATCH_TAG):
         return HatchShape.from_bytes(data)
-    from .dimension import DIMENSION_TAG, DimensionShape
+    from .dimension import (ANGULAR_TAG, DIMENSION_TAG, RADIAL_TAG,
+                            AngularDimensionShape, DimensionShape,
+                            RadialDimensionShape)
+    if data.startswith(ANGULAR_TAG):
+        return AngularDimensionShape.from_bytes(data)
+    if data.startswith(RADIAL_TAG):
+        return RadialDimensionShape.from_bytes(data)
     if data.startswith(DIMENSION_TAG):
         return DimensionShape.from_bytes(data)
     from .level import LEVEL_TAG, LevelShape

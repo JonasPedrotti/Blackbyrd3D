@@ -18,7 +18,8 @@ import numpy as np
 
 from ..core import geometry, linetype
 from ..core.layers import PATH_SEPARATOR
-from ..core.dimension import DimensionShape
+from ..core.dimension import (AngularDimensionShape, DimensionShape,
+                              RadialDimensionShape)
 from ..core.layout import measured_text
 from ..core.tessellate import tessellate
 
@@ -133,6 +134,12 @@ def export_dxf(scene, path: str, only_ids: list | None = None):
             out = _write_hatch(msp, obj.shape, attribs)
             _hatch_look_out(scene, obj, out)
             continue
+        if isinstance(obj.shape, AngularDimensionShape):
+            _write_angular_dimension(msp, obj.shape, attribs)
+            continue
+        if isinstance(obj.shape, RadialDimensionShape):
+            _write_radial_dimension(msp, obj.shape, attribs)
+            continue
         if isinstance(obj.shape, DimensionShape):
             _write_dimension(msp, obj.shape, attribs)
             continue
@@ -178,6 +185,54 @@ def _write_dimension(msp, dim, attribs):
     out = msp.add_linear_dim(
         base=tuple(ocs.from_wcs(dim.at)), p1=tuple(ocs.from_wcs(dim.p1)),
         p2=tuple(ocs.from_wcs(dim.p2)), angle=angle, text=dim.text or "<>",
+        dxfattribs=dict(attribs, extrusion=tuple(normal)), override=override)
+    out.render()
+    return out.dimension
+
+
+def _write_radial_dimension(msp, dim, attribs):
+    """A model radius or diameter dimension as a DXF one, of the same
+    circle, its text where it is here."""
+    from ezdxf.math import OCS
+    _origin, _along, _across, normal = dim.frame()
+    ocs = OCS(tuple(normal))
+    override = {"dimtxt": dim.text_height, "dimasz": dim.arrow_size,
+                "dimdec": int(dim.decimals), "dimlfac": dim.length_factor,
+                "dimpost": "<> " + dim.suffix if dim.suffix else "",
+                "dimzin": 0 if dim.trailing_zeros else 8,
+                "dimgap": dim.sizes()[4], "dimdsep": ord(".")}
+    if dim.arrow == "tick":
+        override["dimtsz"] = dim.arrow_size / 2
+    add = msp.add_diameter_dim if dim.DIAMETER else msp.add_radius_dim
+    out = add(center=tuple(ocs.from_wcs(dim.center)),
+              radius=dim.radius,
+              location=tuple(ocs.from_wcs(dim.at)), text=dim.text or "<>",
+              dxfattribs=dict(attribs, extrusion=tuple(normal)),
+              override=override)
+    out.render()
+    return out.dimension
+
+
+def _write_angular_dimension(msp, dim, attribs):
+    """A model angle dimension as a DXF one: the same angle, its arc
+    through the same point."""
+    from ezdxf.math import OCS
+    _origin, _along, _across, normal = dim.frame()
+    ocs = OCS(tuple(normal))
+    start, mid, end, *_rest = dim._arc_points()
+    override = {"dimtxt": dim.text_height, "dimasz": dim.arrow_size,
+                "dimadec": int(dim.decimals),
+                "dimazin": 0 if dim.trailing_zeros else 2,
+                "dimexo": dim.sizes()[2], "dimexe": dim.sizes()[3],
+                "dimgap": dim.sizes()[4], "dimdsep": ord(".")}
+    if dim.arrow == "tick":
+        override["dimtsz"] = dim.arrow_size / 2
+
+    def at(p):
+        return tuple(ocs.from_wcs(tuple(p)))
+    out = msp.add_angular_dim_3p(
+        base=at(mid), center=at(dim.vertex), p1=at(start), p2=at(end),
+        text=dim.text or "<>",
         dxfattribs=dict(attribs, extrusion=tuple(normal)), override=override)
     out.render()
     return out.dimension

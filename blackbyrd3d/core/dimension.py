@@ -16,6 +16,9 @@ from . import geometry
 DIMENSION_TAG = b"SDIM\x01"
 
 ARROWS = ("arrow", "tick")
+# an arrowhead opens 30 degrees, as ISO 129 draws it: half its width is
+# its length times tan 15
+ARROW_HALF_WIDTH = math.tan(math.radians(15))
 
 # Everything a dimension's look is made of, with what a new one starts from.
 # Sizes are in model units; the gaps and overshoots follow the text height
@@ -220,6 +223,7 @@ class DimensionShape(TopoDS_Compound):
 
         parts = []
         self._lettering = None
+        self._heads = []
 
         def line(p, q):
             if math.dist(p, q) > 1e-12:
@@ -234,17 +238,21 @@ class DimensionShape(TopoDS_Compound):
         lo, hi = sorted((a_u, b_u))
         tick = self._style["arrow"] == "tick"
         over = ext_beyond if tick else 0.0
-        line((lo - over, 0.0), (hi + over, 0.0))
+        # with arrows the line stops where they start, not at their points
+        short = arrow if not tick and hi - lo > 2 * arrow else 0.0
+        line((lo - over + short, 0.0), (hi + over - short, 0.0))
         for end, out in ((lo, -1.0), (hi, 1.0)):
             if tick:
                 t = arrow / 2
                 line((end - t, -t), (end + t, t))
             elif arrow > 0:
                 back = end - out * arrow
-                w = arrow / 6
-                parts.append(geometry.make_polyline(
+                w = arrow * ARROW_HALF_WIDTH
+                head = geometry.make_polyline(
                     [world(end, 0.0), world(back, w), world(back, -w)],
-                    closed=True))
+                    closed=True)
+                self._heads.append(head)
+                parts.append(head)
 
         self._linework = geometry.make_compound(list(parts)) if parts             else None
         text = self.label
@@ -279,11 +287,12 @@ class DimensionShape(TopoDS_Compound):
         return geometry.make_compound(parts)
 
     def fill(self):
-        """Its figures as planar faces, counters left open, so they are
-        drawn filled as editable text is. None when there is no text or
-        its outlines do not close into regions."""
+        """Its figures and arrowheads as planar faces, counters left open,
+        so they are drawn filled as editable text is. None when there is
+        nothing to fill or the outlines do not close into regions."""
         if not hasattr(self, "_fill"):
             self._fill = None
+            faces = []
             lettering = getattr(self, "_lettering", None)
             if lettering is not None:
                 from . import occ
@@ -293,11 +302,15 @@ class DimensionShape(TopoDS_Compound):
                     wires.append(geometry.copy_shape(explorer.Current()))
                     explorer.Next()
                 try:
-                    faces = geometry.planar_regions(wires)
-                    self._fill = (geometry.make_compound(faces)
-                                  if faces else None)
+                    faces += geometry.planar_regions(wires)
                 except Exception:                          # noqa: BLE001
-                    self._fill = None
+                    pass
+            for head in getattr(self, "_heads", ()):
+                try:
+                    faces += geometry.planar_regions([head])
+                except Exception:                          # noqa: BLE001
+                    pass
+            self._fill = geometry.make_compound(faces) if faces else None
         return self._fill
 
     # --- editing ------------------------------------------------------------
@@ -434,6 +447,504 @@ class DimensionShape(TopoDS_Compound):
         return cls._from_parts(header["p1"], header["p2"], header["at"],
                                header["u"], header["n"],
                                _style(header.get("style", {})))
+
+
+RADIAL_TAG = b"SDIM\x02"
+
+
+def _plane_right(n):
+    """The plane's direction that reads to the right, its text's
+    baseline."""
+    _u, _v, n = _reading_axes(np.array([0., 0., 0.]), np.asarray(n, float))
+    if abs(n[2]) >= 0.999:
+        return np.array([1., 0., 0.])
+    right = np.cross(np.array([0., 0., 1.]), n)
+    return right / np.linalg.norm(right)
+
+
+class RadialDimensionShape(DimensionShape):
+    """A radius dimension: an arrow on a circle or arc, a leader out to its
+    text and, at the centre, a small cross. DiameterDimensionShape spans
+    the whole circle.
+
+    `p1` is the centre, `p2` a point on the circle, which gives the radius,
+    and `at` where the text goes; the arrow sits on the circle on the way
+    from the centre to `at`."""
+
+    DIAMETER = False
+    PREFIX = "R"
+
+    def __init__(self, center, point, at, normal=(0., 0., 1.), **style):
+        n = _unit(normal)
+        c = np.asarray(center, float)
+
+        def on_plane(p):
+            p = np.asarray(p, float)
+            return p - n * float(np.dot(p - c, n))
+        p = on_plane(point)
+        if np.linalg.norm(p - c) < 1e-12:
+            raise geometry.GeometryError("Radius dimension has no radius")
+        self._initialize(c, p, on_plane(at), _plane_right(n), n,
+                         _style(style))
+
+    @property
+    def center(self):
+        return self._p1
+
+    @property
+    def radius(self) -> float:
+        c, p, n = (np.asarray(v) for v in (self._p1, self._p2, self._n))
+        d = p - c
+        return float(np.linalg.norm(d - n * float(np.dot(d, n))))
+
+    @property
+    def measured(self) -> float:
+        return (self.radius * (2 if self.DIAMETER else 1)
+                * self._style["length_factor"])
+
+    @property
+    def measurement_text(self) -> str:
+        return self.PREFIX + super().measurement_text
+
+    def frame(self):
+        u, v, n = _reading_axes(np.asarray(self._u), np.asarray(self._n))
+        return np.asarray(self._at), u, v, n
+
+    def _toward(self):
+        """The direction from the centre the arrow lies in: toward the
+        text, or toward the point given when the text is on the centre."""
+        c, at, n = (np.asarray(v) for v in (self._p1, self._at, self._n))
+        for q in (at, np.asarray(self._p2)):
+            d = q - c
+            d = d - n * float(np.dot(d, n))
+            if np.linalg.norm(d) > 1e-9:
+                return d / np.linalg.norm(d)
+        return np.asarray(self._u)
+
+    def arrow_points(self) -> list:
+        """Where it touches the circle: one point, or two across it."""
+        c, d, r = np.asarray(self._p1), self._toward(), self.radius
+        tips = [c + d * r]
+        if self.DIAMETER:
+            tips.append(c - d * r)
+        return tips
+
+    def _build(self):
+        from .text import text_curves
+        _o, u, v, n = self.frame()
+        c, at = np.asarray(self._p1), np.asarray(self._at)
+        d, r = self._toward(), self.radius
+        h, arrow, _off, _beyond, gap = self.sizes()
+        tick = self._style["arrow"] == "tick"
+        parts = []
+        self._lettering = None
+
+        def line(p, q):
+            if np.linalg.norm(np.subtract(p, q)) > 1e-12:
+                parts.append(geometry.make_line(tuple(p), tuple(q)))
+
+        reach = float(np.dot(at - c, d))
+        outside = reach > r + 1e-9
+        tips = self.arrow_points()
+        near = tips[0]
+        far = tips[-1] if self.DIAMETER else c
+        heads = not tick and arrow > 0
+        # with arrows the lines stop where the heads start, not at their
+        # points
+        if self.DIAMETER:
+            inner = arrow if heads and 2 * r > 2 * arrow else 0.0
+            line(far + d * inner, near - d * inner)
+            if outside:
+                line(near, at)
+        else:
+            if outside:
+                start = near + d * (arrow if heads else 0.0)
+                if reach > float(np.dot(start - c, d)):
+                    line(start, at)
+            else:
+                line(c, near - d * (arrow if heads and r > arrow else 0.0))
+            if arrow > 0:
+                m = arrow / 2
+                for w in (u, v):
+                    line(c - w * m, c + w * m)
+        across = np.cross(n, d)
+        self._heads = []
+        for tip, out in zip(tips, (d, -d)):
+            # an arrow points out of the circle from inside it, and in at
+            # it from a leader to a radius out past it
+            inward = outside and tip is near and not self.DIAMETER
+            back = out if inward else -out
+            if tick:
+                t = arrow / 2
+                slash = (out + across) * t / math.sqrt(2)
+                line(tip - slash, tip + slash)
+            elif arrow > 0:
+                b = tip + back * arrow
+                w = arrow * ARROW_HALF_WIDTH
+                head = geometry.make_polyline(
+                    [tuple(tip), tuple(b + across * w), tuple(b - across * w)],
+                    closed=True)
+                self._heads.append(head)
+                parts.append(head)
+
+        text = self.label
+        if text.strip():
+            curves = text_curves(text, h, self._style["font_family"],
+                                 alignment="center")
+            if curves:
+                lettering = geometry.make_compound(curves)
+                (x0, y0, _), (x1, _y1, _) = geometry.bbox(lettering)
+                shift = np.eye(4)
+                if outside:
+                    # a short landing, the text after it at its height, as
+                    # Rhino draws it and ISO 129 allows
+                    side = 1.0 if float(np.dot(d, u)) >= -1e-9 else -1.0
+                    landing = arrow if arrow > 0 else h
+                    line(at, at + u * side * landing)
+                    origin = at + u * side * (landing + gap)
+                    shift[0, 3] = -x0 if side > 0 else -x1
+                    shift[1, 3] = -h / 2
+                else:
+                    # inside the circle the text stands over its line,
+                    # along it, never struck through
+                    u, v, n = _reading_axes(d, n)
+                    # clear of the centre's cross and of the arrowhead
+                    half = (x1 - x0) / 2
+                    lo = 0.0 if self.DIAMETER else half + arrow / 2 + gap
+                    hi = r - half - arrow - gap
+                    along = max(reach, 0.0)
+                    if lo <= hi:
+                        along = min(max(along, lo), hi)
+                    origin = c + d * along + v * gap
+                    shift[1, 3] = max(0.0, -y0)
+                place = np.eye(4)
+                place[:3, 0] = u
+                place[:3, 1] = v
+                place[:3, 2] = n
+                place[:3, 3] = origin
+                lettering = geometry.apply_matrix(lettering, place @ shift)
+                self._lettering = lettering
+        self._linework = geometry.make_compound(list(parts)) if parts \
+            else None
+        if self._lettering is not None:
+            parts.append(self._lettering)
+        if not parts:
+            raise geometry.GeometryError("Dimension has nothing to draw")
+        return geometry.make_compound(parts)
+
+    def control_points(self) -> list:
+        """What F10 shows of it: where the arrow touches the circle, which
+        makes the circle larger or smaller, and where the text goes."""
+        return [tuple(float(c) for c in self.arrow_points()[0]),
+                tuple(float(c) for c in self._at)]
+
+    def with_control_point(self, index: int, point):
+        if index not in (0, 1):
+            raise geometry.GeometryError(
+                f"Control point index {index} out of range")
+        q = np.asarray(point, float)
+        if index == 1:
+            return self.edited(at=tuple(q))
+        c, d, n = np.asarray(self._p1), self._toward(), np.asarray(self._n)
+        off = q - c
+        r = float(np.linalg.norm(off - n * float(np.dot(off, n))))
+        if r < 1e-9:
+            raise geometry.GeometryError("Radius dimension has no radius")
+        return self.edited(p2=tuple(c + d * r))
+
+    def snap_points(self):
+        return ([(self._p1, "center"), (self._at, "end")]
+                + [(tuple(p), "end") for p in self.arrow_points()])
+
+    def to_bytes(self):
+        header = json.dumps(dict(center=self._p1, point=self._p2,
+                                 at=self._at, u=self._u, n=self._n,
+                                 diameter=self.DIAMETER, style=self._style),
+                            ensure_ascii=False).encode("utf-8")
+        return RADIAL_TAG + struct.pack("<I", len(header)) + header
+
+    @classmethod
+    def from_bytes(cls, data):
+        start = len(RADIAL_TAG)
+        size, = struct.unpack("<I", data[start:start + 4])
+        header = json.loads(data[start + 4:start + 4 + size])
+        kind = DiameterDimensionShape if header.get("diameter") \
+            else RadialDimensionShape
+        return kind._from_parts(header["center"], header["point"],
+                                header["at"], header["u"], header["n"],
+                                _style(header.get("style", {})))
+
+
+class DiameterDimensionShape(RadialDimensionShape):
+    """A diameter dimension: a line across the circle through its centre,
+    an arrow at each side, and its text out where it is put."""
+
+    DIAMETER = True
+    PREFIX = "Ø"
+
+
+ANGULAR_TAG = b"SDIM\x03"
+
+
+class AngularDimensionShape(DimensionShape):
+    """An angle dimension: an arc about the vertex between two rays, arrowed
+    at its ends, with extension lines where the arc runs past the rays.
+
+    `p1` is the vertex, `p2` and `p3` a point on each ray, `at` a point the
+    arc passes through. The lines through the rays make four angles; the
+    one `at` lies in is measured."""
+
+    def __init__(self, vertex, p2, p3, at, normal=None, **style):
+        v = np.asarray(vertex, float)
+        a, b = np.asarray(p2, float) - v, np.asarray(p3, float) - v
+        n = np.cross(a, b) if normal is None else np.asarray(normal, float)
+        n = _unit(n)
+        self._make(v, *(self._on_plane(p, v, n) for p in (p2, p3, at)), n,
+                   _style(style))
+
+    @staticmethod
+    def _on_plane(p, origin, n):
+        p = np.asarray(p, float)
+        return p - n * float(np.dot(p - origin, n))
+
+    def _make(self, vertex, p2, p3, at, n, style):
+        self._p3 = tuple(float(c) for c in p3)
+        for p in (p2, p3):
+            if np.linalg.norm(np.asarray(p) - vertex) < 1e-12:
+                raise geometry.GeometryError("Angle dimension ray is "
+                                             "degenerate")
+        self._initialize(vertex, p2, at, _unit(np.asarray(p3) - vertex), n,
+                         style)
+
+    @classmethod
+    def _made(cls, vertex, p2, p3, at, n, style):
+        out = cls.__new__(cls)
+        out._make(np.asarray(vertex, float), np.asarray(p2, float),
+                  np.asarray(p3, float), np.asarray(at, float),
+                  np.asarray(n, float), style)
+        return out
+
+    @property
+    def vertex(self):
+        return self._p1
+
+    @property
+    def p3(self):
+        return self._p3
+
+    def _rays(self):
+        """(first, second, radius): the two directions the arc runs
+        between, counterclockwise about the normal, the side of each ray
+        `at` is in, and how far out the arc is."""
+        v, n = np.asarray(self._p1), np.asarray(self._n)
+        r1 = _unit(np.asarray(self._p2) - v)
+        r2 = _unit(np.asarray(self._p3) - v)
+        d = np.asarray(self._at) - v
+        radius = float(np.linalg.norm(d))
+        if radius < 1e-12:
+            d = r1 + r2 if np.linalg.norm(r1 + r2) > 1e-9 \
+                else np.cross(n, r1)
+        best = None
+        for e1 in (r1, -r1):
+            for e2 in (r2, -r2):
+                # at lies between e1 and e2 when it is on e2's side of e1
+                # and on e1's side of e2
+                s = float(np.dot(np.cross(e1, e2), n))
+                if abs(s) < 1e-12:
+                    continue
+                a, b = (e1, e2) if s > 0 else (e2, e1)
+                inside = (float(np.dot(np.cross(a, d), n)) >= -1e-12
+                          and float(np.dot(np.cross(d, b), n)) >= -1e-12)
+                if inside:
+                    best = (a, b)
+                    break
+            if best:
+                break
+        if best is None:
+            raise geometry.GeometryError("Angle dimension rays are parallel")
+        return best[0], best[1], radius
+
+    @property
+    def measured(self) -> float:
+        """The angle, in degrees."""
+        a, b, _r = self._rays()
+        return math.degrees(math.acos(max(-1.0, min(1.0,
+                                                    float(np.dot(a, b))))))
+
+    @property
+    def measurement_text(self) -> str:
+        decimals = int(self._style["decimals"])
+        number = f"{self.measured:.{decimals}f}"
+        if not self._style["trailing_zeros"] and "." in number:
+            number = number.rstrip("0").rstrip(".")
+        return number + "°"
+
+    def _arc_points(self):
+        a, b, r = self._rays()
+        v, n = np.asarray(self._p1), np.asarray(self._n)
+        half = math.radians(self.measured) / 2
+        mid_dir = a * math.cos(half) + np.cross(n, a) * math.sin(half)
+        return v + a * r, v + mid_dir * r, v + b * r, a, b, mid_dir, r
+
+    def frame(self):
+        start, mid, end, _a, _b, mid_dir, _r = self._arc_points()
+        n = np.asarray(self._n)
+        u, v, n = _reading_axes(np.cross(n, mid_dir), n)
+        return mid, u, v, n
+
+    def _build(self):
+        from .text import text_curves
+        h, arrow, ext_off, ext_beyond, gap = self.sizes()
+        start, mid, end, a, b, mid_dir, r = self._arc_points()
+        vertex, n = np.asarray(self._p1), np.asarray(self._n)
+        if r < 1e-9:
+            raise geometry.GeometryError("Angle dimension has no arc")
+        parts = []
+        self._lettering = None
+
+        def line(p, q):
+            if np.linalg.norm(np.subtract(p, q)) > 1e-12:
+                parts.append(geometry.make_line(tuple(p), tuple(q)))
+
+        tick = self._style["arrow"] == "tick"
+        span = math.radians(self.measured)
+        # with arrows the arc stops where the heads start, not at their
+        # points
+        trim = arrow / r if not tick and arrow > 0 and             span * r > 2 * arrow else 0.0
+
+        def on_arc(angle):
+            return vertex + r * (a * math.cos(angle)
+                                 + np.cross(n, a) * math.sin(angle))
+        parts.append(geometry.make_arc_3pt(tuple(on_arc(trim)), tuple(mid),
+                                           tuple(on_arc(span - trim))))
+        for e, point in ((a, self._p2), (b, self._p3)):
+            # the extension line runs out from the end of what is measured,
+            # or from the vertex on the far side of it
+            reach = float(np.dot(np.asarray(point) - vertex, e))
+            begin = max(reach, 0.0) + ext_off
+            if r > begin:
+                line(vertex + e * begin, vertex + e * (r + ext_beyond))
+        self._heads = []
+        for tip, inward in ((start, np.cross(n, a)), (end, -np.cross(n, b))):
+            if tick:
+                t = arrow / 2
+                radial = (tip - vertex) / r
+                slash = (radial + inward) * t / math.sqrt(2)
+                line(tip - slash, tip + slash)
+            elif arrow > 0:
+                back = tip + inward * arrow
+                w = arrow * ARROW_HALF_WIDTH
+                radial = (tip - vertex) / r
+                head = geometry.make_polyline(
+                    [tuple(tip), tuple(back + radial * w),
+                     tuple(back - radial * w)], closed=True)
+                self._heads.append(head)
+                parts.append(head)
+
+        text = self.label
+        if text.strip():
+            curves = text_curves(text, h, self._style["font_family"],
+                                 alignment="center")
+            if curves:
+                _o, u, v, n_ = self.frame()
+                lettering = geometry.make_compound(curves)
+                (_x0, y0, _), (_x1, y1, _) = geometry.bbox(lettering)
+                place = np.eye(4)
+                place[:3, 0] = u
+                place[:3, 1] = v
+                place[:3, 2] = n_
+                shift = np.eye(4)
+                if float(np.dot(v, mid_dir)) >= 0:
+                    place[:3, 3] = mid + v * gap
+                    shift[1, 3] = max(0.0, -y0)
+                else:
+                    # read the right way up, the text's top faces the arc
+                    place[:3, 3] = mid - v * gap
+                    shift[1, 3] = -y1
+                lettering = geometry.apply_matrix(lettering, place @ shift)
+                self._lettering = lettering
+        self._linework = geometry.make_compound(list(parts))
+        if self._lettering is not None:
+            parts.append(self._lettering)
+        return geometry.make_compound(parts)
+
+    def edited(self, **changes):
+        unknown = (changes.keys() - STYLE_DEFAULTS.keys()
+                   - {"p1", "p2", "p3", "at"})
+        if unknown:
+            raise TypeError(
+                f"Unknown dimension property: {', '.join(sorted(unknown))}")
+        style = dict(self._style)
+        style.update({k: v for k, v in changes.items() if k in STYLE_DEFAULTS})
+        return self._made(changes.get("p1", self._p1),
+                          changes.get("p2", self._p2),
+                          changes.get("p3", self._p3),
+                          changes.get("at", self._at), self._n, _style(style))
+
+    def control_points(self) -> list:
+        """What F10 shows of it: the middle of its arc, which moves the arc
+        in or out or over to another angle, and a point on each ray."""
+        _s, mid, *_rest = self._arc_points()
+        return [tuple(float(c) for c in mid), self._p2, self._p3]
+
+    def with_control_point(self, index: int, point):
+        if index not in (0, 1, 2):
+            raise geometry.GeometryError(
+                f"Control point index {index} out of range")
+        key = ("at", "p2", "p3")[index]
+        q = self._on_plane(point, np.asarray(self._p1), np.asarray(self._n))
+        return self.edited(**{key: tuple(q)})
+
+    def transformed(self, matrix):
+        m = np.asarray(matrix, float)
+        if m.shape == (3, 4):
+            m = np.vstack([m, [0., 0., 0., 1.]])
+        a = m[:3, :3]
+        if not np.isfinite(m).all():
+            raise geometry.GeometryError("Dimension transform is degenerate")
+
+        def moved(p):
+            return a @ np.asarray(p, float) + m[:3, 3]
+        n = np.asarray(self._n)
+        x = np.cross(n, np.asarray(self._u))
+        x2, y2 = a @ x, a @ np.cross(n, x)
+        n2 = np.cross(x2, y2)
+        if np.linalg.norm(n2) < 1e-12:
+            raise geometry.GeometryError("Dimension transform is degenerate")
+        style = dict(self._style)
+        sx, sy = float(np.linalg.norm(x2)), float(np.linalg.norm(y2))
+        if math.isclose(sx, sy, rel_tol=1e-9) and \
+                not math.isclose(sx, 1.0, rel_tol=1e-12):
+            for key in ("text_height", "arrow_size", "extension_offset",
+                        "extension_beyond", "text_gap"):
+                if style[key] is not None:
+                    style[key] = float(style[key]) * sx
+        return self._made(moved(self._p1), moved(self._p2), moved(self._p3),
+                          moved(self._at), _unit(n2), style)
+
+    def copy(self):
+        return self._made(self._p1, self._p2, self._p3, self._at, self._n,
+                          self._style)
+
+    def snap_points(self):
+        start, mid, end, *_rest = self._arc_points()
+        return [(self._p1, "center"), (tuple(start), "end"),
+                (tuple(end), "end"), (tuple(mid), "mid")]
+
+    def to_bytes(self):
+        header = json.dumps(dict(vertex=self._p1, p2=self._p2, p3=self._p3,
+                                 at=self._at, n=self._n, style=self._style),
+                            ensure_ascii=False).encode("utf-8")
+        return ANGULAR_TAG + struct.pack("<I", len(header)) + header
+
+    @classmethod
+    def from_bytes(cls, data):
+        start = len(ANGULAR_TAG)
+        size, = struct.unpack("<I", data[start:start + 4])
+        header = json.loads(data[start + 4:start + 4 + size])
+        return cls._made(header["vertex"], header["p2"], header["p3"],
+                         header["at"], header["n"],
+                         _style(header.get("style", {})))
 
 
 def _style(values: dict) -> dict:

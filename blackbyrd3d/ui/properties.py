@@ -1437,11 +1437,13 @@ class PropertiesPanel(QWidget):
             "\"mm\"")
         self.dim_suffix.editingFinished.connect(self._change_dim)
         form.addRow("Suffix", self.dim_suffix)
-        self.dim_arrow = QComboBox()
-        self.dim_arrow.setObjectName("dim_arrow")
-        self.dim_arrow.addItem("Arrow", "arrow")
-        self.dim_arrow.addItem("Tick", "tick")
-        self.dim_arrow.currentIndexChanged.connect(self._change_dim)
+        from .icons import dim_arrow_icon
+        self.dim_arrow = _Segments("dim_arrow")
+        self.dim_arrow.set_options((
+            ("tick", dim_arrow_icon("tick"), "Tick: a slash across the line"),
+            ("arrow", dim_arrow_icon("arrow"),
+             "Arrow: a filled arrowhead")))
+        self.dim_arrow.changed.connect(self._change_dim)
         form.addRow("Arrowheads", self.dim_arrow)
         self.dim_arrow_size = _SizeBox()
         self.dim_arrow_size.setObjectName("dim_arrow_size")
@@ -3465,7 +3467,7 @@ class PropertiesPanel(QWidget):
             self.dim_decimals.setValue(int(dim.decimals))
             if self.dim_suffix.text() != dim.suffix:
                 self.dim_suffix.setText(dim.suffix)
-            self.dim_arrow.setCurrentIndex(self.dim_arrow.findData(dim.arrow))
+            self.dim_arrow.set_value(dim.arrow)
             self.dim_arrow_size.setValue(dim.arrow_size)
         finally:
             for widget in self._dim_rows():
@@ -3484,7 +3486,7 @@ class PropertiesPanel(QWidget):
                       text_height=self.dim_text_height.value(),
                       decimals=self.dim_decimals.value(),
                       suffix=self.dim_suffix.text(),
-                      arrow=self.dim_arrow.currentData(),
+                      arrow=self.dim_arrow.value(),
                       arrow_size=self.dim_arrow_size.value())
         if all(getattr(dim, key) == value for key, value in values.items()):
             return

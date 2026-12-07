@@ -25,8 +25,8 @@ def test_a_view_draws_them_filled():
     assert len(tessellate(_dim()).triangles) > 0
 
 
-def test_without_text_there_is_nothing_to_fill():
-    dim = _dim(text=" ")
+def test_without_text_or_arrowheads_there_is_nothing_to_fill():
+    dim = _dim(text=" ", arrow="tick")
     assert dim.fill() is None
     assert dim.drawn() is dim
 

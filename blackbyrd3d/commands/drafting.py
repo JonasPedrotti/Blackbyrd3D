@@ -646,16 +646,18 @@ def _dim_direction(ctx, cp, p1, p2, at):
 def _dim_style_for(ctx, p1, p2) -> dict:
     """The look of a new dimension: the last one's, so a drawing's
     dimensions match, or for the first a text height that reads at the
-    size of what is measured."""
+    size of what is measured. Ticks either way, for a linear dimension;
+    arrows are set in Properties."""
     from ..core.dimension import DimensionShape
     for obj in reversed(ctx.scene.all()):
         if isinstance(obj.shape, DimensionShape):
             style = obj.shape.style
             style["text"] = ""
+            style["arrow"] = "tick"
             return style
     length = float(np.linalg.norm(np.subtract(p2, p1)))
     height = _nice(length / 25)
-    return {"text_height": height, "arrow_size": height}
+    return {"text_height": height, "arrow_size": height, "arrow": "tick"}
 
 
 def _nice(value: float) -> float:
@@ -1265,14 +1267,16 @@ def _dim_scale_at(lay, x, y):
     return detail.scale_denom, False
 
 
-@command("dimradius", aliases=("dimr",), space="paper")
+@command("dimradius", aliases=("dimr", "dimrad"), space="paper")
 def cmd_dimradius(ctx):
-    """Radius dimension on a layout."""
+    """Radius dimension of a circle or arc, on a layout or in the model.
+    In the model any curve can be picked: where it is not an arc, its
+    radius of curvature at the click is measured. Type switches to a
+    diameter."""
     lay = _active_layout(ctx)
     if lay is None:
-        ctx.echo("Dimensions go on layouts — switch to one first.")
+        yield from _radial_dim_in_the_model(ctx, ["Radius", "Diameter"])
         return
-        yield  # pragma: no cover
     from ..core.layout import RadialDim
     center = yield PointReq("Circle centre (on the paper)")
     edge = yield PointReq("Point on the circle", rubber_from=center)
@@ -1284,14 +1288,16 @@ def cmd_dimradius(ctx):
     ctx.echo("Radius dimension placed.")
 
 
-@command("dimdiameter", aliases=("dimdia",), space="paper")
+@command("dimdiameter", aliases=("dimdia", "dimd"), space="paper")
 def cmd_dimdiameter(ctx):
-    """Diameter dimension on a layout."""
+    """Diameter dimension of a circle or arc, on a layout or in the model.
+    In the model any curve can be picked: where it is not an arc, its
+    circle of curvature at the click is measured. Type switches to a
+    radius."""
     lay = _active_layout(ctx)
     if lay is None:
-        ctx.echo("Dimensions go on layouts — switch to one first.")
+        yield from _radial_dim_in_the_model(ctx, ["Diameter", "Radius"])
         return
-        yield  # pragma: no cover
     from ..core.layout import RadialDim
     center = yield PointReq("Circle centre (on the paper)")
     edge = yield PointReq("Point on the circle", rubber_from=center)
@@ -1303,14 +1309,167 @@ def cmd_dimdiameter(ctx):
     ctx.echo("Diameter dimension placed.")
 
 
+def _radial_dim_in_the_model(ctx, types: list):
+    """A radius or diameter dimension in the model: a circle or arc, then
+    where its text goes, as Type says, the first of `types` unless
+    changed. The arrow lands on the circle on the way from its centre to
+    the text."""
+    from ..core.dimension import DiameterDimensionShape, RadialDimensionShape
+    choices = {"Type": types}
+
+    def kind():
+        return (DiameterDimensionShape
+                if ctx.opt("Type", types[0]) == "Diameter"
+                else RadialDimensionShape)
+
+    picked = yield SelectReq("Select circle or arc to dimension",
+                             kinds=("curve",), max_count=1,
+                             allow_preselected=False, want_point=True,
+                             choices=choices)
+    curve = picked[0]
+    near = ctx.pick_points.get(curve.id)
+    if near is None:
+        near = g.curve_endpoints(curve.shape)[0]
+    try:
+        circle = g.circle_at(curve.shape, near)
+    except g.GeometryError:
+        ctx.echo("That curve has no radius there.")
+        return
+    center, normal = circle["center"], circle["normal"]
+    point = circle["point"]
+    style = _dim_style_for(ctx, center, np.add(
+        center, np.multiply(np.subtract(point, center), 2.0)))
+    # arrowed, as the standards draw a radius; Properties can tick it
+    style["arrow"] = "arrow"
+
+    def made(at):
+        try:
+            return kind()(center, point, at, normal=normal, **style)
+        except g.GeometryError:
+            return None
+
+    at = yield PointReq("Dimension location", rubber_band=False,
+                        choices=choices, preview_fn=made)
+    shape = made(at)
+    if shape is None:
+        ctx.echo("Nothing to measure there.")
+        return
+    what = "Diameter" if shape.DIAMETER else "Radius"
+    obj = ctx.scene.add(shape, name="Dimension")
+    ctx.select_result([obj])
+    ctx.echo(f"{what} dimension placed: {shape.label}. Edit its text "
+             "height, decimals and suffix in Properties.")
+
+
+def _line_at(shape, near):
+    """The straight piece of a curve nearest `near`, as its two ends, or
+    None when that piece is not straight."""
+    from ..core import occ
+    from OCP.GeomAbs import GeomAbs_CurveType
+    best = None
+    for edge in g.edges_of(shape):
+        pts = np.asarray(g.sample_curve(edge, 16), float)
+        d = float(np.min(np.linalg.norm(pts - np.asarray(near, float),
+                                        axis=1)))
+        if best is None or d < best[0]:
+            best = (d, edge)
+    if best is None or occ.edge_adaptor(best[1]).GetType() \
+            != GeomAbs_CurveType.GeomAbs_Line:
+        return None
+    return tuple(np.asarray(p, float) for p in g.curve_endpoints(best[1]))
+
+
+def _where_lines_meet(a, b):
+    """The point two lines cross at, or come nearest, and the normal of
+    the plane they span; None for parallel lines."""
+    p, d1 = a[0], a[1] - a[0]
+    q, d2 = b[0], b[1] - b[0]
+    n = np.cross(d1, d2)
+    if np.linalg.norm(n) < 1e-9 * np.linalg.norm(d1) * np.linalg.norm(d2):
+        return None
+    # closest points p + s d1 and q + t d2
+    m = np.array([[np.dot(d1, d1), -np.dot(d1, d2)],
+                  [np.dot(d1, d2), -np.dot(d2, d2)]])
+    s, t = np.linalg.solve(m, [np.dot(q - p, d1), np.dot(q - p, d2)])
+    return (p + s * d1 + q + t * d2) / 2, n
+
+
+def _angle_dim_in_the_model(ctx):
+    """An angle dimension in the model, between two lines as Rhino's
+    DimAngle, or with Enter at the first prompt between three points: the
+    vertex and one on each side. Where the arc is placed picks which of
+    the angles the two lines make is measured."""
+    from ..core.dimension import AngularDimensionShape
+    first = yield SelectReq("Select first line, Enter to pick points",
+                            kinds=("curve",), min_count=0, max_count=1,
+                            allow_preselected=False, want_point=True)
+    if first:
+        lines = []
+        for picked in (first, None):
+            if picked is None:
+                picked = yield SelectReq("Select second line",
+                                         kinds=("curve",), max_count=1,
+                                         allow_preselected=False,
+                                         want_point=True)
+            obj = picked[0]
+            near = ctx.pick_points.get(obj.id)
+            if near is None:
+                near = g.curve_endpoints(obj.shape)[0]
+            line = _line_at(obj.shape, near)
+            if line is None:
+                ctx.echo("Pick a straight line or a polyline segment.")
+                return
+            lines.append(line)
+        met = _where_lines_meet(*lines)
+        if met is None:
+            ctx.echo("The lines are parallel: there is no angle.")
+            return
+        vertex, normal = met
+        # each ray runs to the line's end farther from the vertex
+        p2, p3 = (max(line, key=lambda e: np.linalg.norm(e - vertex))
+                  for line in lines)
+    else:
+        vertex = np.asarray((yield PointReq("Angle vertex")), float)
+        p2 = np.asarray((yield PointReq("First side",
+                                        rubber_from=tuple(vertex))), float)
+        p3 = np.asarray((yield PointReq("Second side",
+                                        rubber_from=tuple(vertex))), float)
+        normal = np.cross(p2 - vertex, p3 - vertex)
+        if np.linalg.norm(normal) < 1e-12:
+            normal = np.asarray(ctx.cplane.normal, float)
+    span = max(np.linalg.norm(p2 - vertex), np.linalg.norm(p3 - vertex))
+    style = _dim_style_for(ctx, vertex, vertex + (p2 - vertex) / max(
+        np.linalg.norm(p2 - vertex), 1e-12) * span)
+    # an angle is arrowed, as the standards draw it; Properties can tick it
+    style["arrow"] = "arrow"
+
+    def made(at):
+        try:
+            return AngularDimensionShape(vertex, p2, p3, at, normal=normal,
+                                         **style)
+        except g.GeometryError:
+            return None
+
+    at = yield PointReq("Dimension location", rubber_band=False,
+                        preview_fn=made)
+    shape = made(at)
+    if shape is None:
+        ctx.echo("Nothing to measure there.")
+        return
+    obj = ctx.scene.add(shape, name="Dimension")
+    ctx.select_result([obj])
+    ctx.echo(f"Angle dimension placed: {shape.label}. Edit its text "
+             "height and decimals in Properties.")
+
+
 @command("dimangle", aliases=("dimangular",), space="paper")
 def cmd_dimangle(ctx):
-    """Angular dimension on a layout, from a vertex and two directions."""
+    """Angle dimension, on a layout from a vertex and two directions, in
+    the model between two lines or three points."""
     lay = _active_layout(ctx)
     if lay is None:
-        ctx.echo("Dimensions go on layouts — switch to one first.")
+        yield from _angle_dim_in_the_model(ctx)
         return
-        yield  # pragma: no cover
     from ..core.layout import AngularDim
     vertex = yield PointReq("Angle vertex")
     p1 = yield PointReq("First direction", rubber_from=vertex)
