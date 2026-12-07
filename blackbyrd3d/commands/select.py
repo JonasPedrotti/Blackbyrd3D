@@ -34,6 +34,17 @@ def cmd_sellevel(ctx):
     yield from ()
 
 
+@command("seltext", aliases=("seltexts",), mutates=False)
+def cmd_seltext(ctx):
+    """Select all text objects."""
+    from ..core.text_object import TextShape
+    ids = [o.id for o in ctx.scene.selectable_objects()
+           if isinstance(o.shape, TextShape)]
+    ctx.selection.set(ids)
+    ctx.echo(f"Selected {len(ids)} text object(s).")
+    yield from ()
+
+
 @command("selsrf", aliases=("selsurfaces",), mutates=False)
 def cmd_selsrf(ctx):
     """Select all surfaces."""
