@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Pictures at their map position.** An image with a world file beside
+  it (.jgw, .pgw, .wld) can go straight to where it lies, as a Picture,
+  its Frame or Both, at a chosen elevation.
+- **Swap a picture's image and opacity.** Properties shows a picked
+  picture's image, lets you swap it in its frame and sets how much shows
+  through, from 0 to 100 %.
+- **Untrim gives a picture its frame back.** The untrim commands work on
+  pictures too and bring back the image's full edge and size.
+- **Perp snap keeps up on big surveys.** With thousands of contour
+  segments the cursor no longer crawls once a first point is set.
+
 ## 0.13.0
 
 - **SpaceMouse moves the model, as in CAD.** Slide right and the model

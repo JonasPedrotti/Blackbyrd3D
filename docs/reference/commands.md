@@ -98,7 +98,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `ortho` | Toggle ortho: picked points lock to CPlane axes from the last point (hold Shift for the momentary opposite). |
 | `osnap` | Toggle one object-snap type (or All = the master switch) — scriptable, e.g. bind a key to 'osnap mid toggle'. |
 | `perspective` (`persp`) | Perspective view. |
-| `pictureframe` (`picture`) | Choose and place an embedded reference image for tracing. |
+| `pictureframe` (`picture`) | Choose and place an embedded reference image for tracing. An image with a world file beside it (.jgw, .pgw, .wld) can go straight to its map position as a Picture, its Frame or Both, at a chosen Elevation. |
 | `plaster` (`clay`, `arctic`) | Every surface in matte white under soft light, like a plaster model. |
 | `plastercolor` (`claycolor`) | Plaster's soft light, with every object in its own colour. |
 | `pointsoff` (`pf`) | Hide all control points. |
@@ -212,7 +212,7 @@ Commands that need a file open a filtered chooser by default. Append
 | Command | Does |
 |---|---|
 | `export` (`exp`) | Export what is picked: picked before, it goes without asking. |
-| `import` (`imp`) | Import a model file into the current one, or place an image as a picture. |
+| `import` (`imp`) | Import a model file into the current one, or place an image as a picture, at its map position when it has a world file. |
 | `new` | Clear the scene and start a new document. |
 | `open` | Open a model, replacing the current one. |
 | `save` | Save the model as .byrd, or to another format by its extension (e.g. .3dm). |
@@ -334,10 +334,10 @@ Commands that need a file open a filtered chooser by default. Append
 | `sweep1` (`sweep`) | Sweep a profile curve along one rail. |
 | `sweep2` | Sweep a profile curve along two rails. |
 | `unrollsrf` (`unroll`) | Unroll planar, cylindrical or conical faces flat onto an Unrolled layer. |
-| `untrim` | Remove trims: click trim edges and each loop they are on goes, a hole or the outer border. On a polysurface or solid the hole, boss or pocket in the loop is closed. Picked whole, it loses its holes. |
-| `untrimall` | Remove every trim from surfaces, border and holes. |
-| `untrimborder` | Reset the outer border of surfaces, keep the holes. |
-| `untrimholes` (`untrimhole`) | Remove every hole from surfaces, keep the outer border. Polysurfaces and solids get every hole, boss and pocket closed. |
+| `untrim` | Remove trims: click trim edges and each loop they are on goes, a hole or the outer border. On a polysurface or solid the hole, boss or pocket in the loop is closed. Picked whole, it loses its holes; a picture picked whole gets its whole frame back. |
+| `untrimall` | Remove every trim from surfaces and pictures, border and holes. |
+| `untrimborder` | Reset the outer border of surfaces and pictures, keep the holes. |
+| `untrimholes` (`untrimhole`) | Remove every hole from surfaces and pictures, keep the outer border. Polysurfaces and solids get every hole, boss and pocket closed. |
 
 ## Transforms
 

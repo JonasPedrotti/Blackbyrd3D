@@ -85,7 +85,7 @@ def cmd_open(ctx):
 @command("import", aliases=("imp",), mutates=True, space="any")
 def cmd_import(ctx):
     """Import a model file into the current one, or place an image as a
-    picture."""
+    picture, at its map position when it has a world file."""
     path = yield FileReq("File to import (model or image)", title="Import",
                          filters=fileio.import_filter(pictures=True))
     path = _expand(path)

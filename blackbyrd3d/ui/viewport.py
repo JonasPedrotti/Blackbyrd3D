@@ -1100,6 +1100,24 @@ def _plane_frames(objects) -> list:
 MAX_PICTURE_SIDE = 8192
 
 
+_DIGESTS: dict = {}
+
+
+def _image_digest(image_data) -> bytes:
+    """The picture's hash, worked out once per bytes object: hashing a
+    30 MB orthophoto on every frame of every pane made hovering crawl.
+    The entry holds the bytes, so their id cannot be reused meanwhile."""
+    entry = _DIGESTS.get(id(image_data))
+    if entry is not None and entry[0] is image_data:
+        return entry[1]
+    import hashlib
+    digest = hashlib.sha256(bytes(image_data)).digest()
+    if len(_DIGESTS) >= 64:
+        _DIGESTS.clear()
+    _DIGESTS[id(image_data)] = (image_data, digest)
+    return digest
+
+
 def _read_texture_image(path: str, image_data: bytes | None,
                         gl_limit: int = MAX_PICTURE_SIDE):
     """The picture's image, decoded at most `MAX_PICTURE_SIDE` (or the
@@ -1922,6 +1940,12 @@ class Viewport(QOpenGLWidget):
         self.history = None                 # set by the main window
         from ..core.snaps import SnapIndex
         self.snaps = SnapIndex(scene, config)
+        self._snap_warmer = QTimer(self)
+        self._snap_warmer.setInterval(0)
+        self._snap_warmer.timeout.connect(self._warm_snaps)
+        if hasattr(scene, "add_listener"):
+            scene.add_listener(self._start_warming_snaps, kinds=("objects",))
+        self._start_warming_snaps()
         self._active_snap = None            # (point, kind) under cursor
         self._guide_rails = []              # (guide, point) the cursor is on
         self.snap_base = None               # reference point for perp snap
@@ -2978,9 +3002,7 @@ class Viewport(QOpenGLWidget):
         if image_data is None:
             cache_key = path
         else:
-            import hashlib
-            image_data = bytes(image_data)
-            cache_key = ("embedded", hashlib.sha256(image_data).digest())
+            cache_key = ("embedded", _image_digest(image_data))
         entry = self._image_textures.get(cache_key)
         if entry is not None:
             return entry
@@ -6024,6 +6046,15 @@ class Viewport(QOpenGLWidget):
         self.world_point_at(px, py)         # the marker, without a mouse move
         return True
 
+    def _start_warming_snaps(self, *_):
+        self.snaps.rewarm()
+        self._snap_warmer.start()
+
+    def _warm_snaps(self):
+        """One idle moment of the snaps' preparation; see warm_step."""
+        if self.snaps.warm_step():
+            self._snap_warmer.stop()
+
     def _snap_at(self, px: float, py: float):
         """What the pixel lands on in the model, your own guides first."""
         near = self.snaps.near_guide(self.camera, px, py, self.width(),
@@ -7062,6 +7093,37 @@ class Viewport(QOpenGLWidget):
         panes = getattr(self.window(), "all_viewports", None)
         views = panes() if panes is not None else [self]
         return views if self in views else [*views, self]
+
+    def picture_border_at(self, px: float, py: float,
+                          radius: float = PICK_RADIUS_PX) -> str | None:
+        """The picture whose border, trimmed or whole, passes within
+        `radius` pixels of the click: what a click on a picture's trim
+        edge means, a picture having no edges of its own to pick."""
+        from ..core import geometry as g, hlr
+        best = None
+        for obj in self.scene.visible_objects():
+            if obj.kind != "picture":
+                continue
+            try:
+                lines = hlr.edges_to_polylines(
+                    g.edges_of(obj.shape.face()))
+            except Exception:
+                continue
+            for line in lines:
+                pts = np.asarray(line, float)
+                if len(pts) < 2:
+                    continue
+                scr = self.camera.project(pts, self.width(), self.height())
+                a, b = scr[:-1, :2], scr[1:, :2]
+                ab = b - a
+                length2 = np.einsum("ij,ij->i", ab, ab)
+                t = np.clip(np.einsum("ij,ij->i", np.array([px, py]) - a, ab)
+                            / np.where(length2 > 0, length2, 1.0), 0.0, 1.0)
+                gap = np.linalg.norm(a + t[:, None] * ab - (px, py), axis=1)
+                near = float(gap.min())
+                if near <= radius and (best is None or near < best[0]):
+                    best = (near, obj.id)
+        return None if best is None else best[1]
 
     def pick_object(self, px: float, py: float) -> str | None:
         hits = self.pick_objects(px, py)

@@ -286,8 +286,9 @@ QSlider::handle:horizontal {
     background: #cfd0d2;
     border: 1px solid #45464d;
     width: 14px;
-    margin: -5px 0;
-    border-radius: 8px;
+    height: 14px;
+    margin: -6px 0;
+    border-radius: 7px;
 }
 QSlider::handle:horizontal:hover { background: #e6e7e9; border-color: #e6bd67; }
 

@@ -65,6 +65,54 @@ class PictureShape(MeshShape):
     def copy(self):
         return PictureShape(self.plane)
 
+    @property
+    def trimmed(self) -> bool:
+        return bool(self.plane.get("region_brep"))
+
+    def untrimmed(self, mode: str = "all") -> "PictureShape":
+        """The picture with its trims taken off: "all" its whole frame
+        again, "holes" its holes closed and its cut border kept, "border"
+        its whole frame with the holes kept."""
+        if not self.trimmed or mode not in ("all", "holes", "border"):
+            return self.copy()
+        whole = dict(self.plane)
+        whole.pop("region_brep", None)
+        if mode == "all":
+            return PictureShape(whole)
+        from . import geometry
+        outer, inner = geometry.trim_loops(self.face())
+        if mode == "holes":
+            return self.with_region(geometry.planar_face(outer))
+        frame = PictureShape(whole)
+        if not inner:
+            return frame
+        region = frame.face()
+        for hole in inner:
+            region = geometry.boolean_difference(
+                region, geometry.planar_face(hole))
+        return frame.with_region(region)
+
+    def with_alpha(self, alpha: float) -> "PictureShape":
+        return PictureShape(dict(self.plane, alpha=min(1.0, max(0.0, alpha))))
+
+    def with_image(self, path: str, image_data: bytes, width: int,
+                   height: int, frame=None) -> "PictureShape":
+        """The same picture showing another image. `frame` (origin, u, v)
+        places it anew; otherwise it keeps its corner, width and direction
+        and its height follows the new image's proportions."""
+        plane = dict(self.plane, path=path, image_data=image_data)
+        if frame is not None:
+            origin, u, v = frame
+            plane.update(origin=list(origin), u=list(u), v=list(v))
+        else:
+            u = np.asarray(plane["u"], float)
+            v = np.asarray(plane["v"], float)
+            v_len = float(np.linalg.norm(v))
+            if v_len > 0 and width > 0:
+                tall = float(np.linalg.norm(u)) * height / width
+                plane["v"] = (v / v_len * tall).tolist()
+        return PictureShape(plane)
+
     def to_bytes(self):
         plane = dict(self.plane)
         data = plane.get("image_data")

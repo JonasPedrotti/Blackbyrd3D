@@ -9,7 +9,7 @@ import itertools
 import threading
 import uuid
 from contextlib import contextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 
 import numpy as np
 
@@ -218,9 +218,18 @@ class SceneObject:
         return self._mesh is not None
 
     def clone(self) -> "SceneObject":
+        # what replace() makes, its fields and nothing else, without the
+        # call through __init__: an undo step clones every object, and
+        # on a survey of five thousand that was most of starting a command
+        copy = object.__new__(SceneObject)
+        own = self.__dict__
+        copy.__dict__.update({name: own[name] for name in _OBJECT_FIELDS})
         if self.kind == "picture":
-            return replace(self, _shape=self.shape.copy())
-        return replace(self)
+            copy._shape = self.shape.copy()
+        return copy
+
+
+_OBJECT_FIELDS = tuple(f.name for f in fields(SceneObject))
 
 
 class Scene:
