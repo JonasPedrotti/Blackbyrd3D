@@ -18,6 +18,16 @@ One source per platform, no third-party dependencies:
 Windows and macOS are untested on real hardware so far; their axes go
 through the same HID mapping as evdev (`hid_motion`).
 
+Every source only reports where the puck is; a timer moves the camera
+from that, scaled by the time passed. Applying each report as a step
+made the speed hang on the report rate, and Windows hands over every
+HID report where evdev drops repeats, so the view raced off there.
+
+Raw Input and evdev bypass the 3Dconnexion driver, so its per-app
+settings never reach the program. The same choices (per-axis on, speed
+and invert, dominant, zoom on push/pull or lift) live in Settings >
+Mouse instead, config ``spacemouse.axes`` and friends.
+
 Mapping (turntable camera — the app has no roll):
   - slide left/right  -> pan X
   - lift up/down      -> pan Y
@@ -48,10 +58,63 @@ SPNAV_SOCKET = os.environ.get("SPNAV_SOCKET", "/var/run/spnav.sock")
 _EVENT = struct.Struct("iiiiiiii")
 _FULL = 350.0                    # nominal full deflection from spacenavd
 
-# per-event gains at sensitivity 1.0 and full deflection
-_PAN_PX = 9.0
-_ORBIT_PX = 7.0
-_ZOOM_STEPS = 0.22
+# per-second rates at sensitivity 1.0 and full deflection
+_PAN_PX = 500.0
+_ORBIT_PX = 330.0
+_ZOOM_STEPS = 10.0
+
+_DEADZONE = 0.04         # of full deflection: rest noise, a light touch
+_CURVE = 1.5             # >1 gives small deflections finer control
+_TICK_MS = 16
+_STALE = 3.0             # seconds without a report: assume the puck rests
+
+# the navigator's axes that move the view, in its order, with the
+# labels Settings shows; roll (rz) has nothing to drive in a turntable
+AXES = (("pan_x", 0, "Pan left/right"),
+        ("pan_y", 1, "Pan up/down"),
+        ("zoom", 2, "Zoom"),
+        ("tilt", 3, "Tilt"),
+        ("twist", 4, "Twist"))
+_LEGACY_INVERT = {"pan_x": "invert_pan", "pan_y": "invert_pan",
+                  "zoom": "invert_zoom", "tilt": "invert_orbit",
+                  "twist": "invert_orbit"}
+
+
+def axis_settings(cfg, name: str) -> dict:
+    """One axis's on, speed and invert, the older group-wide invert keys
+    standing in until the axis has its own."""
+    own = cfg.get("spacemouse", "axes", name, default=None) or {}
+    legacy = bool(cfg.get("spacemouse", _LEGACY_INVERT[name],
+                          default=False))
+    return {"on": bool(own.get("on", True)),
+            "speed": float(own.get("speed", 1.0)),
+            "invert": bool(own.get("invert", legacy))}
+
+
+def _shape(v: float) -> float:
+    a = min(abs(v), 1.0)
+    if a <= _DEADZONE:
+        return 0.0
+    a = ((a - _DEADZONE) / (1.0 - _DEADZONE)) ** _CURVE
+    return a if v > 0 else -a
+
+
+def navigation(held, cfg) -> dict:
+    """What the held deflection asks of the view, per axis, in -1..1
+    times the axis's speed: deadzone, curve, zoom axis, dominant, on and
+    invert applied."""
+    v = [x / _FULL for x in held]
+    if cfg.get("spacemouse", "zoom_axis", default="push") == "lift":
+        v[1], v[2] = v[2], v[1]
+    settings = {name: axis_settings(cfg, name) for name, _, _ in AXES}
+    out = {name: (_shape(v[i]) if settings[name]["on"] else 0.0)
+           for name, i, _ in AXES}
+    if cfg.get("spacemouse", "dominant", default=False):
+        top = max(out, key=lambda k: abs(out[k]))
+        out = {k: (val if k == top else 0.0) for k, val in out.items()}
+    return {k: val * settings[k]["speed"]
+            * (-1.0 if settings[k]["invert"] else 1.0)
+            for k, val in out.items()}
 
 
 # The device's own HID axes (X, Y, Z, Rx, Ry, Rz, as evdev and Raw Input
@@ -86,16 +149,17 @@ class HidReports:
 
     Report 1 is the translation, or all six axes on newer devices; report
     2 the rotation; report 3 the buttons as a bitmask. Each axis report is
-    a deflection, not a step, and is applied as it comes, like a
-    spacenavd motion event.
+    a deflection, not a step, so the axes a report leaves out keep the
+    value they had.
     """
 
     def __init__(self):
         self.buttons = 0
+        self.held = [0.0] * 6
 
     def read(self, report: bytes):
-        """(motion, buttons) for one report; motion None if it moved
-        nothing."""
+        """(all six held axes, buttons) after one report; the axes None
+        if it carried none."""
         if not report:
             return None, []
         rid = report[0]
@@ -114,7 +178,10 @@ class HidReports:
             return None, changes
         else:
             return None, []
-        return hid_motion(axes), []
+        for code, value in axes:
+            slot = _HID_ORDER[code]
+            self.held[slot] = hid_motion(((code, value),))[slot]
+        return list(self.held), []
 
 
 _DIAL_TIMEOUT = 0.5   # seconds; a daemon that is there answers at once
@@ -155,6 +222,12 @@ class SpaceMouseNavigator(QObject):
         self._buf = b""
         self.source = None            # see status()
         self._hid = HidReports()
+        self.held = [0.0] * 6
+        self._held_at = 0.0
+        self._last_tick = 0.0
+        self._tick_timer = QTimer(self)
+        self._tick_timer.setInterval(_TICK_MS)
+        self._tick_timer.timeout.connect(self._tick)
         self.diag_until = 0.0
         self._diag_last = 0.0
         # quiet retry so plugging in later just works
@@ -249,7 +322,7 @@ class SpaceMouseNavigator(QObject):
         """One HID input report from a platform source."""
         motion, buttons = self._hid.read(report)
         if motion is not None or buttons:
-            self._apply(motion or [0.0] * 6, buttons)
+            self._apply(motion, buttons)
 
     # ------------------------------------------------------------ events
 
@@ -267,14 +340,13 @@ class SpaceMouseNavigator(QObject):
             except OSError:
                 self._disconnect()
                 return
-            motion = [0.0] * 6
+            motion = None
             buttons = []
             while len(self._buf) >= 32:
                 ev = _EVENT.unpack(self._buf[:32])
                 self._buf = self._buf[32:]
                 if ev[0] == 0:
-                    for i in range(6):
-                        motion[i] += ev[1 + i]
+                    motion = [float(v) for v in ev[1:7]]
                 elif ev[0] in (1, 2):
                     buttons.append((ev[1], ev[0] == 1))
             self._apply(motion, buttons)
@@ -284,7 +356,7 @@ class SpaceMouseNavigator(QObject):
     def _read_evdev(self):
         # struct input_event on 64-bit: 2 longs (timeval) + H type +
         # H code + i value = 24 bytes; raw axes span roughly +-500
-        motion = [0.0] * 6
+        motion = None
         buttons = []
         try:
             while True:
@@ -295,8 +367,10 @@ class SpaceMouseNavigator(QObject):
                     _, _, etype, code, value = struct.unpack_from(
                         "qqHHi", data, off)
                     if etype == 3 and code < 6:          # EV_ABS
-                        step = hid_motion(((code, value),))
-                        motion = [a + b for a, b in zip(motion, step)]
+                        if motion is None:
+                            motion = list(self.held)
+                        slot = _HID_ORDER[code]
+                        motion[slot] = hid_motion(((code, value),))[slot]
                     elif etype == 1 and value in (0, 1):  # EV_KEY
                         buttons.append((code - 0x100, value == 1))
         except BlockingIOError:
@@ -312,43 +386,72 @@ class SpaceMouseNavigator(QObject):
             self._notifier = None
         self.sock = None
         self.source = None
+        self._rest()
         self._retry.start()
 
     # ------------------------------------------------------------ mapping
 
-    def _apply(self, m, buttons):
-        cfg = self.cfg
-        if not cfg.get("spacemouse", "enabled", default=True):
+    def _apply(self, motion, buttons):
+        """Take in where the puck now is (None: unchanged) and any button
+        presses."""
+        if not self.cfg.get("spacemouse", "enabled", default=True):
+            self._rest()
             return
         for num, pressed in buttons:
             if pressed:
                 self._button(num)
-        if not any(m):
+        if motion is None:
             return
-        sens = float(cfg.get("spacemouse", "sensitivity", default=1.0))
-        x, y, z, rx, ry, rz = (v / _FULL for v in m)
+        self.held = [float(v) for v in motion]
+        self._held_at = time.monotonic()
         if time.time() < self.diag_until:
-            now = time.time()
-            if now - self._diag_last > 0.25:
-                self._diag_last = now
-                self.window.ctx.echo(
-                    f"[spacemouse] slide {x:+.2f},{y:+.2f} push {z:+.2f} "
-                    f"tilt {rx:+.2f} twist {ry:+.2f} roll {rz:+.2f}")
-        s_pan = -1.0 if cfg.get("spacemouse", "invert_pan",
-                                default=False) else 1.0
-        s_zoom = -1.0 if cfg.get("spacemouse", "invert_zoom",
-                                 default=False) else 1.0
-        s_orb = -1.0 if cfg.get("spacemouse", "invert_orbit",
-                                default=False) else 1.0
+            self._diag()
+        if any(navigation(self.held, self.cfg).values()):
+            if not self._tick_timer.isActive():
+                self._last_tick = time.monotonic()
+                self._tick_timer.start()
+        else:
+            self._tick_timer.stop()
 
+    def _rest(self):
+        self.held = [0.0] * 6
+        self._tick_timer.stop()
+
+    def _diag(self):
+        now = time.time()
+        if now - self._diag_last <= 0.25:
+            return
+        self._diag_last = now
+        x, y, z, rx, ry, rz = (v / _FULL for v in self.held)
+        self.window.ctx.echo(
+            f"[spacemouse] slide {x:+.2f},{y:+.2f} push {z:+.2f} "
+            f"tilt {rx:+.2f} twist {ry:+.2f} roll {rz:+.2f}")
+
+    def _tick(self):
+        now = time.monotonic()
+        if (now - self._held_at > _STALE
+                or not self.cfg.get("spacemouse", "enabled", default=True)):
+            self._rest()
+            return
+        dt = min(max(now - self._last_tick, 0.0), 0.05)
+        self._last_tick = now
+        self.move(dt)
+
+    def move(self, dt: float):
+        """Move the active view by the held deflection over dt seconds."""
+        nav = navigation(self.held, self.cfg)
+        if not any(nav.values()):
+            return
+        sens = float(self.cfg.get("spacemouse", "sensitivity", default=1.0))
+        k = sens * dt
         vp = self.window.active_viewport
         if vp.space != "model":
             lv = vp.layout_view
-            k = _PAN_PX * sens / max(lv.px_per_mm, 1e-6)
-            lv.pan[0] += s_pan * x * k
-            lv.pan[1] -= s_pan * y * k
-            if abs(z) > 1e-3:
-                lv.wheel(s_zoom * z * _ZOOM_STEPS * sens * 4,
+            per_mm = _PAN_PX * k / max(lv.px_per_mm, 1e-6)
+            lv.pan[0] += nav["pan_x"] * per_mm
+            lv.pan[1] -= nav["pan_y"] * per_mm
+            if nav["zoom"]:
+                lv.wheel(nav["zoom"] * _ZOOM_STEPS * k * 4,
                          vp.width() / 2, vp.height() / 2)
             vp.update()
             return
@@ -357,14 +460,14 @@ class SpaceMouseNavigator(QObject):
         # signs calibrated against real hardware (spacenavd, Universal
         # Receiver): the mathematically 'obvious' convention was
         # uniformly backwards in the hand
-        if abs(x) > 1e-3 or abs(y) > 1e-3:
-            cam.pan(s_pan * -x * _PAN_PX * sens,
-                    s_pan * y * _PAN_PX * sens, vp.height())
-        if abs(z) > 1e-3:
-            cam.zoom(s_zoom * z * _ZOOM_STEPS * sens)
-        if abs(rx) > 1e-3 or abs(ry) > 1e-3:
-            cam.orbit(s_orb * ry * _ORBIT_PX * sens,
-                      s_orb * -rx * _ORBIT_PX * sens)
+        if nav["pan_x"] or nav["pan_y"]:
+            cam.pan(-nav["pan_x"] * _PAN_PX * k,
+                    nav["pan_y"] * _PAN_PX * k, vp.height())
+        if nav["zoom"]:
+            cam.zoom(nav["zoom"] * _ZOOM_STEPS * k)
+        if nav["tilt"] or nav["twist"]:
+            cam.orbit(nav["twist"] * _ORBIT_PX * k,
+                      -nav["tilt"] * _ORBIT_PX * k)
         vp.update()
 
     def _button(self, num):

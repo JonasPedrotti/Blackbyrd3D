@@ -130,7 +130,7 @@ class _Client:
             if motion is None and not buttons:
                 return
             for navigator in list(self.listeners):
-                navigator._apply(motion or [0.0] * 6, buttons)
+                navigator._apply(motion, buttons)
         except Exception:                                  # noqa: BLE001
             pass                # never raise back into the driver
 

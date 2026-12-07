@@ -46,9 +46,12 @@ def test_a_six_axis_report_moves_as_evdev_does():
 def test_older_devices_send_translation_and_rotation_apart():
     reports = sm.HidReports()
     moved, _ = reports.read(struct.pack("<B3h", 1, *AXES[:3]))
-    turned, _ = reports.read(struct.pack("<B3h", 2, *AXES[3:]))
-    together = [a + b for a, b in zip(moved, turned)]
+    assert moved == pytest.approx(_evdev_motion(AXES[:3] + (0, 0, 0)))
+    together, _ = reports.read(struct.pack("<B3h", 2, *AXES[3:]))
     assert together == pytest.approx(_evdev_motion(AXES))
+    again, _ = reports.read(struct.pack("<B3h", 1, 0, 0, 0))
+    assert again == pytest.approx(_evdev_motion((0, 0, 0) + AXES[3:])), (
+        "a translation report must not clear the held rotation")
 
 
 def test_a_button_presses_and_releases_once():

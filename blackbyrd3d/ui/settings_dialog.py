@@ -15,7 +15,7 @@ from PySide6.QtCore import QRect, QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QCompleter, QDialog, QFileDialog,
-    QFontComboBox, QFrame, QHBoxLayout, QHeaderView, QKeySequenceEdit, QLabel,
+    QFontComboBox, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QKeySequenceEdit, QLabel,
     QLineEdit,
     QListWidget, QMessageBox, QPushButton, QRadioButton, QSizeGrip, QSlider,
     QSpinBox,
@@ -289,16 +289,59 @@ class SettingsDialog(CardDialog):
         row.addWidget(sm_val)
         layout.addLayout(row)
 
-        self.cb_sm_pan = QCheckBox("Invert pan (slide/lift)")
-        self.cb_sm_zoom = QCheckBox("Invert zoom (push/pull)")
-        self.cb_sm_orbit = QCheckBox("Invert orbit (tilt/twist)")
-        for cb, key in ((self.cb_sm_pan, "invert_pan"),
-                        (self.cb_sm_zoom, "invert_zoom"),
-                        (self.cb_sm_orbit, "invert_orbit")):
-            cb.setChecked(bool(self.cfg.get("spacemouse", key,
-                                            default=False)))
-            cb.toggled.connect(self._mouse_changed)
-            layout.addWidget(cb)
+        note = QLabel("The 3Dconnexion driver's own settings do not reach "
+                      "Blackbyrd3D; set the axes here instead.")
+        note.setWordWrap(True)
+        note.setStyleSheet("color: #85868a;")
+        layout.addWidget(note)
+
+        from .spacemouse import AXES, axis_settings
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.addWidget(QLabel("Active"), 0, 1)
+        grid.addWidget(QLabel("Speed"), 0, 2)
+        grid.addWidget(QLabel("Invert"), 0, 3)
+        self.sm_axes = {}
+        for row, (name, _, label) in enumerate(AXES, start=1):
+            a = axis_settings(self.cfg, name)
+            on = QCheckBox()
+            on.setChecked(a["on"])
+            speed = QSlider(Qt.Orientation.Horizontal)
+            speed.setRange(10, 300)
+            speed.setValue(int(round(a["speed"] * 100)))
+            speed.setToolTip(f"{speed.value()}%")
+            speed.valueChanged.connect(
+                lambda v, sl=speed: sl.setToolTip(f"{v}%"))
+            inv = QCheckBox()
+            inv.setChecked(a["invert"])
+            for sig in (on.toggled, speed.valueChanged, inv.toggled):
+                sig.connect(self._mouse_changed)
+            grid.addWidget(QLabel(label), row, 0)
+            grid.addWidget(on, row, 1)
+            grid.addWidget(speed, row, 2)
+            grid.addWidget(inv, row, 3)
+            self.sm_axes[name] = (on, speed, inv)
+        grid.setColumnStretch(2, 1)
+        layout.addLayout(grid)
+
+        self.cb_sm_dominant = QCheckBox(
+            "Dominant: only the strongest axis moves the view")
+        self.cb_sm_dominant.setChecked(
+            bool(self.cfg.get("spacemouse", "dominant", default=False)))
+        self.cb_sm_dominant.toggled.connect(self._mouse_changed)
+        layout.addWidget(self.cb_sm_dominant)
+
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Zoom with"))
+        self.cmb_sm_zoom = QComboBox()
+        self.cmb_sm_zoom.addItem("Push/pull", "push")
+        self.cmb_sm_zoom.addItem("Lift up/down", "lift")
+        self.cmb_sm_zoom.setCurrentIndex(max(0, self.cmb_sm_zoom.findData(
+            self.cfg.get("spacemouse", "zoom_axis", default="push"))))
+        self.cmb_sm_zoom.currentIndexChanged.connect(self._mouse_changed)
+        row.addWidget(self.cmb_sm_zoom)
+        row.addStretch(1)
+        layout.addLayout(row)
         sm = getattr(self.window, "spacemouse", None)
         layout.addWidget(QLabel(f"Status: {sm.status() if sm else 'n/a'}"))
 
@@ -313,11 +356,14 @@ class SettingsDialog(CardDialog):
         self.cfg.set("mouse", "zoom_speed", self.sl_zoom.value() / 100.0)
         self.cfg.set("spacemouse", "enabled", self.cb_sm_enabled.isChecked())
         self.cfg.set("spacemouse", "sensitivity", self.sl_sm.value() / 100.0)
-        self.cfg.set("spacemouse", "invert_pan", self.cb_sm_pan.isChecked())
-        self.cfg.set("spacemouse", "invert_zoom",
-                     self.cb_sm_zoom.isChecked())
-        self.cfg.set("spacemouse", "invert_orbit",
-                     self.cb_sm_orbit.isChecked())
+        self.cfg.set("spacemouse", "axes", {
+            name: {"on": on.isChecked(), "speed": speed.value() / 100.0,
+                   "invert": inv.isChecked()}
+            for name, (on, speed, inv) in self.sm_axes.items()})
+        self.cfg.set("spacemouse", "dominant",
+                     self.cb_sm_dominant.isChecked())
+        self.cfg.set("spacemouse", "zoom_axis",
+                     self.cmb_sm_zoom.currentData())
 
     # --------------------------------------------------------- shortcuts
     #

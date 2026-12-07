@@ -76,10 +76,13 @@ def test_twist_orbits_and_push_zooms(win_sm):
     az0, dist0, target0 = cam.azimuth, cam.distance, cam.target.copy()
     feed.sendall(_motion(ry=350))          # full twist
     assert _pump_until(app, lambda: cam.azimuth != az0), "the twist never came"
+    feed.sendall(_motion())                # let go
+    assert _pump_until(app, lambda: not sm._tick_timer.isActive())
     az1 = cam.azimuth
     feed.sendall(_motion(z=350))           # push forward = zoom in
     assert _pump_until(app, lambda: cam.distance < dist0), "the push never came"
     assert cam.azimuth == az1              # zoom does not orbit
+    feed.sendall(_motion())
     feed.sendall(_motion(x=350, y=200))    # slide pans the target
     assert _pump_until(app, lambda: not (cam.target == target0).all()), (
         "the slide never came")
@@ -135,3 +138,92 @@ def test_daemon_absent_is_quiet(win_sm):
     nav = sm_mod.SpaceMouseNavigator(w)
     assert nav.source is None
     assert "no SpaceMouse source" in nav.status()
+
+
+# -- how a held deflection becomes motion -------------------------------------
+
+class _Cfg:
+    def __init__(self, data=None):
+        self.data = {"spacemouse": data or {}}
+
+    def get(self, *keys, default=None):
+        node = self.data
+        for k in keys:
+            if not isinstance(node, dict) or k not in node:
+                return default
+            node = node[k]
+        return node
+
+
+def test_the_report_rate_does_not_set_the_speed(win_sm):
+    """Windows hands over every HID report where evdev drops repeats: a
+    hundred reports of one deflection must move the view no further than
+    one, or the view races off."""
+    import struct as st
+    w, sm, feed, app = win_sm
+    cam = w.viewport.camera
+    report = st.pack("<B6h", 1, 0, 0, 0, 0, 0, 300)
+    az0 = cam.azimuth
+    sm.hid_report(report)
+    assert cam.azimuth == az0, "a report only says where the puck is"
+    sm.move(0.1)
+    once = cam.azimuth - az0
+    for _ in range(100):
+        sm.hid_report(report)
+    az1 = cam.azimuth
+    sm.move(0.1)
+    assert cam.azimuth - az1 == pytest.approx(once)
+    sm._rest()
+
+
+def test_a_light_touch_is_ignored_and_full_deflection_is_full():
+    from blackbyrd3d.ui.spacemouse import navigation, _FULL
+    nav = navigation([5, 0, 0, 0, 0, 0], _Cfg())
+    assert not any(nav.values()), "rest noise must not drift the view"
+    assert navigation([_FULL, 0, 0, 0, 0, 0], _Cfg())["pan_x"] == 1.0
+    half = navigation([_FULL / 2, 0, 0, 0, 0, 0], _Cfg())["pan_x"]
+    assert 0 < half < 0.5, "small deflections move finer than linear"
+
+
+def test_each_axis_turns_off_inverts_and_scales_on_its_own():
+    from blackbyrd3d.ui.spacemouse import navigation, _FULL
+    held = [0, 0, 0, _FULL, _FULL, 0]
+    cfg = _Cfg({"axes": {"twist": {"invert": True, "speed": 0.5},
+                         "tilt": {"on": False}}})
+    nav = navigation(held, cfg)
+    assert nav["twist"] == pytest.approx(-0.5)
+    assert nav["tilt"] == 0.0
+
+
+def test_the_older_group_inverts_still_count():
+    from blackbyrd3d.ui.spacemouse import navigation, _FULL
+    nav = navigation([0, 0, 0, _FULL, _FULL, 0],
+                     _Cfg({"invert_orbit": True}))
+    assert nav["tilt"] == -1.0 and nav["twist"] == -1.0
+    nav = navigation([0, 0, 0, _FULL, _FULL, 0],
+                     _Cfg({"invert_orbit": True,
+                           "axes": {"twist": {"invert": False}}}))
+    assert nav["tilt"] == -1.0 and nav["twist"] == 1.0
+
+
+def test_dominant_keeps_only_the_strongest_axis():
+    from blackbyrd3d.ui.spacemouse import navigation, _FULL
+    held = [_FULL * 0.3, 0, 0, 0, _FULL * 0.8, 0]
+    nav = navigation(held, _Cfg({"dominant": True}))
+    assert nav["twist"] > 0 and nav["pan_x"] == 0.0
+
+
+def test_zoom_can_sit_on_lift_instead_of_push():
+    from blackbyrd3d.ui.spacemouse import navigation, _FULL
+    nav = navigation([0, _FULL, 0, 0, 0, 0], _Cfg({"zoom_axis": "lift"}))
+    assert nav["zoom"] == 1.0 and nav["pan_y"] == 0.0
+
+
+def test_a_lost_release_stops_after_a_while(win_sm):
+    w, sm, feed, app = win_sm
+    import blackbyrd3d.ui.spacemouse as sm_mod
+    sm._apply([0, 0, 0, 0, 300, 0], [])
+    assert sm._tick_timer.isActive()
+    sm._held_at -= sm_mod._STALE + 1
+    sm._tick()
+    assert not sm._tick_timer.isActive() and not any(sm.held)
