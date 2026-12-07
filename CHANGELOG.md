@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Tapered extrude.** `extrudetapered` extrudes closed curves or flat
+  surfaces with a draft angle for moulded parts; past the point where the
+  sides meet it stops there and closes cleanly to a ridge or tip.
+
 ## 0.12.2
 
 - **Opening, saving and closing no longer stall.** A check after each of

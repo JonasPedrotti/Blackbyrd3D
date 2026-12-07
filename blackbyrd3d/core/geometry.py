@@ -807,6 +807,166 @@ def extrude_profiles(shapes: list, direction: Point, distance: float,
     return [shape for _index, shape in sorted(outputs, key=lambda item: item[0])]
 
 
+def extrude_tapered(shapes: list, direction: Point, distance: float,
+                    angle_deg: float) -> list[TopoDS_Shape]:
+    """Closed planar curves or flat surfaces extruded into solids whose
+    sides lean in by `angle_deg` towards the far end, the way a mould
+    wants them: the base stays as drawn and holes widen as the outside
+    narrows. A negative angle flares the sides out instead."""
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.BRepOffsetAPI import BRepOffsetAPI_DraftAngle
+    from OCP.gp import gp_Pln
+    if not -90.0 < float(angle_deg) < 90.0:
+        raise GeometryError("The draft angle must lie between -90 and 90")
+    flat = []
+    for shape in shapes:
+        kind = shape_kind(shape)
+        if kind == "curve" and not is_closed_curve(shape):
+            raise GeometryError("Only closed curves can be extruded tapered")
+        if kind == "surface":
+            if flat_normal(shape) is None:
+                raise GeometryError(
+                    "Only flat surfaces can be extruded tapered")
+            # a plane drawn corner to corner is a flat Bezier patch, whose
+            # sides the kernel cannot lean
+            shape = flat_faces_as_planes(shape)
+        flat.append(shape)
+    solids = extrude_profiles(flat, direction, distance, cap=True)
+    if abs(angle_deg) < 1e-9:
+        return solids
+    d = [float(v) for v in direction]
+    reach = math.sqrt(sum(v * v for v in d))
+    pull = tuple(v / reach * (1 if distance > 0 else -1) for v in d)
+    angle = math.radians(float(angle_deg))
+    out = []
+    for solid in solids:
+        # a prism's centroid sits halfway up, so the base is half a length back
+        mid = centroid(solid)
+        neutral = gp_Pln(_pnt(tuple(m - abs(distance) / 2 * u
+                                    for m, u in zip(mid, pull))), _dir(pull))
+        da = BRepOffsetAPI_DraftAngle(solid)
+        for face in faces_of(solid):
+            try:
+                n = face_normal(face)
+                if abs(abs(sum(a * b for a, b in zip(n, pull))) - 1) < 1e-9:
+                    continue                                    # a cap
+            except GeometryError:
+                pass
+            da.Add(face, _dir(pull), angle, neutral)
+            if not da.AddDone():
+                raise GeometryError("A side of this outline cannot be tapered")
+        da.Build()
+        if not da.IsDone() or da.Shape().IsNull():
+            raise GeometryError("Tapering that steeply breaks the solid")
+        result = unwrap_compound(da.Shape())
+        if (abs(volume(result)) < tight()
+                or not BRepCheck_Analyzer(result).IsValid()
+                or not _sides_lean(result, pull, angle)):
+            raise GeometryError("Tapering that steeply breaks the solid")
+        out.append(result)
+    return out
+
+
+def _sides_lean(solid, pull, angle) -> bool:
+    """Whether every side of a tapered solid leans the way it was drafted.
+    A cone drafted past its tip comes back valid but as an hourglass, its
+    upper half leaning the wrong way."""
+    from OCP.BRepGProp import BRepGProp_Face
+    from OCP.BRepTools import BRepTools
+    from OCP.gp import gp_Pnt, gp_Vec
+    want = math.sin(angle)
+    for face in faces_of(solid):
+        try:
+            n = face_normal(face)
+            if abs(abs(sum(a * b for a, b in zip(n, pull))) - 1) < 1e-9:
+                continue                                        # a cap
+        except GeometryError:
+            pass
+        u0, u1, v0, v1 = BRepTools.UVBounds_s(face)
+        probe = BRepGProp_Face(face)
+        for s in (0.05, 0.5, 0.95):
+            for t in (0.05, 0.5, 0.95):
+                p, vec = gp_Pnt(), gp_Vec()
+                probe.Normal(u0 + s * (u1 - u0), v0 + t * (v1 - v0), p, vec)
+                size = vec.Magnitude()
+                if size < 1e-12:
+                    continue
+                lean = (vec.X() * pull[0] + vec.Y() * pull[1]
+                        + vec.Z() * pull[2]) / size
+                if lean * want < 0.5 * want * want:
+                    return False
+    return True
+
+
+def extrude_tapered_upto(shapes: list, direction: Point, distance: float,
+                         angle_deg: float) -> tuple[list, float]:
+    """`extrude_tapered` as far as `distance` or, where the sides would run
+    into each other before that, as far as they still make a solid.
+    Returns (solids, the distance reached)."""
+    try:
+        return extrude_tapered(shapes, direction, distance,
+                               angle_deg), distance
+    except GeometryError as exc:
+        failure = exc
+    if not -90.0 < float(angle_deg) < 90.0 or abs(distance) < 1e-9:
+        raise failure
+    sign = 1.0 if distance > 0 else -1.0
+    good, bad, best = 0.0, abs(distance), None
+    for _ in range(24):
+        mid = (good + bad) / 2
+        try:
+            best = extrude_tapered(shapes, direction, sign * mid, angle_deg)
+            good = mid
+        except GeometryError:
+            bad = mid
+    if best is None:
+        raise failure
+    return [drop_sliver_faces(s) for s in best], sign * good
+
+
+def drop_sliver_faces(shape) -> TopoDS_Shape:
+    """`shape` without the faces that have shrunk to almost a line or a
+    point, its neighbours extended to close over where they were: the cap
+    left on a taper run to its peak becomes the ridge or the tip itself.
+    Hands `shape` back as it was when the kernel cannot do that cleanly."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Defeaturing
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    lo, hi = bbox(shape)
+    span = math.dist(lo, hi)
+    slivers = []
+    for face in faces_of(shape):
+        area = occ.surface_properties(face).Mass()
+        rim = occ.linear_properties(face).Mass()
+        if rim > 0 and 2 * area / rim < 1e-5 * span:
+            slivers.append(face)
+    if not slivers:
+        return shape
+    df = BRepAlgoAPI_Defeaturing()
+    df.SetShape(shape)
+    for face in slivers:
+        df.AddFaceToRemove(face)
+    df.SetRunParallel(False)
+    try:
+        df.Build()
+    except Exception:                                      # noqa: BLE001
+        return shape
+    if not df.IsDone() or df.Shape().IsNull():
+        return shape
+    # where several sides close over a tip they miss each other by a hair
+    from OCP.ShapeFix import ShapeFix_Wireframe
+    fw = ShapeFix_Wireframe(df.Shape())
+    fw.SetPrecision(1e-5 * span)
+    fw.ModeDropSmallEdges = True
+    fw.FixSmallEdges()
+    out = unwrap_compound(fw.Shape())
+    # the neighbours may only close over a crumb, never grow somewhere new
+    before = abs(volume(shape))
+    if (not BRepCheck_Analyzer(out).IsValid()
+            or abs(abs(volume(out)) - before) > 1e-4 * before):
+        return shape
+    return out
+
+
 def _loose_curves_of(shape):
     """The separate curves inside a compound, or None if this is a single
     curve that can answer for itself. A compound holding exactly one wire or

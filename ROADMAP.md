@@ -36,6 +36,11 @@ More commands for modelling and drafting, so everyday work does not run
 into missing tools.
 
 - Fill in the core modelling commands that are still missing.
+- Draft angles for moulded and cast parts: a `draftangle` command that
+  gives several faces an exact angle at once, from a pull direction and a
+  neutral plane, and a draft analysis with a pull direction and parting
+  plane of your choice, so faces on the other mould half no longer show as
+  undercuts.
 - More drafting tools: dimensions, annotations and layout.
 - Better import and export for common file formats.
 - Export a ready to render scene for Blender and Cycles, with cameras,
