@@ -80,6 +80,7 @@ class TextAlignment(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(0)
         self._groups = {}
+        self.last_kind = "alignment"
         for kind, choices in (("align", self.ACROSS), ("vertical", self.DOWN)):
             group = QButtonGroup(self)
             group.setExclusive(False)       # so none may be pressed
@@ -105,6 +106,8 @@ class TextAlignment(QWidget):
     def _clicked(self, group, button):
         for other in group.buttons():
             other.setChecked(other is button)
+        self.last_kind = "alignment" if group is self._groups["align"] \
+            else "vertical"
         self.changed.emit()
 
     def _value(self, kind):

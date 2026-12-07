@@ -16,6 +16,9 @@
   model space scale, as PDF imports leave it, comes in as Rhino shows it,
   Rhino 8 justification is read, and stray control characters are dropped.
   New `seltext` selects all text.
+- **Several texts edited at once.** With more than one text picked,
+  Properties changes font, size, alignment and background for all of them,
+  and only what you touch.
 
 ## 0.12.2
 
