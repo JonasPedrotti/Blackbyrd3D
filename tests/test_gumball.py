@@ -38,17 +38,28 @@ def test_gumball_follows_geometry_during_move():
     start_anchor = vp.gumball.anchor_and_axes()[0].copy()
     _begin(vp, "move", 2)                      # Z arrow
     vp.gumball.apply_scalar(10.0)              # move +10 along Z
-    # geometry actually moved
-    assert g.bbox(scene.get(box.id).shape)[0][2] == pytest.approx(8)
+    # drawn moved, and changed only when the drag ends
+    assert _shown_lo(vp, box.id)[2] == pytest.approx(8)
+    assert g.bbox(scene.get(box.id).shape)[0][2] == pytest.approx(-2)
     # the drawn gumball anchor tracks it (was the bug: stayed at start)
     drawn = vp.gumball._draw_anchor()[0]
     assert drawn[2] == pytest.approx(start_anchor[2] + 10, abs=1e-6)
+    vp.gumball.end_drag()
+    assert g.bbox(scene.get(box.id).shape)[0][2] == pytest.approx(8)
     assert np.linalg.norm(drawn - g_center(scene.get(box.id).shape)) < 1e-6
 
 
 def g_center(shape):
     mn, mx = g.bbox(shape)
     return (np.asarray(mn) + np.asarray(mx)) / 2
+
+
+def _shown_lo(vp, obj_id):
+    """The low corner of an object's box where the panes draw it: moved by
+    the drag's preview, which changes nothing until the drag ends."""
+    lo = np.asarray(g.bbox(vp.scene.get(obj_id).shape)[0], float)
+    m = (getattr(vp.selection, "live_preview", None) or {}).get(obj_id)
+    return lo if m is None else m[:3, :3] @ lo + m[:3, 3]
 
 
 def test_rotate_and_scale_anchor_stays_put():
@@ -70,7 +81,7 @@ def test_typed_move_commits_exact_distance():
     for ch in "1", "2", ".", "5":
         assert vp.gumball.type_char(ch)
     # previews live while typing
-    assert g.bbox(scene.get(box.id).shape)[0][0] == pytest.approx(12.5)
+    assert _shown_lo(vp, box.id)[0] == pytest.approx(12.5)
     assert vp.gumball.commit_typed()
     assert vp.gumball.drag is None
     assert g.bbox(scene.get(box.id).shape)[0][0] == pytest.approx(12.5)
@@ -104,10 +115,11 @@ def test_typed_backspace_and_revert():
     sel.set([box.id])
     _begin(vp, "move", 0)
     vp.gumball.type_char("5")
-    assert g.bbox(scene.get(box.id).shape)[0][0] == pytest.approx(5)
+    assert _shown_lo(vp, box.id)[0] == pytest.approx(5)
     vp.gumball.type_char("back")              # buffer empty -> revert
-    assert g.bbox(scene.get(box.id).shape)[0][0] == pytest.approx(0, abs=1e-5)
+    assert _shown_lo(vp, box.id)[0] == pytest.approx(0, abs=1e-5)
     vp.gumball.cancel_drag()
+    assert g.bbox(scene.get(box.id).shape)[0][0] == pytest.approx(0, abs=1e-5)
 
 
 def test_move_grid_snaps(monkeypatch):
@@ -121,6 +133,8 @@ def test_move_grid_snaps(monkeypatch):
     # calling apply_scalar with the snapped value the drag path would use
     snapped = round(12.3 / vp.grid_snap_step) * vp.grid_snap_step
     vp.gumball.apply_scalar(snapped)
+    assert _shown_lo(vp, box.id)[0] == pytest.approx(10)
+    vp.gumball.end_drag()
     assert g.bbox(scene.get(box.id).shape)[0][0] == pytest.approx(10)
 
 

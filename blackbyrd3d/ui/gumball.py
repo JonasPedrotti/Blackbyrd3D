@@ -16,6 +16,7 @@ move, rotate or scale handle works on a copy. Escape cancels.
 from __future__ import annotations
 
 import math
+import uuid
 
 import numpy as np
 from OpenGL import GL
@@ -1149,6 +1150,10 @@ class Gumball:
         if d is not None and d.get("tf") is not None:
             return (np.asarray(d["anchor"], float)
                     + np.asarray(d["offset"], float)), d["axes"]
+        if d is not None and d.get("live") is not None:
+            m = d["live"][1]                 # drawn there, not moved yet
+            return m[:3, :3] @ np.asarray(d["anchor"], float) + m[:3, 3], \
+                d["axes"]
         tf = self._tf_target() if d is None else None
         if tf is not None:                   # held parts: a whole gumball
             return self._aligned(tf[1])
@@ -1976,10 +1981,8 @@ class Gumball:
                 handle[0] in ("move", "pad", "rot", "scale", "center")
             self.vp.window_checkpoint("gumball " + handle[0])
             if copy_mode:
-                new_objs = []
-                for o in objs:
-                    new_objs.append(vp.scene.add(g.copy_shape(o.shape),
-                                                 layer_id=o.layer_id))
+                regroup = {}
+                new_objs = [self._copy_of(o, regroup) for o in objs]
                 copies = ([o.id for o in objs], [o.id for o in new_objs])
                 pivot = self._pivot()
                 vp.selection.set(copies[1])
@@ -2418,8 +2421,11 @@ class Gumball:
 
     def _preview_typed(self):
         val = self._parse_typed()
-        if val is None:
-            self._apply(lambda s: s)          # revert to originals
+        if val is None:                       # revert to originals
+            if self.drag.get("whole"):
+                self._commit_preview(self.drag, apply=False)
+            else:
+                self._apply(lambda s: s)
             self.drag["offset"] = np.zeros(3)
             self.drag["last_label"] = ""
         else:
@@ -2456,8 +2462,33 @@ class Gumball:
             self._apply_cvs(at)
         elif self.drag.get("segments") is not None:
             self._apply_segments(at)
+        elif self.drag.get("whole"):
+            self._preview(whole)
         else:
             self._apply(whole)
+
+    def _preview(self, whole):
+        """Show whole objects where `whole` puts them by a matrix every pane
+        draws them with, and change nothing until the drag ends: rebuilding
+        them on every mouse move made the drawing hold its breath."""
+        d = self.drag
+        matrix = np.eye(4)
+        matrix[:3] = g.affine_of(whole, tuple(d["anchor"]))
+        d["live"] = (whole, matrix)
+        self.vp.selection.live_preview = {oid: matrix
+                                          for oid in d["originals"]}
+        self._repaint_panes()
+
+    def _commit_preview(self, d, apply: bool):
+        """Drop the preview, and with `apply` make the change it showed."""
+        self.vp.selection.live_preview = None
+        live = d.get("live") if d is not None else None
+        if live is None:
+            return
+        d["live"] = None
+        if apply and not np.allclose(live[1], np.eye(4), atol=1e-12):
+            self._apply(live[0])
+        self._repaint_panes()
 
     def _tf_draft(self, held, copying):
         """The fast stand-in a held-parts drag shows: a function from a 3x4
@@ -2875,6 +2906,7 @@ class Gumball:
     def end_drag(self):
         self.vp._active_snap = None
         d = self.drag
+        self._commit_preview(d, apply=True)
         changed = d is not None and (
             float(np.linalg.norm(d["offset"])) > 1e-9
             or abs(float(d.get("turned", 0.0))) > 1e-9
@@ -2921,6 +2953,26 @@ class Gumball:
             self.vp.window_discard_checkpoint()
         self.vp.selection.rebuilding = None
         self.drag = None
+
+    def _copy_of(self, obj, regroup: dict):
+        """An Alt-drag's copy of `obj`. A block instance's copy is another
+        instance of the block, sharing its geometry, as in Rhino: copying
+        the geometry itself took seconds on a detailed block and meshed it
+        all again. Its pieces are held together in a group of their own,
+        which is how an instance is told from its neighbours."""
+        scene = self.vp.scene
+        if scene.instance_base(obj) is None:
+            return scene.add(g.copy_shape(obj.shape), layer_id=obj.layer_id)
+        copy = scene.add(obj.shape, layer_id=obj.layer_id)
+        fields = {"block_id": obj.block_id, "block_member": obj.block_member}
+        if obj.group_id:
+            if obj.group_id not in regroup:
+                outer, _sep, _inner = obj.group_id.rpartition("\x1f")
+                fresh = uuid.uuid4().hex[:12]
+                regroup[obj.group_id] = (f"{outer}\x1f{fresh}" if outer
+                                         else fresh)
+            fields["group_id"] = regroup[obj.group_id]
+        return scene.update(copy.id, **fields)
 
     def _drop_copies(self, d):
         """Take an Alt-drag's copies away again and hold the originals."""
@@ -3121,6 +3173,7 @@ class Gumball:
     def cancel_drag(self):
         self.vp._active_snap = None
         d = self.drag
+        self._commit_preview(d, apply=False)
         if d is None:
             return
         vp = self.vp
