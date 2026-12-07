@@ -9,6 +9,9 @@
   the object you drag no longer catch it.
 - **Block instances move quickly.** Dragging them with the gumball no
   longer stutters, and the first snap after a move no longer stalls.
+- **Smooth gumball drags.** Whole objects are shown moving and changed
+  once on release, the first snap after opening is quick, and an Alt copy
+  of a block instance is another instance.
 
 ## 0.12.2
 

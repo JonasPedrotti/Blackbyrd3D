@@ -35,12 +35,15 @@ def _piece(scene):
 
 
 def _sorted(points):
-    return sorted((tuple(np.round(p, 6)), kind) for p, kind in points)
+    return sorted((kind, tuple(np.round(p, 3))) for p, kind in points)
 
 
 def _same_points(index, obj):
-    assert _sorted(index._points(obj)) == _sorted(
-        _static_snap_points(obj.shape))
+    got = _sorted(index._points(obj))
+    want = _sorted(_static_snap_points(obj.shape, obj.mesh))
+    assert [k for k, _p in got] == [k for k, _p in want]
+    assert np.allclose([p for _k, p in got], [p for _k, p in want],
+                       atol=1e-3)
 
 
 def test_a_moved_instance_snaps_where_it_now_stands(scene):

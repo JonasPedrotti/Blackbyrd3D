@@ -1258,6 +1258,19 @@ def marker_pull(mvp):
     return (0.0, 0.0, 0.0, 0.0), MARKER_PULL_PARALLEL
 
 
+def carried(mvp, view, clips, anchor, model):
+    """(mvp, view, clips) for an object drawn moved by the 4x4 `model`, as
+    a gumball drag shows it before anything is changed: the mesh on the
+    card stays as it is and the matrices carry it."""
+    full = np.array(model, np.float64)
+    if anchor is not None:
+        full[:3, 3] += full[:3, :3] @ np.asarray(anchor, np.float64)
+    return ((np.asarray(mvp, np.float64) @ full).astype(np.float32),
+            (np.asarray(view, np.float64) @ full).astype(np.float32),
+            [(np.asarray(c, np.float64) @ full).astype(np.float32)
+             for c in clips])
+
+
 def anchored_clips(clips, anchor):
     """Clip planes re-expressed around the anchor the shader dots with."""
     if anchor is None or not clips:
@@ -2794,7 +2807,7 @@ class Viewport(QOpenGLWidget):
                              1.6)
         GL.glEnable(GL.GL_DEPTH_TEST)
 
-    def _cull(self, mvp, objects: list) -> list:
+    def _cull(self, mvp, objects: list, keep=()) -> list:
         """`objects`, minus the ones wholly outside the view.
 
         Every object used to cost a draw call whether or not it was on screen,
@@ -2834,7 +2847,8 @@ class Viewport(QOpenGLWidget):
                   + offsets >= 0).all(axis=1)
         # keep the incoming order: it is the draw order, and coincident
         # surfaces and translucency both depend on it
-        dropped = {i for (i, _), ok in zip(boxes, inside) if not ok}
+        dropped = {i for (i, _), ok in zip(boxes, inside) if not ok
+                   and getattr(objects[i], "id", None) not in keep}
         return [obj for i, obj in enumerate(objects) if i not in dropped]
 
     def _uloc(self, prog: int, name: str) -> int:
@@ -3657,11 +3671,13 @@ class Viewport(QOpenGLWidget):
         show_isos = self.shows_isocurves(mode) and self._target is None
         show_edges = self.shows_edges(mode)
         objects = self._drawn_objects(hidden_layers, hidden_objects)
+        live = self._live_preview()
         # A survey can hold thousands of points. Drawn one by one they
         # took the whole frame, so the plain ones go up in one draw.
         markers, rest = [], []
         for o in objects:
-            (markers if self._plain_point_marker(o) else rest).append(o)
+            (markers if self._plain_point_marker(o) and o.id not in live
+             else rest).append(o)
         objects = rest
         self._line_rank = self._line_ranks()
         # A locked layer greys what is on it, as a locked object is greyed.
@@ -3707,7 +3723,7 @@ class Viewport(QOpenGLWidget):
         if mode != "rendered":
             objects = self._batched(objects, locked_layers, mode, darken)
         objects = objects + see_through
-        objects = self._cull(mvp, objects)
+        objects = self._cull(mvp, objects, keep=live)
         self._clouds_in_frame = False
         max_level = self._cloud_budget(
             [o for o in objects if not isinstance(o, _Batch)])
@@ -3758,16 +3774,23 @@ class Viewport(QOpenGLWidget):
                 continue
             if gpu.tri_count:
                 self._nudge_curves(False)
-            omvp = flat if gpu.anchor is None else anchored(mvp, gpu.anchor)
-            oview = flat_view if gpu.anchor is None \
-                else anchored(view, gpu.anchor)
-            oclips = anchored_clips(clips, gpu.anchor)
-            if clips and (gpu.anchor is not None or clips_dirty):
+            model = live.get(obj.id)
+            if model is not None:
+                omvp, oview, oclips = carried(mvp, view, clips, gpu.anchor,
+                                              model)
+            else:
+                omvp = (flat if gpu.anchor is None
+                        else anchored(mvp, gpu.anchor))
+                oview = flat_view if gpu.anchor is None \
+                    else anchored(view, gpu.anchor)
+                oclips = anchored_clips(clips, gpu.anchor)
+            moved = gpu.anchor is not None or model is not None
+            if clips and (moved or clips_dirty):
                 # The GPU dots the planes with the rebased pos, so an
                 # anchored object needs them re-expressed around its
                 # anchor, and the next unanchored one needs them back.
                 self._want_clips(oclips)
-                clips_dirty = gpu.anchor is not None
+                clips_dirty = moved
             selected = self._looks_selected(obj.id)
             gold = self._selection_color(obj.id) if selected else None
             color = gold if selected else self.scene.color_of(obj)
@@ -7003,6 +7026,14 @@ class Viewport(QOpenGLWidget):
             return 0.0
         fade = theme.CHANGE_FLASH_SECONDS - theme.CHANGE_FLASH_HOLD
         return min(1.0, 1.0 - (elapsed - theme.CHANGE_FLASH_HOLD) / fade)
+
+    def _live_preview(self) -> dict:
+        """{object id: 4x4} for what a gumball drag is carrying: drawn
+        moved, not yet changed. Shared by every pane through the selection;
+        a sheet draws the model as it stands."""
+        if self._target is not None:
+            return {}
+        return getattr(self.selection, "live_preview", None) or {}
 
     def _looks_selected(self, obj_id: str) -> bool:
         """Drawn in the selection colour: either it is selected, or it is

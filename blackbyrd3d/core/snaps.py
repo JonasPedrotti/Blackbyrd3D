@@ -153,8 +153,9 @@ def _plane_crossings(obj, eq) -> list:
 MESH_SNAPS_UP_TO = 200_000
 
 
-def _static_snap_points(shape) -> list[tuple[tuple, str]]:
-    """point / end / mid / center / quad candidates for one shape."""
+def _static_snap_points(shape, mesh=None) -> list[tuple[tuple, str]]:
+    """point / end / mid / center / quad candidates for one shape. `mesh`,
+    its display mesh, gives the middles of its faces quickly."""
     # Cloud samples are queried spatially, never expanded into CAD features.
     if isinstance(shape, PointCloudShape):
         return []
@@ -240,7 +241,7 @@ def _static_snap_points(shape) -> list[tuple[tuple, str]]:
                         add(q[0], q[1], q[2], "quad")
         except Exception:
             continue
-    for c in _area_centers(shape):
+    for c in _area_centers(shape, mesh):
         add(*c, "center")
     return out
 
@@ -250,7 +251,7 @@ def _static_snap_points(shape) -> list[tuple[tuple, str]]:
 FACE_CENTERS_UP_TO = 500
 
 
-def _area_centers(shape) -> list[tuple]:
+def _area_centers(shape, mesh=None) -> list[tuple]:
     """Cen on what encloses an area: the middle of each face, and of the
     region a closed planar curve bounds (a rectangle, a closed polyline)."""
     kind = geometry.shape_kind(shape)
@@ -266,6 +267,9 @@ def _area_centers(shape) -> list[tuple]:
         faces = geometry.faces_of(shape)
         if len(faces) > FACE_CENTERS_UP_TO:
             return []
+        found = _mesh_face_centers(mesh, len(faces))
+        if found is not None:
+            return found
     else:
         return []
     out = []
@@ -276,6 +280,29 @@ def _area_centers(shape) -> list[tuple]:
         except Exception:                                  # noqa: BLE001
             continue
     return out
+
+
+def _mesh_face_centers(mesh, n_faces):
+    """The middle of each of a shape's faces off its display mesh, or None
+    when the mesh does not say which triangle is which face's. Integrating
+    the faces took seconds on a solid with a few hundred freeform faces;
+    the triangles give the same middle for a flat face and one within the
+    meshing tolerance for a curved one."""
+    if mesh is None or not n_faces or not len(mesh.triangles):
+        return None
+    owner = np.asarray(mesh.face_of_triangle)
+    if len(owner) != len(mesh.triangles) or owner.max() >= n_faces             or owner.min() < 0:
+        return None
+    v = np.asarray(mesh.vertices, float)
+    tri = np.asarray(mesh.triangles)
+    a, b, c = v[tri[:, 0]], v[tri[:, 1]], v[tri[:, 2]]
+    area = 0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    weight = np.bincount(owner, area, minlength=n_faces)
+    sums = np.zeros((n_faces, 3))
+    np.add.at(sums, owner, (a + b + c) / 3.0 * area[:, None])
+    held = weight > 0
+    return [tuple(float(x) for x in p)
+            for p in sums[held] / weight[held, None]]
 
 
 def _reaching(objects, camera, px, py, width, height, radius_px,
@@ -619,6 +646,7 @@ class SnapIndex:
     def __init__(self, scene, config=None):
         self.scene = scene
         self._cache: dict[str, tuple[int, list]] = {}
+        self._arrays: dict[str, tuple] = {}
         self._int_cache: tuple[int, list] | None = None
         self._on_cache: tuple | None = None
         self._cloud_cache = {}
@@ -704,31 +732,59 @@ class SnapIndex:
         if held is not None and held["key"] == key:
             return held
         clouds = [o for o in objects if isinstance(o.shape, PointCloudShape)]
-        plain = [o for o in objects
-                 if not isinstance(o.shape, PointCloudShape)]
+        # A curve's points are worked out up front: they are quick, and an
+        # arc's centre can stand outside its box. The rest only once the
+        # cursor comes near them: the middle of every face of every solid
+        # held up the first snap after opening a file for ten seconds.
         points, kinds = [], []
-        for obj in plain:
-            for p, kind in self._points(obj):
-                points.append(p)
-                kinds.append(kind)
+        for obj in objects:
+            if obj.kind == "curve" and not isinstance(obj.shape,
+                                                      PointCloudShape):
+                for p, kind in self._points(obj):
+                    points.append(p)
+                    kinds.append(kind)
         held = {"key": key, "clouds": clouds,
                 "points": np.asarray(points, float).reshape(-1, 3),
                 "kinds": np.array(kinds, object),
-                "boxes": (np.array([o.bbox() for o in objects], float)
+                "boxes": (np.array([_box(o) for o in objects], float)
                           if objects else np.zeros((0, 2, 3))),
                 "by_types": None}
         self._held_block = held
         return held
 
-    def _fixed_points(self, block):
-        """The block's fixed points of the kinds switched on."""
+    def _fixed_points(self, block, close):
+        """The fixed points of the kinds switched on: every curve's, and
+        those of the other objects in `close`."""
         on = tuple(sorted(k for k, v in self.types.items() if v))
         cached = block["by_types"]
         if cached is None or cached[0] != on:
-            keep = np.isin(block["kinds"], list(on)) if len(block["kinds"])                 else np.zeros(0, bool)
+            keep = np.isin(block["kinds"], list(on)) if len(block["kinds"]) \
+                else np.zeros(0, bool)
             cached = (on, block["points"][keep], block["kinds"][keep])
             block["by_types"] = cached
-        return cached[1], cached[2]
+        pts, kinds = [cached[1]], [cached[2]]
+        for obj in close:
+            if obj.kind == "curve" or isinstance(obj.shape, PointCloudShape):
+                continue
+            arr, arr_kinds = self._point_arrays(obj)
+            if len(arr_kinds):
+                keep = np.isin(arr_kinds, list(on))
+                pts.append(arr[keep])
+                kinds.append(arr_kinds[keep])
+        if len(pts) == 1:
+            return cached[1], cached[2]
+        return np.concatenate(pts), np.concatenate(kinds)
+
+    def _point_arrays(self, obj) -> tuple:
+        """An object's points as (N, 3) and their kinds, kept with them."""
+        points = self._points(obj)
+        held = self._arrays.get(obj.id)
+        if held is None or held[0] is not points:
+            held = (points,
+                    np.asarray([p for p, _k in points], float).reshape(-1, 3),
+                    np.array([k for _p, k in points], object))
+            self._arrays[obj.id] = held
+        return held[1], held[2]
 
     def _points(self, obj) -> list:
         entry = self._cache.get(obj.id)
@@ -743,12 +799,13 @@ class SnapIndex:
         the middle of every face was seconds of kernel work after each
         move of a detailed block."""
         derive = getattr(self.scene, "instance_derived", None)
-        found = (derive(obj, "snaps", _static_snap_points)
+        found = (derive(obj, "snaps",
+                        lambda shape: _static_snap_points(shape, obj.mesh))
                  if derive is not None
                  and getattr(obj, "block_member", None) is not None
                  else None)
         if found is None:
-            return _static_snap_points(obj.shape)
+            return _static_snap_points(obj.shape, obj.mesh)
         points, shift = found
         if not np.any(shift):
             return points
@@ -932,15 +989,13 @@ class SnapIndex:
                     kinds.append("point")
         head, head_kinds = pts, kinds
         pts, kinds = [], []
-        close = None
-        if (self.types.get("int") or self.types.get("appint")
-                or self.types.get("near")):
-            # Only what reaches the cursor can meet there. Working out
-            # every crossing in the drawing took 25 seconds after each
-            # edit of a survey file, and a clipping plane's cuts through
-            # it 9 more for every step of a drag.
-            close = _reaching(objects, camera, px, py, width, height,
-                              radius_px, block["boxes"])
+        # Only what reaches the cursor can meet there or offer a point.
+        # Working out every crossing in the drawing took 25 seconds after
+        # each edit of a survey file, and a clipping plane's cuts through
+        # it 9 more for every step of a drag.
+        close = _reaching(objects, camera, px, py, width, height,
+                          radius_px * max(_REACH.values(), default=1.0),
+                          block["boxes"])
         if self.types.get("int"):
             for p in (_real_crossings(close, camera, px, py, width, height,
                                       radius_px, clip) if on_curve is None
@@ -980,7 +1035,7 @@ class SnapIndex:
         # the fixed points of every object, gathered once for as long as
         # the objects stay as they are, between what was picked and what
         # this move found
-        fixed, fixed_kinds = self._fixed_points(block)
+        fixed, fixed_kinds = self._fixed_points(block, close)
         arr = np.concatenate([np.asarray(head, float).reshape(-1, 3), fixed,
                               np.asarray(pts, float).reshape(-1, 3)])
         kinds = np.concatenate([np.array(head_kinds, object), fixed_kinds,
@@ -1254,6 +1309,16 @@ class SnapIndex:
             if spared or hidden is None or not hidden(world):
                 return world
         return None
+
+
+def _box(obj):
+    """An object's box for telling whether it reaches the cursor: off its
+    mesh, which is there already, rather than measured afresh."""
+    if getattr(obj, "mesh_ready", False):
+        b = obj.mesh.bounds()
+        if b is not None:
+            return b
+    return obj.bbox()
 
 
 def _point_key(p) -> tuple:
