@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.2
 
 - **Opening, saving and closing no longer stall.** A check after each of
   them measured every solid exactly and took seconds on detailed models;
