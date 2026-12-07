@@ -90,6 +90,7 @@ Most Rhino command names and aliases resolve directly. A few worth knowing:
 | `InsertKnot` `RemoveKnot` `InsertControlPoint`            | `insertknot` `removeknot` `insertcontrolpoint`                          |
 | `Dir` `Flip`                                              | `dir` `flip`                                                            |
 | `ExtrudeCrv` `Revolve` `Loft` `Sweep1/2`                  | `extrude` `revolve` `loft` `sweep1` `sweep2`                            |
+| `ExtrudeCrvTapered`                                       | `extrudetapered`                                                        |
 | `FilletEdge` `ChamferEdge` `Chamfer` `Shell`              | `filletedge` `chamferedge` `chamfer` `shell`                            |
 | `FilletCorners` `ChamferCorners`                          | `filletcorners` `chamfercorners`                                        |
 | `BooleanUnion / Difference / Intersection` `CurveBoolean` | `booleanunion` `booleandifference` `booleanintersection` `curveboolean` |

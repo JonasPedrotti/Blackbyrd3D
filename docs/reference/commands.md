@@ -316,6 +316,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `extractisocurve` (`isocurve`) | Copy isocurves of a surface at picked points, in U, V or Both. |
 | `extractsrf` (`extractsurface`, `extractface`) | Pull Ctrl+Shift-picked faces out of the polysurfaces holding them. |
 | `extrude` (`ext`, `extrudecrv`, `extrudesrf`) | Extrude curves or surfaces straight out, by dragging or typing a distance; Cap, BothSides and KeepOriginal options. |
+| `extrudetapered` (`extrudecrvtapered`, `taperext`) | Extrude closed curves or flat surfaces into solids whose sides lean in by a draft angle towards the far end, ready to come out of a mould; holes widen as the outside narrows, a negative angle flares the sides. Asked past the point where the sides meet, it extrudes as far as they still make a solid. DraftAngle changes the angle while picking the distance; KeepOriginal option. |
 | `helix` | Helix from base center, radius, pitch and turns. |
 | `loft` | Surface through two or more profile curves in order; Style Normal or Ruled. |
 | `offsetsrf` | Offset surfaces along their normal, by dragging or typing a distance. |

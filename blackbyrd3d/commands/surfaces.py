@@ -194,6 +194,92 @@ def cmd_extrude(ctx):
              + ", ".join(o.name for o in made))
 
 
+_last_taper = [3.0]
+
+
+@command("extrudetapered", aliases=("extrudecrvtapered", "taperext"))
+def cmd_extrudetapered(ctx):
+    """Extrude closed curves or flat surfaces into solids whose sides lean
+    in by a draft angle towards the far end, ready to come out of a mould;
+    holes widen as the outside narrows, a negative angle flares the sides.
+    Asked past the point where the sides meet, it extrudes as far as they
+    still make a solid. DraftAngle changes the angle while picking the distance; KeepOriginal
+    option."""
+    profiles = yield SelectReq("Select closed curves or flat surfaces",
+                               kinds=("curve", "surface"))
+    if any(p.kind == "curve" and not g.is_closed_curve(p.shape)
+           for p in profiles):
+        ctx.echo("Only closed curves can be extruded tapered.")
+        return
+    def _ask_angle():
+        while True:
+            value = yield NumberReq("Draft angle in degrees",
+                                    default=_last_taper[0])
+            if -90.0 < float(value) < 90.0:
+                _last_taper[0] = float(value)
+                return float(value)
+            ctx.echo("The draft angle must lie between -90 and 90 degrees.")
+
+    angle = yield from _ask_angle()
+    direction = _extrude_direction(ctx, profiles)
+    base = g.centroid(profiles[0].shape)
+    shapes = [p.shape for p in profiles]
+
+    def _dist_of(p):
+        return sum((c - b) * d for c, b, d in zip(p, base, direction))
+
+    reach = {}                  # (angle, way) -> the farthest that held
+
+    def _tapered(d):
+        key = (angle, d > 0)
+        if key in reach and abs(d) >= abs(reach[key]):
+            solids = g.extrude_tapered(shapes, direction, reach[key], angle)
+            return [g.drop_sliver_faces(s) for s in solids], reach[key]
+        solids, got = g.extrude_tapered_upto(shapes, direction, d, angle)
+        if got != d:
+            reach[key] = got
+        return solids, got
+
+    def _preview(p):
+        d = _dist_of(p)
+        if abs(d) < 1e-9:
+            return None
+        try:
+            return g.make_compound(_tapered(d)[0])
+        except g.GeometryError:
+            return None
+
+    while True:
+        dp = yield PointReq(
+            "Extrusion distance (click, or type a number)",
+            axis_lock=(base, direction),
+            number_from=aimed_along(ctx, base, direction),
+            rubber_from=base, choices={"KeepOriginal": ["Yes", "No"]},
+            extra_options=(f"DraftAngle={angle:g}",),
+            preview_fn=_preview)
+        if isinstance(dp, str) and dp.startswith("DraftAngle"):
+            angle = yield from _ask_angle()
+            continue
+        break
+    dist = _dist_of(dp)
+    if abs(dist) < 1e-9:
+        ctx.echo("Zero distance, nothing extruded.")
+        return
+    try:
+        solids, got = _tapered(dist)
+    except g.GeometryError as exc:
+        ctx.echo(f"{exc}.")
+        return
+    if got != dist:
+        ctx.echo(f"The sides meet at {abs(got):g}, extruded that far.")
+    made = [ctx.scene.add(s) for s in solids]
+    if ctx.opt("KeepOriginal", "Yes") == "No":
+        for p in profiles:
+            ctx.scene.remove(p.id)
+    ctx.echo(f"Extruded {len(made)} object(s) tapered by {angle:g}°: "
+             + ", ".join(o.name for o in made))
+
+
 @command("revolve", aliases=("rev",))
 def cmd_revolve(ctx):
     """Revolve a curve around an axis by an angle."""
