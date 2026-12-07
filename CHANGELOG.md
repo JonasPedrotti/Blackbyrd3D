@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0
 
 - **SpaceMouse moves the model, as in CAD.** Slide right and the model
   moves right, push away and it gets smaller. *The puck moves* in
