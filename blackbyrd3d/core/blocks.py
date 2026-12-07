@@ -149,6 +149,8 @@ def placed_mesh(mesh, matrix):
     from .tessellate import DisplayMesh
     m = np.asarray(matrix, float)
     rot, move = m[:3, :3], m[:3, 3]
+    if np.allclose(rot, np.eye(3), rtol=0.0, atol=1e-12):
+        return mesh.shifted(move)
 
     def world(local):
         pts = np.asarray(mesh.to_world(local), np.float64)
@@ -181,6 +183,16 @@ class DefinitionMeshes:
         self._meshes: dict = {}
         self._guard = threading.Lock()
         self._locks: dict = {}
+        self._derived: dict = {}
+
+    def derived(self, base, key, make):
+        """`make()`, worked out once for `base` and `key`."""
+        held = self._derived.get((id(base), key))
+        if held is not None and held[0] is base:
+            return held[1]
+        value = make()
+        self._derived[(id(base), key)] = (base, value)
+        return value
 
     def get(self, base):
         held = self._meshes.get(id(base))
@@ -208,3 +220,5 @@ class DefinitionMeshes:
         keep = {id(b) for b in bases}
         self._meshes = {k: v for k, v in self._meshes.items() if k in keep}
         self._locks = {k: v for k, v in self._locks.items() if k in keep}
+        self._derived = {k: v for k, v in self._derived.items()
+                         if k[0] in keep}
