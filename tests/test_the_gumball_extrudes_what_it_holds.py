@@ -565,7 +565,7 @@ def test_dragging_the_pivot_lands_it_on_a_snap(pane):
     assert pane.gumball.begin_drag(("center", 0), *_press_at(pane, anchor),
                                    NONE)
     snap = np.array([2.0, 7.0, 5.0])
-    pane.gumball._snapped = lambda px, py: snap
+    pane.gumball._snapped = lambda px, py, free=None: snap
     pane.gumball.drag_to(*_press_at(pane, anchor), NONE)
     pane.gumball.end_drag()
     lo, hi = g.bbox(pane.scene.get(obj.id).shape)

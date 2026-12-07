@@ -5,6 +5,8 @@
 - **Tapered extrude.** `extrudetapered` extrudes closed curves or flat
   surfaces with a draft angle for moulded parts; past the point where the
   sides meet it stops there and closes cleanly to a ridge or tip.
+- **Gumball snaps only to what you see.** Points and edges hidden behind
+  the object you drag no longer catch it.
 
 ## 0.12.2
 

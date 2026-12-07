@@ -6534,13 +6534,16 @@ class Viewport(QOpenGLWidget):
             return False
         return self.space == "model" or self._drawing_through() is not None
 
-    def snap_hider(self, clip=(), exclude_ids=None):
+    def snap_hider(self, clip=(), exclude_ids=None, moving=None):
         """A test of whether a snap point is covered by a face in front of
         it, or None where nothing covers anything: wireframe and ghosted
         show every edge, so every edge snaps. What is selected snaps even
-        behind another object."""
+        behind another object.
+
+        `moving` is (meshes, shift): what a drag carries, covering from
+        where it is shifted to."""
         hidden = self._cover_test(self._eye(), self._pick_mode(), clip,
-                                  exclude_ids)
+                                  exclude_ids, moving)
         if hidden is not None:
             hidden.seen = set(self.selection.ids)
         return hidden
@@ -6579,7 +6582,7 @@ class Viewport(QOpenGLWidget):
             self._occluders_held = held
         return held[1], held[2]
 
-    def _cover_test(self, eye, mode, clip=(), exclude_ids=None):
+    def _cover_test(self, eye, mode, clip=(), exclude_ids=None, moving=None):
         if mode in ("wireframe", "ghosted"):
             return None
         from ..core.snaps import in_sight
@@ -6598,9 +6601,35 @@ class Viewport(QOpenGLWidget):
                 found.append((objs, boxes))
             return found[0]
 
+        shift = None
+        if moving is not None and len(moving[0]):
+            carried, shift = moving
+            shift = np.asarray(shift, float)
+            carried_boxes = np.asarray(
+                [np.asarray(m.bounds(), float) + shift for m in carried],
+                float).reshape(-1, 2, 3)
+
+        def covers(mesh, offset, origin, direction, px, py, reach, slack):
+            sub = self._near_primitives(mesh.triangle_index(), px - 1, py - 1,
+                                        px + 1, py + 1, w, h, offset)
+            tris = mesh.triangles if sub is None else mesh.triangles[sub]
+            if not len(tris):
+                return False
+            t = ray_triangle_hits(origin - offset, direction,
+                                  mesh.local[tris[:, 0]].astype(float),
+                                  mesh.local[tris[:, 1]].astype(float),
+                                  mesh.local[tris[:, 2]].astype(float))
+            t = t[t < reach - slack]
+            if not len(t):
+                return False
+            if not clip:
+                return True
+            hits = origin[None, :] + t[:, None] * direction[None, :]
+            return bool(in_sight(hits, clip).any())
+
         def hidden(point) -> bool:
             objs, boxes = occluders()
-            if not objs:
+            if not objs and shift is None:
                 return False
             p = np.asarray(point, float)
             px, py, depth = eye.project(p[None, :], w, h)[0]
@@ -6619,22 +6648,16 @@ class Viewport(QOpenGLWidget):
             slack = max(4.0 * per_pixel, same_place_tolerance(reach))
             for i in _boxes_on_ray(boxes, origin, direction, reach):
                 mesh = objs[i].mesh
-                tris, _ = self._near_triangles(mesh, px - 1, py - 1,
-                                               px + 1, py + 1, w, h)
-                if not len(tris):
-                    continue
-                t = ray_triangle_hits(origin - mesh.origin, direction,
-                                      mesh.local[tris[:, 0]].astype(float),
-                                      mesh.local[tris[:, 1]].astype(float),
-                                      mesh.local[tris[:, 2]].astype(float))
-                t = t[t < reach - slack]
-                if not len(t):
-                    continue
-                if not clip:
+                if covers(mesh, mesh.origin, origin, direction, px, py,
+                          reach, slack):
                     return True
-                hits = origin[None, :] + t[:, None] * direction[None, :]
-                if in_sight(hits, clip).any():
-                    return True
+            if shift is not None:
+                for i in _boxes_on_ray(carried_boxes, origin, direction,
+                                       reach):
+                    mesh = carried[i]
+                    if covers(mesh, mesh.origin + shift, origin, direction,
+                              px, py, reach, slack):
+                        return True
             return False
 
         return hidden
