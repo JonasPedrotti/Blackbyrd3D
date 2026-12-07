@@ -145,9 +145,9 @@ Commands that need a file open a filtered chooser by default. Append
 | `detailscale` | Set the scale of the detail you are in, e.g. 1:20. |
 | `detailsection` | Cut the detail you are in with a section plane: what is in front is removed, cut faces are hatched. |
 | `dim` (`dimension`, `dimlinear`, `dimaligned`) | Linear dimension between two points, on a layout or in the model. Slanted points in the model, across the plane or through space, are dimensioned at once along their line. |
-| `dimangle` (`dimangular`) | Angular dimension on a layout, from a vertex and two directions. |
-| `dimdiameter` (`dimdia`) | Diameter dimension on a layout. |
-| `dimradius` (`dimr`) | Radius dimension on a layout. |
+| `dimangle` (`dimangular`) | Angle dimension, on a layout from a vertex and two directions, in the model between two lines or three points. |
+| `dimdiameter` (`dimdia`, `dimd`) | Diameter dimension of a circle or arc, on a layout or in the model. In the model any curve can be picked: where it is not an arc, its circle of curvature at the click is measured. Type switches to a radius. |
+| `dimradius` (`dimr`, `dimrad`) | Radius dimension of a circle or arc, on a layout or in the model. In the model any curve can be picked: where it is not an arc, its radius of curvature at the click is measured. Type switches to a diameter. |
 | `dimstyle` (`textstyle`) | Create or edit a named annotation style (text height, arrows). |
 | `dot` (`annotationdot`) | Model-space annotation dots: a label bubble anchored to a 3D point. Dots keep their size on screen and always face the camera. |
 | `exportdxf` | Export the active layout sheet (or the model) to DXF. |

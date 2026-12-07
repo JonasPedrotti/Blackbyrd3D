@@ -20,8 +20,9 @@ from blackbyrd3d.fileio import rhino
 
 DATA = Path(__file__).parent / "data"
 PAGED = str(DATA / "rhino_layout_page.3dm")
-# what the 30 model objects convert to: two are kinds the import skips
-MODEL_ITEMS = 28
+# what the 30 model objects convert to: one is a kind the import skips
+# (an angle dimension, skipped too until there were angle dimensions)
+MODEL_ITEMS = 29
 
 
 def test_page_objects_stay_out_of_the_model():

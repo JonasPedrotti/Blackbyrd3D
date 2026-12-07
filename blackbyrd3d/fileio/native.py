@@ -22,7 +22,7 @@ from ..core.layers import (DEFAULT_CUT_LINE_WIDTH, DEFAULT_LAYER_ID,
 
 # The newest version this reader understands. Anything newer is refused
 # with the version it asks for, never a traceback.
-FORMAT_VERSION = 13
+FORMAT_VERSION = 14
 # What a document with none of the version-3 kinds is written as.
 PLAIN_VERSION = 2
 # The Blackbyrd3D release a version-3 file asks its reader to be.
@@ -339,6 +339,13 @@ def _save_scene(scene, path, thumbnail, progress):
     if any("instance" in od for od in objects):
         doc["version"] = 13
         doc["requires"] = "0.12.2"
+    # A release before radius, diameter and angle dimensions in the model
+    # cannot read one back.
+    from ..core.dimension import AngularDimensionShape, RadialDimensionShape
+    if any(isinstance(shape, (RadialDimensionShape, AngularDimensionShape))
+           for shape in new_shapes + in_blocks):
+        doc["version"] = 14
+        doc["requires"] = "0.13.0"
     _write_container(doc, path, thumbnail, blobs, progress.part(0.4, 1.0))
 
 

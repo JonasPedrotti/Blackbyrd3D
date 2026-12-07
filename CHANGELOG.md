@@ -26,6 +26,12 @@
   now scroll smoothly when their text does not fit.
 - **Move all wires at once in Wyrm.** Ctrl+Shift drag from an input or
   output carries every wire on it over to another port in one step.
+- **Radius, diameter and angle dimensions in the model.** `dimdiameter`
+  (right-click its button for a radius) and `dimangle` measure circles,
+  arcs and lines, and Rhino's come in as editable dimensions. Arrowheads
+  are filled and wider, picked as tick or arrow by icon in Properties, and
+  Rhino views looking almost straight down no longer arrive upside down.
+  Files with the new dimensions need Blackbyrd3D 0.13.0 or later.
 
 ## 0.12.2
 

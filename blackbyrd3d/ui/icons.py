@@ -649,6 +649,33 @@ def _dim(p):
     p.restore()
 
 
+def _dimdiameter(p):
+    """The diameter sign: a circle struck through, past its edge, in
+    gold."""
+    p.drawEllipse(QPointF(11, 11), 7, 7)
+    p.save()
+    p.setPen(QPen(_ACCENT, 1.9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    p.drawLine(QPointF(3.5, 18.5), QPointF(18.5, 3.5))
+    p.restore()
+
+
+def _dimangle(p):
+    """Two lines from a corner, the gold arc of the angle between them."""
+    o = QPointF(3, 19)
+    t = math.radians(55)
+    p.drawLine(o, QPointF(20, 19))
+    p.drawLine(o, QPointF(3 + 17 * math.cos(t), 19 - 17 * math.sin(t)))
+    r = 11.0
+    # flat ends that stop at the white lines' edges, half their width in
+    inset = math.degrees(p.pen().widthF() / 2 / r)
+    p.save()
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(_ACCENT, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+    p.drawArc(QRectF(o.x() - r, o.y() - r, 2 * r, 2 * r),
+              round(inset * 16), round((55 - 2 * inset) * 16))
+    p.restore()
+
+
 def _list_item(p):
     # three rows of a list, the middle one the item taken
     for y in (6, 11, 16):
@@ -1148,6 +1175,7 @@ _DRAWERS = {
     "hide": _hide, "isolate": _isolate, "lock": _lock,
     "lockother": _lockother,
     "mesh": _mesh, "vector": _vector, "distance": _distance, "dim": _dim,
+    "dimdiameter": _dimdiameter, "dimangle": _dimangle,
     "wyrm": _wyrm, "listitem": _list_item,
     "listremove": _list_remove, "merge": _merge, "weave": _weave,
     "toggle": _toggle, "pipeline": _pipeline,
@@ -1337,6 +1365,29 @@ def level_choice_icon(what: str) -> QIcon:
     """A button's mark for a level mark: its type ("plan", "side"), its
     symbol ("quarters", "cross", "half", "filled", "open"), or "pick"."""
     return QIcon(_Chosen(_level_choice_drawer(what), SIZE, 1.4))
+
+
+def dim_arrow_icon(what: str) -> QIcon:
+    """A button's mark for how a dimension's line ends: "tick" or
+    "arrow"."""
+    def draw(p, ink):
+        pen = QPen(p.pen())
+        pen.setColor(ink)
+        pen.setWidthF(1.4)
+        p.setPen(pen)
+        p.drawLine(QPointF(17, 4), QPointF(17, 18))
+        if what == "tick":
+            p.drawLine(QPointF(2, 11), QPointF(20, 11))
+            p.drawLine(QPointF(14, 14.5), QPointF(20, 7.5))
+        else:
+            p.drawLine(QPointF(2, 11), QPointF(10, 11))
+            p.save()
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(ink))
+            p.drawPolygon([QPointF(17, 11), QPointF(9.5, 8),
+                           QPointF(9.5, 14)])
+            p.restore()
+    return QIcon(_Chosen(draw, SIZE, 1.4))
 
 
 def text_align_icon(how: str) -> QIcon:

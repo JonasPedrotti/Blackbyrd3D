@@ -1275,6 +1275,9 @@ class MainWindow(QMainWindow):
              ("Boolean split", "booleansplit")]),
             ("join", "Join & Explode", [("Join", "join"), ("Explode", "explode")]),
             ("dimension", "Dimension", [("Dimension", "dim"),
+                                        ("Diameter dimension", "dimdiameter",
+                                         ("Radius dimension", "dimradius")),
+                                        ("Angle dimension", "dimangle"),
                                         ("Level mark", "level")]),
         ]
         self._tool_categories = [(key, title) for key, title, _ in categories]
@@ -1450,6 +1453,12 @@ class MainWindow(QMainWindow):
                      lambda: self.run_command("text"))
         self._action(m_draft, "Linear Dimension...", None,
                      lambda: self.run_command("dim"))
+        self._action(m_draft, "Radius Dimension", None,
+                     lambda: self.run_command("dimradius"))
+        self._action(m_draft, "Diameter Dimension", None,
+                     lambda: self.run_command("dimdiameter"))
+        self._action(m_draft, "Angle Dimension", None,
+                     lambda: self.run_command("dimangle"))
         self._action(m_draft, "Level Mark", None,
                      lambda: self.run_command("level"))
         m_draft.addSeparator()
