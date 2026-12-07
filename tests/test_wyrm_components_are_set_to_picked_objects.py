@@ -1872,7 +1872,7 @@ def test_a_hovered_port_hints_what_shift_and_ctrl_would_do(win):
     assert g.hint(Qt.KeyboardModifier.NoModifier) is None
     assert g.hint(_SHIFT) == "add"
     assert g.hint(_CTRL) == "remove"
-    assert g.hint(_SHIFT | _CTRL) is None
+    assert g.hint(_SHIFT | _CTRL) == "move"
 
 
 def test_the_hint_is_drawn_green_for_add_and_red_for_remove(win):
@@ -1990,7 +1990,7 @@ def test_right_clicking_a_port_offers_graft_and_flatten(win):
     g = editor.canvas.node_items[move.id].port("G", False)
     menu = editor.port_menu(g)
     assert [a.text() for a in menu.actions() if not a.isSeparator()] == [
-        "Graft", "Flatten", "Reverse", "Internalize", ""]
+        "Graft", "Flatten", "Reverse", "Wire Display", "Internalize", ""]
     assert not any(a.isChecked() for a in menu.actions())
 
 

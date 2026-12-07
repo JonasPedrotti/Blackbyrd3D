@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Wyrm wire display.** A wired input's menu offers Normal, Faint or
+  Hidden for its wires, and ports with a wire are filled white.
 - **Tapered extrude.** `extrudetapered` extrudes closed curves or flat
   surfaces with a draft angle for moulded parts; past the point where the
   sides meet it stops there and closes cleanly to a ridge or tip.

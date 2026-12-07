@@ -502,6 +502,7 @@ class WyrmCanvas(QGraphicsView):
         self.setAcceptDrops(True)
         self.scene().selectionChanged.connect(self.align_bar.follow)
         self.scene().selectionChanged.connect(self._components_chosen)
+        self.scene().selectionChanged.connect(self._show_hidden_wires)
 
     def sync_groups(self):
         """A background for each of the graph's groups, and no others."""
@@ -601,16 +602,29 @@ class WyrmCanvas(QGraphicsView):
                 item.carries = carries
                 item.update()
 
+    def _show_hidden_wires(self):
+        """A hidden wire shows only while a component at one of its ends
+        is chosen."""
+        for item in self.wire_items:
+            if item.display == "hidden":
+                item.setVisible(any(end.isSelected() for end in item.ends))
+
     def sync_wires(self):
         for item in self.wire_items:
             self.scene().removeItem(item)
         self.wire_items = []
+        nodes = self.editor.graph.nodes
         for wire in self.editor.graph.wires:
             item = WireItem(wire)
+            target = nodes.get(wire.target)
+            if target is not None:
+                item.display = target.wire_display(wire.input)
             self.scene().addItem(item)
             self.wire_items.append(item)
         self.update_wires()
         self.style_wires(self.editor.results)
+        self._show_hidden_wires()
+        self.scene().update()      # a port's rim tells of hidden wires
 
     def update_wires(self, moved=None):
         for item in self.wire_items:
@@ -624,6 +638,7 @@ class WyrmCanvas(QGraphicsView):
             dst = self.node_items[w.target].port(w.input, False)
             if src is None or dst is None:
                 continue             # an extra input not drawn until solved
+            item.ends = (self.node_items[w.source], self.node_items[w.target])
             item.set_ends(src.scenePos(), dst.scenePos())
         if moved is not None:
             group = self.group_items.get(

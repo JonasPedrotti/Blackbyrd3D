@@ -17,8 +17,9 @@ import os
 import uuid
 
 from PySide6.QtCore import QEvent, QMimeData, QPointF, QRectF, QTimer, Qt
-from PySide6.QtGui import (QActionGroup, QColor, QCursor, QKeySequence,
-                           QPainter, QPen)
+from PySide6.QtGui import (QActionGroup, QColor, QCursor, QIcon,
+                           QKeySequence, QPainter, QPainterPath, QPen,
+                           QPixmap)
 from PySide6.QtWidgets import (
     QApplication, QDialog, QDockWidget, QFileDialog, QHBoxLayout, QLabel,
     QLineEdit, QMenu, QMenuBar, QPushButton, QStackedWidget, QVBoxLayout,
@@ -167,6 +168,26 @@ def _geometry_key(value):
     kind = g.shape_kind(value)
     return {"point": "point", "curve": "curve", "surface": "brep",
             "solid": "brep", "mesh": "mesh"}.get(kind)
+
+
+def _wire_icon(mode):
+    """A small wire drawn the way `mode` draws it."""
+    pixmap = QPixmap(16, 16)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    colour = QColor("#b9bcc4")
+    if mode is not None:
+        colour.setAlpha(80)
+    pen = QPen(colour, 1.6)
+    if mode == "hidden":
+        pen.setStyle(Qt.PenStyle.DotLine)
+    painter.setPen(pen)
+    path = QPainterPath(QPointF(2, 13))
+    path.cubicTo(QPointF(9, 13), QPointF(7, 3), QPointF(14, 3))
+    painter.drawPath(path)
+    painter.end()
+    return QIcon(pixmap)
 
 
 def _externalized(tree):
@@ -431,6 +452,8 @@ class WyrmEditor(QWidget):
         reverse.setChecked("reverse" in port.flags())
         reverse.setToolTip("Each branch the other way round")
         reverse.triggered.connect(lambda on: self.set_reverse(port, on))
+        if not port.is_output and self.wire_into(port) is not None:
+            self._wire_display_menu(menu, port)
         if not port.is_output:
             menu.addSeparator()
             keep = menu.addAction("Internalize",
@@ -448,6 +471,34 @@ class WyrmEditor(QWidget):
                 out.setEnabled(_externalized(kept) is not None)
             self._value_field(menu, port)
         return menu
+
+    def _wire_display_menu(self, menu, port):
+        """How the wires into an input are drawn: as usual, faint, or
+        hidden until a component at one of their ends is chosen."""
+        shown = menu.addMenu("Wire Display")
+        now = port.node_item.node.wire_display(port.port.name)
+        choice = QActionGroup(shown)
+        for name, mode, tip in (
+                ("Normal", None, "Drawn as usual"),
+                ("Faint", "faint", "Drawn pale, to keep the canvas calm"),
+                ("Hidden", "hidden", "Shown only while a component at one "
+                                     "of its ends is chosen")):
+            action = shown.addAction(_wire_icon(mode), name)
+            action.setCheckable(True)
+            action.setChecked(now == mode)
+            action.setToolTip(tip)
+            choice.addAction(action)
+            action.triggered.connect(
+                lambda _on, m=mode: self.set_wire_display(port, m))
+        shown.setToolTipsVisible(True)
+
+    def set_wire_display(self, port, mode):
+        node = port.node_item.node
+        if node.wire_display(port.port.name) == mode:
+            return
+        node.set_wire_display(port.port.name, mode)
+        self.canvas.sync_wires()
+        self.changed()
 
     def _value_field(self, menu, port):
         """A field with what the input takes now, to type other values,
