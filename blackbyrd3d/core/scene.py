@@ -182,7 +182,15 @@ class SceneObject:
         cached = self._bounds
         if cached is not None and cached[0] is shape:
             return cached[1]
-        box = geometry.bbox(shape)
+        found = (self._scene.instance_derived(self, "bbox", geometry.bbox)
+                 if self.block_member is not None and self._scene is not None
+                 else None)
+        if found is not None:
+            (lo, hi), shift = found
+            box = (tuple(float(c) for c in np.add(lo, shift)),
+                   tuple(float(c) for c in np.add(hi, shift)))
+        else:
+            box = geometry.bbox(shape)
         self._bounds = (shape, box)
         return box
 
@@ -395,6 +403,21 @@ class Scene:
         matrix = blocks.matrix_of(obj.shape if shape is None else shape, base)
         return None if matrix is None else (base, matrix)
 
+    def instance_derived(self, obj, name, make):
+        """(make(obj.shape) as worked out for another instance turned the
+        same way, the shift from there to `obj`), or None when `obj` is
+        not a shared instance. Moving an instance then costs no kernel
+        work: the answer of the same block standing elsewhere is moved."""
+        found = self.instance_base(obj)
+        if found is None:
+            return None
+        base, matrix = found
+        shape = obj.shape
+        turn = tuple(np.round(matrix[:3, :3], 9).ravel())
+        value, at = self.block_meshes.derived(
+            base, (name, turn), lambda: (make(shape), matrix[:3, 3].copy()))
+        return value, matrix[:3, 3] - at
+
     def instance_mesh(self, obj, shape):
         """An instance's mesh, moved from its definition's, or None when it
         has geometry of its own and is meshed as anything else is."""
@@ -403,8 +426,13 @@ class Scene:
         if found is None:
             return None
         base, matrix = found
-        return blocks.placed_mesh(self.block_meshes.of(base, tessellate),
-                                  matrix)
+        mesh = self.block_meshes.of(base, tessellate)
+        # turned once for each way an instance is turned, then only moved
+        turn = tuple(np.round(matrix[:3, :3], 9).ravel())
+        placed, at = self.block_meshes.derived(
+            base, ("mesh", mesh.uid, turn),
+            lambda: (blocks.placed_mesh(mesh, matrix), matrix[:3, 3].copy()))
+        return placed.shifted(matrix[:3, 3] - at)
 
     def add_from(self, shape, like: SceneObject) -> SceneObject:
         """Add a shape carrying over another object's display attributes

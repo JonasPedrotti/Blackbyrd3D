@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import itertools
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 from OCP.GeomAbs import GeomAbs_CurveType
@@ -100,6 +100,9 @@ class DisplayMesh:
     # comparison, since two meshes of the same geometry are still equal.
     uid: int = field(default_factory=lambda: next(_uids),
                      repr=False, compare=False)
+    # Set on a shifted() copy: the uid of the mesh whose arrays it shares,
+    # so the card's copy of them can be shared too.
+    data_uid: int = field(default=0, repr=False, compare=False)
     _far: bool = field(default=False, repr=False, compare=False)
     _bounds: tuple | None = field(default=None, repr=False, compare=False)
     # spatial indexes for picking, built on first click and kept: None means
@@ -229,6 +232,20 @@ class DisplayMesh:
             self._bounds = (np.min(los, axis=0) + self.origin,
                             np.max(his, axis=0) + self.origin)
         return self._bounds
+
+    def shifted(self, move) -> "DisplayMesh":
+        """This mesh moved by `move`, sharing its arrays and its picking
+        indexes: only the origin is new, so nothing is measured, indexed
+        or copied again."""
+        move = np.asarray(move, np.float64)
+        self.triangle_index()
+        self.segment_index()
+        bounds = self.bounds()
+        return replace(
+            self, origin=np.asarray(self.origin, np.float64) + move,
+            _far=True, uid=next(_uids), data_uid=self.data_uid or self.uid,
+            _bounds=(None if bounds is None
+                     else (bounds[0] + move, bounds[1] + move)))
 
 
 # Raise whenever tessellate() draws the same shape differently, so meshes

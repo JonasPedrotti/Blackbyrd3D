@@ -7,6 +7,8 @@
   sides meet it stops there and closes cleanly to a ridge or tip.
 - **Gumball snaps only to what you see.** Points and edges hidden behind
   the object you drag no longer catch it.
+- **Block instances move quickly.** Dragging them with the gumball no
+  longer stutters, and the first snap after a move no longer stalls.
 
 ## 0.12.2
 

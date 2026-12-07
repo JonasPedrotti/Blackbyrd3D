@@ -1481,9 +1481,12 @@ class _GpuObject:
         # Sharing is a property of a context group, not of the whole process.
         # An embedded host or a recreated window can have a separate group.
         # Reusing another group's buffer ids can crash a native GL driver.
-        self._share_key = (_current_share_group(),
-                           mesh.uid if share_id is None else share_id,
-                           dash_key)
+        if share_id is None:
+            # a shifted far mesh uploads the very offsets its source did
+            data_uid = getattr(mesh, "data_uid", 0)
+            share_id = (data_uid if data_uid and getattr(mesh, "far", False)
+                        else mesh.uid)
+        self._share_key = (_current_share_group(), share_id, dash_key)
         self._unbuilt = None
         if lazy:
             self._unbuilt = (mesh, dash)
@@ -1536,10 +1539,14 @@ class _GpuObject:
         self.cloud_levels = buf.cloud_levels
         self.cloud_colored = buf.cloud_colored
         self._vao_ctx = vao_guard.context_key()
-        self.anchor = buf.anchor      # the drawer folds this back in
+        # The drawer folds this back in. A far mesh's own origin, not the
+        # buffers': shared buffers may have been uploaded for a copy of it
+        # standing elsewhere.
+        self.anchor = (mesh_anchor(mesh) if getattr(mesh, "far", False)
+                       else buf.anchor)
         # the same as plain floats, for comparing anchors without numpy
-        self.anchor_xyz = (None if buf.anchor is None
-                           else tuple(float(c) for c in buf.anchor))
+        self.anchor_xyz = (None if self.anchor is None
+                           else tuple(float(c) for c in self.anchor))
         if buf.cloud_count:
             self.cloud_vao = self._cloud_vertex_array(buf.cloud_vbo)
             self.cloud_count = buf.cloud_count
@@ -3324,11 +3331,10 @@ class Viewport(QOpenGLWidget):
             self._tess_pending.pop(obj.id, None)
             live_meshes.add(obj.mesh.uid)
             lt_name = self._effective_linetype(obj, layer_types)
+            stale = None
             if gpu is not None and (gpu.mesh_key != obj.mesh.uid
                                     or gpu.dash_key != lt_name):
-                gpu.release()
-                gpu = None
-                del self._gpu[obj.id]
+                stale, gpu = gpu, None
             if gpu is None:
                 dash = ((_lt.pattern_for(lt_name), 1.0)
                         if lt_name != "Continuous" else None)
@@ -3336,6 +3342,9 @@ class Viewport(QOpenGLWidget):
                     obj.mesh, dash=dash, dash_key=lt_name,
                     lazy=_batchable(obj.mesh, lt_name))
                 self._warm_pick_index(obj.mesh)
+            if stale is not None:
+                # after: a moved copy takes over the buffers it shares
+                stale.release()
         for dead in set(self._gpu) - live:
             self._gpu[dead].release()
             del self._gpu[dead]
@@ -3397,6 +3406,11 @@ class Viewport(QOpenGLWidget):
             # background it would never catch up, and the drag would show
             # nothing happening until the button came up.
             return False
+        if getattr(obj, "block_member", None) is not None:
+            found = self.scene.instance_base(obj)
+            if (found is not None
+                    and self.scene.block_meshes.get(found[0]) is not None):
+                return False      # its definition's mesh, moved: instant
         from ..core.mesh import MeshShape
         from ..core.pointcloud import PointCloudShape
         if isinstance(obj.shape, PointCloudShape):
@@ -3421,7 +3435,7 @@ class Viewport(QOpenGLWidget):
                         break
                 if n < self.ASYNC_FACE_COUNT:
                     return False
-            mn, mx = g.bbox(obj.shape)
+            mn, mx = obj.bbox()
         except Exception:                                  # noqa: BLE001
             return False
         self._tess_pending[obj.id] = (obj.shape, _bbox_segments(mn, mx))

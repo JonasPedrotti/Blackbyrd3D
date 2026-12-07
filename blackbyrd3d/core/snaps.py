@@ -734,9 +734,26 @@ class SnapIndex:
         entry = self._cache.get(obj.id)
         mesh_key = obj.mesh.uid
         if entry is None or entry[0] != mesh_key:
-            entry = (mesh_key, _static_snap_points(obj.shape))
+            entry = (mesh_key, self._shape_points(obj))
             self._cache[obj.id] = entry
         return entry[1]
+
+    def _shape_points(self, obj) -> list:
+        """A block instance moves the points of one standing elsewhere:
+        the middle of every face was seconds of kernel work after each
+        move of a detailed block."""
+        derive = getattr(self.scene, "instance_derived", None)
+        found = (derive(obj, "snaps", _static_snap_points)
+                 if derive is not None
+                 and getattr(obj, "block_member", None) is not None
+                 else None)
+        if found is None:
+            return _static_snap_points(obj.shape)
+        points, shift = found
+        if not np.any(shift):
+            return points
+        return [(tuple(float(c) for c in np.add(p, shift)), kind)
+                for p, kind in points]
 
     def _intersection_points(self, objects) -> list:
         key = (self.scene.revision, tuple(obj.id for obj in objects))

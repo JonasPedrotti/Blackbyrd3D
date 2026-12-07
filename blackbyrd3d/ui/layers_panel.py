@@ -495,7 +495,9 @@ class LayersPanel(QWidget):
         layout.addWidget(self.tree, 1)
         layout.addLayout(btns)
 
-        scene.add_listener(self.rebuild, kinds=("objects", "layers"))
+        self._counts = None
+        scene.add_listener(self.rebuild, kinds=("layers",))
+        scene.add_listener(self._objects_changed, kinds=("objects",))
         self.rebuild()
         self.tree.size_columns()
 
@@ -525,9 +527,7 @@ class LayersPanel(QWidget):
         scroll = (self.tree.verticalScrollBar().value(),
                   self.tree.horizontalScrollBar().value())
         self.tree.clear()
-        counts = {}
-        for obj in self.scene.all():
-            counts[obj.layer_id] = counts.get(obj.layer_id, 0) + 1
+        counts = self._counts = self._layer_counts()
         layers = self.scene.layers
         known = {la.id for la in layers.all()}
         for layer in layers.all():
@@ -539,6 +539,18 @@ class LayersPanel(QWidget):
         self._restore_picked(picked)
         self._restore_scroll(scroll)
         self._updating = False
+
+    def _layer_counts(self) -> dict:
+        counts = {}
+        for obj in self.scene.all():
+            counts[obj.layer_id] = counts.get(obj.layer_id, 0) + 1
+        return counts
+
+    def _objects_changed(self):
+        """Objects only show here as counts: a move, on every step of a
+        gumball drag, leaves them as they were and the rows alone."""
+        if self._layer_counts() != self._counts:
+            self.rebuild()
 
     def _restore_scroll(self, scroll):
         # The scroll range only grows once the view lays out its new rows
