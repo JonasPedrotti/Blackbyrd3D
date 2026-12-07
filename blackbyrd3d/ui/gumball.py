@@ -1987,7 +1987,11 @@ class Gumball:
                     self._set_pivot(pivot)
                 objs = new_objs
             originals = {o.id: o.shape for o in objs}
+        whole = (tf is None and cv is None and seg is None and pp is None
+                 and parts is None and mf is None and ex is None
+                 and ft is None)
         self.drag = {
+            "whole": whole,
             "handle": handle, "anchor": anchor, "axes": axes,
             "originals": originals,
             "cvs": dict(cv[0]) if cv is not None else None,
@@ -2048,21 +2052,42 @@ class Gumball:
                           if tuple(np.round(p, 6)) not in moving]
             except (g.GeometryError, IndexError):
                 continue
-        return set(d["originals"]), extra
+        return set(d["originals"]), extra, self._carried_meshes()
 
-    def _snapped(self, px, py):
+    def _carried_meshes(self) -> list:
+        """The meshes of what a whole-object move carries, as they stood
+        when the drag began: they hide what lies behind them."""
+        if not self.drag.get("whole"):
+            return []
+        meshes = []
+        for oid in self.drag["originals"]:
+            obj = self.vp.scene.get(oid)
+            if obj is None or obj.clip_plane is not None or (
+                    obj.material or {}).get("opacity", 1.0) < 1.0:
+                continue
+            mesh = obj.mesh
+            if mesh.is_cloud or not mesh.has_faces or mesh.bounds() is None:
+                continue
+            meshes.append(mesh)
+        return meshes
+
+    def _snapped(self, px, py, free=None):
         """The snap under the cursor while dragging, shown as the pane
-        shows any, or None."""
+        shows any, or None. `free` is how far the drag has moved what it
+        holds without a snap: there it covers what is behind it, as seen.
+        Not where a snap would put it, or the snap hid itself and let go."""
         vp = self.vp
         snaps = getattr(vp, "snaps", None)
         context = self.drag.get("snap") if self.drag else None
         if snaps is None or context is None:
             return None
-        ids, extra = context
+        ids, extra, carried = context
+        moving = (carried, free) if carried and free is not None else None
         hider = getattr(vp, "snap_hider", None)
         snap = snaps.find(vp._eye(), px, py, vp.width(), vp.height(),
                           exclude_ids=ids, extra_points=extra,
-                          hidden=hider(exclude_ids=ids) if hider else None)
+                          hidden=(hider(exclude_ids=ids, moving=moving)
+                                  if hider else None))
         vp._active_snap = snap
         return None if snap is None else np.asarray(snap[0], float)
 
@@ -2089,18 +2114,20 @@ class Gumball:
         if d.get("fillet"):                  # hold Alt to chamfer instead
             d["chamfer"] = _alt_held(modifiers)
         if kind == "center":                 # free, onto whatever it snaps to
-            at = self._snapped(px, py)
-            if at is not None:
-                delta = at - anchor
-            else:
-                hit = ray_plane_any(origin, direction, anchor,
-                                    d["center_normal"])
-                if hit is None:
-                    return d["last_label"]
-                delta = hit - d["ref"]
+            free = None
+            hit = ray_plane_any(origin, direction, anchor, d["center_normal"])
+            if hit is not None:
+                free = hit - d["ref"]
                 if vp.grid_snap and vp.grid_snap_step > 0:
                     step = vp.grid_snap_step
-                    delta = np.round(delta / step) * step
+                    free = np.round(free / step) * step
+            at = self._snapped(px, py, free)
+            if at is not None:
+                delta = at - anchor
+            elif free is None:
+                return d["last_label"]
+            else:
+                delta = free
             d["offset"] = np.asarray(delta, float)
             self._move_by(delta)
             d["last_label"] = ("move "
@@ -2124,7 +2151,7 @@ class Gumball:
                 d["last_label"] = f"scale {factor:.3f} (in plane)"
                 return d["last_label"]
             delta = hit - d["ref"]
-            at = self._snapped(px, py)
+            at = self._snapped(px, py, delta)
             if at is not None:
                 # what it holds goes to the snap, as near as the plane allows
                 reach = at - anchor
@@ -2152,12 +2179,13 @@ class Gumball:
             if t is None:
                 return d["last_label"]
             value = t - d["ref"]
-            at = self._snapped(px, py) if kind == "move" else None
+            if vp.grid_snap and vp.grid_snap_step > 0:
+                value = round(value / vp.grid_snap_step) * vp.grid_snap_step
+            at = (self._snapped(px, py, axes[i] * value) if kind == "move"
+                  else None)
             if at is not None:
                 # along the arrow to where the snap stands across from it
                 value = float(np.dot(at - anchor, axes[i]))
-            elif vp.grid_snap and vp.grid_snap_step > 0:
-                value = round(value / vp.grid_snap_step) * vp.grid_snap_step
             if abs(value) > 1e-9:
                 d["drag_sign"] = 1.0 if value > 0 else -1.0
         elif kind == "rot":

@@ -366,7 +366,7 @@ def test_a_dragged_corner_does_not_snap_to_itself(pane):
     vp.selection.set_subobjects([(obj.id, "cv", 0)])
     gb = vp.gumball
     assert gb.begin_drag(("move", 0), *_screen(vp, (2, 0, 0)), NONE)
-    ids, extra = gb.drag["snap"]
+    ids, extra, _carried = gb.drag["snap"]
     assert obj.id in ids
     start = tuple(np.round(obj.shape.points()[0], 6))
     assert start not in {tuple(np.round(p, 6)) for p, _k in extra}
