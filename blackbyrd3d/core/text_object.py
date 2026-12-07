@@ -331,13 +331,12 @@ class TextShape(TopoDS_Compound):
 
     def snap_points(self):
         """Insertion point and oriented visible bounds in world space."""
-        frame = np.asarray(self._frame, dtype=float)
-        corners = self._local_box()
+        corners = self.frame_box()
         mids = (corners + np.roll(corners, -1, axis=0)) / 2.
         center = corners.mean(axis=0)
 
         def mapped(points, kind):
-            return [(tuple((frame @ point)[:3]), kind) for point in points]
+            return [(tuple(float(c) for c in point), kind) for point in points]
 
         return ([(self.origin, "point")]
                 + mapped(corners, "end")

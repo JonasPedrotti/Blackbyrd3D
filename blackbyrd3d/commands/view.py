@@ -1058,7 +1058,9 @@ def cmd_gumballalignment(ctx):
 
 @command("pictureframe", aliases=("picture",), space="any")
 def cmd_pictureframe(ctx):
-    """Choose and place an embedded reference image for tracing."""
+    """Choose and place an embedded reference image for tracing. An image
+    with a world file beside it (.jgw, .pgw, .wld) can go straight to its
+    map position as a Picture, its Frame or Both, at a chosen Elevation."""
     from .base import OptionReq, PointReq
     action = "Add"
     if ctx.scene.image_planes:
@@ -1095,10 +1097,24 @@ def place_picture(ctx, path):
             image_data = image_file.read()
     except OSError as exc:
         raise ValueError(f"Could not read the image: {path}") from exc
-    from PySide6.QtGui import QImage
-    img = QImage.fromData(image_data)
-    if img.isNull():
+    # The size from the header only: a drone orthophoto decoded whole is
+    # past Qt's 256 MB image limit, and the viewport reads it scaled anyway.
+    from PySide6.QtCore import QBuffer, QByteArray
+    from PySide6.QtGui import QImageReader
+    buffer = QBuffer()
+    buffer.setData(QByteArray(image_data))
+    reader = QImageReader(buffer)
+    img = reader.size()
+    if not reader.canRead() or not img.isValid() or img.isEmpty():
         raise ValueError(f"Could not decode the image: {path}")
+    if not getattr(ctx, "on_bare_paper", lambda: False)():
+        from ..fileio import worldfile
+        world = worldfile.find_world_file(path)
+        if world is not None:
+            placed = yield from _place_georeferenced(ctx, path, image_data,
+                                                     img, world)
+            if placed:
+                return
     c1 = yield PointReq("First corner")
     aspect = img.height() / max(img.width(), 1)
     paper = bool(getattr(ctx, "on_bare_paper", lambda: False)())
@@ -1142,6 +1158,48 @@ def place_picture(ctx, path):
         ctx.scene.add(picture_at(c2), name=os.path.basename(path))
         ctx.scene.notify()
     ctx.echo(f"Picture frame placed ({os.path.basename(path)}).")
+
+
+def _place_georeferenced(ctx, path, image_data, img, world):
+    """Place the image where its world file says, in world XY. Map units
+    are taken as metres, like a georeferenced E57. False means place it by
+    hand instead."""
+    import os
+    from .base import LengthReq, OptionReq
+    from ..core import geometry as g
+    from ..core.picture import PictureShape
+    from ..fileio import worldfile
+    from ..utils.units import convert
+    try:
+        values = worldfile.read_world_file(world)
+    except (OSError, ValueError) as exc:
+        ctx.echo(f"{exc}; place the picture by hand.")
+        return False
+    choice = yield OptionReq(
+        f"Georeferenced by {os.path.basename(world)}",
+        options=["Picture", "Frame", "Both", "Manual"], default="Picture")
+    if choice == "Manual":
+        return False
+    elevation = yield LengthReq("Elevation", default=0.0)
+    origin, u, v = worldfile.image_frame(
+        values, img.width(), img.height(),
+        scale=convert(1.0, "m", ctx.scene.units), elevation=float(elevation))
+    name = os.path.basename(path)
+    if choice in ("Picture", "Both"):
+        ctx.scene.add(PictureShape({
+            "path": path, "origin": list(origin), "u": list(u),
+            "v": list(v), "alpha": 1.0, "image_data": image_data,
+        }), name=name)
+    if choice in ("Frame", "Both"):
+        corners = [origin,
+                   tuple(o + a for o, a in zip(origin, u)),
+                   tuple(o + a + b for o, a, b in zip(origin, u, v)),
+                   tuple(o + b for o, b in zip(origin, v))]
+        ctx.add(g.make_polyline([list(p) for p in corners], closed=True),
+                name=f"{os.path.splitext(name)[0]} frame")
+    ctx.scene.notify()
+    ctx.echo(f"Placed by its world file ({name}).")
+    return True
 
 
 @command("tolerance", mutates=False)

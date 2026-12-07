@@ -2108,6 +2108,8 @@ class MainWindow(QMainWindow):
             if hit is not None:
                 self.processor.click_edge(hit[0], hit[2])
                 return
+            if self._click_picture_border(req, pane, px):
+                return
             if isinstance(req, EdgeReq) or self._has_edges_to_pick(obj_id):
                 self.ctx.echo("Click on an edge.")
                 return
@@ -2138,6 +2140,21 @@ class MainWindow(QMainWindow):
         else:
             self.selection.set(ids)
 
+    def _click_picture_border(self, req, pane, px) -> bool:
+        """A click on a picture's border where an edge is asked for takes
+        the picture, as a click on an edge takes its surface, and ends the
+        picking the same way."""
+        if (not isinstance(req, SelectReq) or px is None
+                or "picture" not in (req.kinds or ())
+                or not hasattr(pane, "picture_border_at")):
+            return False
+        hit = pane.picture_border_at(*px)
+        if hit is None:
+            return False
+        self.processor.click_object(hit)
+        self.processor.finish_selection()
+        return True
+
     def _has_edges_to_pick(self, obj_id) -> bool:
         obj = self.scene.get(obj_id)
         return obj is not None and obj.kind in ("solid", "surface")
@@ -2154,6 +2171,8 @@ class MainWindow(QMainWindow):
                    if px is not None else None)
             if hit is not None:
                 self._on_object_clicked(hit[0], modifiers, pane)
+                return
+            if self._click_picture_border(req, pane, px):
                 return
         if isinstance(req, SelectReq):
             return

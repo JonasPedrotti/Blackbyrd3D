@@ -305,6 +305,34 @@ def _mesh_face_centers(mesh, n_faces):
             for p in sums[held] / weight[held, None]]
 
 
+def _boxes_reaching(boxes, camera, px, py, width, height,
+                    radius_px) -> np.ndarray:
+    """Which boxes, seen on screen, come within `radius_px` of the cursor.
+    One partly behind the eye counts: its box does not say where on
+    screen it is, and nor does one that is not finite."""
+    boxes = np.asarray(boxes, float)
+    if not len(boxes):
+        return np.zeros(0, bool)
+    finite = np.isfinite(boxes).all(axis=(1, 2))
+    safe = np.where(finite[:, None, None], boxes, 0.0)
+    pick = np.array([[x, y, z] for x in (0, 1) for y in (0, 1)
+                     for z in (0, 1)])
+    corners = safe[:, pick, [0, 1, 2]]                           # (N, 8, 3)
+    scr = np.asarray(camera.project(corners.reshape(-1, 3), width, height),
+                     float).reshape(len(boxes), 8, 3)
+    # A parallel view has no eye to be behind: its depth is measured from
+    # a point that can sit inside the drawing, and x and y hold anyway.
+    if getattr(camera, "projection", None) == "parallel":
+        behind = np.zeros(len(boxes), bool)
+    else:
+        behind = (scr[:, :, 2] <= 0).any(axis=1)
+    lo = scr[:, :, :2].min(axis=1) - radius_px
+    hi = scr[:, :, :2].max(axis=1) + radius_px
+    over = (lo[:, 0] <= px) & (px <= hi[:, 0]) \
+        & (lo[:, 1] <= py) & (py <= hi[:, 1])
+    return ~finite | behind | over
+
+
 def _reaching(objects, camera, px, py, width, height, radius_px,
               boxes=None) -> list:
     """The objects whose box, seen on screen, comes within `radius_px` of
@@ -315,17 +343,54 @@ def _reaching(objects, camera, px, py, width, height, radius_px,
         return objects
     if boxes is None:
         boxes = np.array([obj.bbox() for obj in objects], float)
-    pick = np.array([[x, y, z] for x in (0, 1) for y in (0, 1)
-                     for z in (0, 1)])
-    corners = boxes[:, pick, [0, 1, 2]]                          # (N, 8, 3)
-    scr = np.asarray(camera.project(corners.reshape(-1, 3), width, height),
-                     float).reshape(len(objects), 8, 3)
-    behind = (scr[:, :, 2] <= 0).any(axis=1)
-    lo = scr[:, :, :2].min(axis=1) - radius_px
-    hi = scr[:, :, :2].max(axis=1) + radius_px
-    over = (lo[:, 0] <= px) & (px <= hi[:, 0]) \
-        & (lo[:, 1] <= py) & (py <= hi[:, 1])
-    return [obj for obj, keep in zip(objects, behind | over) if keep]
+    keep = _boxes_reaching(boxes, camera, px, py, width, height, radius_px)
+    return [obj for obj, kept in zip(objects, keep) if kept]
+
+
+def _edge_box(edge) -> list:
+    """A box that holds the edge, from its polygon or its curve's poles."""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+    box = Bnd_Box()
+    try:
+        BRepBndLib.Add_s(edge, box, False)
+        if not box.IsVoid():
+            x0, y0, z0, x1, y1, z1 = box.Get()
+            return [[x0, y0, z0], [x1, y1, z1]]
+    except Exception:
+        pass
+    return [[-np.inf] * 3, [np.inf] * 3]
+
+
+def _straight_feet(parts, base_point) -> list:
+    """Feet on the straight edges of `parts`, all solved at once."""
+    starts = [a for a, _b, _c, _x in parts if len(a)]
+    if not starts:
+        return []
+    a = np.concatenate(starts)
+    span = np.concatenate([b for _a, b, _c, _x in parts if len(b)]) - a
+    length2 = np.einsum("ij,ij->i", span, span)
+    real = length2 > 1e-24
+    t = np.einsum("ij,ij->i", np.asarray(base_point, float) - a,
+                  span) / np.where(real, length2, 1.0)
+    on = real & (t >= 0.0) & (t <= 1.0)
+    return list(map(tuple, (a[on] + t[on, None] * span[on]).tolist()))
+
+
+def _feet_on(adaptor, base_point) -> list:
+    """Feet of the perpendiculars from base_point onto one bent edge."""
+    from OCP.Extrema import Extrema_ExtPC
+    from .occ import gp_Pnt
+    feet = []
+    try:
+        ext = Extrema_ExtPC(gp_Pnt(*[float(c) for c in base_point]), adaptor)
+        if ext.IsDone():
+            for s in range(1, ext.NbExt() + 1):
+                p = ext.Point(s).Value()
+                feet.append((p.X(), p.Y(), p.Z()))
+    except Exception:
+        pass
+    return feet
 
 
 def _intersections(objects) -> list[tuple]:
@@ -651,6 +716,8 @@ class SnapIndex:
         self._on_cache: tuple | None = None
         self._cloud_cache = {}
         self._cut_cache = {}
+        self._edge_parts: dict[str, tuple] = {}
+        self._warm_queue = None
         self.enabled = True
         self.types = {t: t in ("end", "point", "mid", "center", "quad", "int")
                       for t in SNAP_TYPES}
@@ -697,6 +764,42 @@ class SnapIndex:
 
         threading.Thread(target=build, daemon=True,
                          name="cloud-snap-index").start()
+
+    def rewarm(self):
+        """Start warm_step over, the objects having changed."""
+        self._warm_queue = None
+
+    def warm_step(self, budget_s: float = 0.008) -> bool:
+        """Work out, for a moment at a time, what the first snap would
+        otherwise stop for: boxes, the curves' and the texts' points and
+        their edges. True once nothing is left.
+
+        On a survey the first snap of a session waited two seconds for the
+        lettering alone, and the first second point half a second for the
+        contours' edges; done here while the window is idle, neither shows.
+        """
+        import collections
+        import time
+        start = time.perf_counter()
+        if self._warm_queue is None:
+            self._warm_queue = collections.deque(
+                obj.id for obj in self.scene.visible_objects()
+                if not isinstance(obj.shape, PointCloudShape))
+        queue = self._warm_queue
+        while queue:
+            if time.perf_counter() - start > budget_s:
+                return False
+            obj = self.scene.get(queue.popleft())
+            if obj is None or not obj.shape_ready:
+                continue
+            try:
+                obj.bbox()
+                if obj.kind == "curve":
+                    self._points(obj)
+                    self._edges_by_kind(obj)
+            except Exception:
+                pass
+        return True
 
     def projected(self, point):
         """`point` at the Project height when Project is on."""
@@ -1027,8 +1130,14 @@ class SnapIndex:
                                                height, radius_px,
                                                block["boxes"]))
                      if obj.kind in ("solid", "surface")]
-            curves = [obj for obj in objects if obj.kind == "curve"]
-            for p in self._perp_feet([*curves, *breps], base_point):
+            near = (close if close is not None else
+                    _reaching(objects, camera, px, py, width, height,
+                              radius_px, block["boxes"]))
+            for p in [*self._curve_feet(block, objects, near, base_point,
+                                        (camera, px, py, width, height,
+                                         radius_px * max(_REACH.values(),
+                                                         default=1.0))),
+                      *self._perp_feet(breps, base_point)]:
                 pts.append(p)
                 kinds.append("perp")
 
@@ -1237,30 +1346,84 @@ class SnapIndex:
         point = tuple(float(c) for c in base + along[i] * unit)
         return float(along[i]), [(self.guides[i], point)]
 
+    def _curve_feet(self, block, objects, near, base_point, view) -> list:
+        """Curves' perpendicular feet from base_point.
+
+        A straight edge's foot is cheap, so every one is worked out once
+        for the base point and kept. A bent edge's costs a kernel call,
+        and a survey's contours have tens of thousands of them: only the
+        edges whose box reaches the cursor are asked, as a foot is only
+        picked there, and what they give is kept for the base point too.
+        """
+        key = tuple(float(c) for c in base_point)
+        held = block.get("perp_feet")
+        if held is None or held[0] != key:
+            curves = [obj for obj in objects if obj.kind == "curve"]
+            held = (key, _straight_feet(
+                [self._edges_by_kind(obj) for obj in curves], base_point), {})
+            block["perp_feet"] = held
+        feet = list(held[1])
+        bent = held[2]
+        owners, adaptors, boxes = [], [], []
+        for obj in near:
+            if obj.kind != "curve":
+                continue
+            _a, _b, curves, edge_boxes = self._edges_by_kind(obj)
+            if curves:
+                owners.extend((obj.id, i) for i in range(len(curves)))
+                adaptors.extend(curves)
+                boxes.append(edge_boxes)
+        if boxes:
+            for i in np.flatnonzero(_boxes_reaching(np.concatenate(boxes),
+                                                    *view)):
+                found = bent.get(owners[i])
+                if found is None:
+                    found = _feet_on(adaptors[i], base_point)
+                    bent[owners[i]] = found
+                feet.extend(found)
+        return feet
+
     def _perp_feet(self, objects, base_point) -> list:
-        """Feet of perpendiculars from base_point onto the edges of curves,
-        surfaces and solids.
+        """Feet of perpendiculars from base_point onto every edge of these
+        curves, surfaces and solids.
 
         Every foot on every piece, not only the nearest one: a polyline's
         far sides and a circle's far side are as perpendicular, and the
         cursor picks among them."""
-        from OCP.Extrema import Extrema_ExtPC
-        from .occ import edge_adaptor, gp_Pnt
-        base = gp_Pnt(*[float(c) for c in base_point])
-        feet = []
-        for obj in objects:
-            if obj.kind not in ("curve", "surface", "solid"):
-                continue
-            for edge in geometry.edges_of(obj.shape):
-                try:
-                    ext = Extrema_ExtPC(base, edge_adaptor(edge))
-                    if ext.IsDone():
-                        for s in range(1, ext.NbExt() + 1):
-                            p = ext.Point(s).Value()
-                            feet.append((p.X(), p.Y(), p.Z()))
-                except Exception:
-                    pass
+        parts = [self._edges_by_kind(obj) for obj in objects
+                 if obj.kind in ("curve", "surface", "solid")]
+        feet = _straight_feet(parts, base_point)
+        for _a, _b, curves, _boxes in parts:
+            for curve in curves:
+                feet.extend(_feet_on(curve, base_point))
         return feet
+
+    def _edges_by_kind(self, obj) -> tuple:
+        """The object's straight edges as start and end points, and the
+        curves of the rest with boxes around them, kept while its shape
+        stays the same."""
+        key = obj.mesh.uid
+        held = self._edge_parts.get(obj.id)
+        if held is not None and held[0] == key:
+            return held[1]
+        from .occ import GeomAbs_CurveType, edge_adaptor
+        line = GeomAbs_CurveType.GeomAbs_Line
+        starts, ends, curved, boxes = [], [], [], []
+        for edge in geometry.edges_of(obj.shape):
+            adaptor = edge_adaptor(edge)
+            if adaptor.GetType() != line:
+                curved.append(adaptor)
+                boxes.append(_edge_box(edge))
+                continue
+            p = adaptor.Value(adaptor.FirstParameter())
+            q = adaptor.Value(adaptor.LastParameter())
+            starts.append((p.X(), p.Y(), p.Z()))
+            ends.append((q.X(), q.Y(), q.Z()))
+        parts = (np.asarray(starts, float).reshape(-1, 3),
+                 np.asarray(ends, float).reshape(-1, 3), curved,
+                 np.asarray(boxes, float).reshape(-1, 2, 3))
+        self._edge_parts[obj.id] = (key, parts)
+        return parts
 
     def _near(self, objects, camera, px, py, width, height, radius_px,
               clip=(), hidden=None, seen=()):

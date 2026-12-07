@@ -994,6 +994,137 @@ def _show_common_text(combo, values):
     combo.lineEdit().setCursorPosition(0)
 
 
+class _ElidedLabel(QLabel):
+    """One line that shortens itself to the room it has, with the whole of
+    it in the tooltip: a file name has no spaces to wrap at, and a long
+    one widened the dock."""
+
+    def __init__(self, mode=Qt.TextElideMode.ElideRight, padding: int = 0):
+        super().__init__()
+        self._full = ""
+        self._mode = mode
+        # what a style sheet pads it by either side, which contentsMargins
+        # does not know of
+        self._padding = padding
+        self.setSizePolicy(QSizePolicy.Policy.Ignored,
+                           QSizePolicy.Policy.Preferred)
+
+    def setText(self, text: str):
+        self._full = text or ""
+        self._elide()
+
+    def text(self) -> str:
+        return self._full
+
+    def minimumSizeHint(self):
+        hint = super().minimumSizeHint()
+        hint.setWidth(0)
+        return hint
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self._elide()
+
+    def _room(self) -> int:
+        margins = self.contentsMargins()
+        return max(0, self.width() - margins.left() - margins.right()
+                   - 2 * max(self.indent(), 0) - 2 * self._padding)
+
+    def _elide(self):
+        shown = self.fontMetrics().elidedText(self._full, self._mode,
+                                              self._room())
+        QLabel.setText(self, shown)
+        self.setToolTip("" if shown == self._full else self._full)
+
+
+def _picture_pixels(plane) -> str:
+    """The image's size in pixels, read from its header alone."""
+    from PySide6.QtCore import QBuffer, QByteArray
+    from PySide6.QtGui import QImageReader
+    data = plane.get("image_data")
+    if data:
+        buffer = QBuffer()
+        buffer.setData(QByteArray(bytes(data)))
+        size = QImageReader(buffer).size()
+    else:
+        size = QImageReader(plane.get("path") or "").size()
+    if not size.isValid() or size.isEmpty():
+        return "—"
+    return f"{size.width()} × {size.height()} px"
+
+
+class _PercentSlider(QWidget):
+    """A slider from 0 to 100 % that moves in fives while dragged, beside
+    a box to type an exact one in."""
+
+    valueChanged = Signal(int)
+    MARKS = tuple(range(0, 101, 5))
+    CATCH = 2
+
+    def __init__(self):
+        super().__init__()
+        from PySide6.QtWidgets import QSlider
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setRange(0, 100)
+        self.slider.setPageStep(10)
+        self.slider.setTickPosition(QSlider.TickPosition.TicksBelow)
+        self.slider.setTickInterval(10)
+        self.slider.setSizePolicy(QSizePolicy.Policy.Ignored,
+                                  QSizePolicy.Policy.Fixed)
+        self.box = QSpinBox()
+        self.box.setRange(0, 100)
+        self.box.setSuffix(" %")
+        self.box.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        # No arrows, the slider steps it. Not by NoButtons: with the theme's
+        # style sheet that shrank the number's field to a pixel, so the
+        # arrows are there but take no room.
+        self.box.setStyleSheet(
+            "QSpinBox { padding: 4px; }"
+            "QSpinBox::up-button, QSpinBox::down-button,"
+            " QSpinBox::up-arrow, QSpinBox::down-arrow"
+            " { width: 0; height: 0; border: none; image: none; }")
+        self.box.setFixedWidth(self.box.fontMetrics()
+                               .horizontalAdvance("100 %") + 28)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+        row.addWidget(self.slider, 1)
+        row.addWidget(self.box)
+        self.slider.valueChanged.connect(self._slid)
+        self.box.valueChanged.connect(self._typed)
+
+    def value(self) -> int:
+        return self.box.value()
+
+    def setValue(self, value: int):
+        """Set exactly, as typing does, and say so."""
+        self.box.setValue(int(value))
+
+    @classmethod
+    def caught(cls, value: int) -> int:
+        """The mark within reach of `value`, or `value` itself."""
+        near = min(cls.MARKS, key=lambda mark: abs(mark - value))
+        return near if abs(near - value) <= cls.CATCH else value
+
+    def _slid(self, value: int):
+        # only a drag catches: arrow keys step by one, and a step out of a
+        # mark would be caught straight back
+        if self.slider.isSliderDown():
+            value = self.caught(value)
+            if value != self.slider.value():
+                with QSignalBlocker(self.slider):
+                    self.slider.setValue(value)
+        if value != self.box.value():
+            with QSignalBlocker(self.box):
+                self.box.setValue(value)
+            self.valueChanged.emit(value)
+
+    def _typed(self, value: int):
+        with QSignalBlocker(self.slider):
+            self.slider.setValue(value)
+        self.valueChanged.emit(value)
+
+
 class SubjectHeader(QWidget):
     """The top of every Properties page: a mark and the kind of thing in
     gold capitals, then its name, then one muted line of what and where.
@@ -1025,9 +1156,9 @@ class SubjectHeader(QWidget):
         row.addWidget(self.mark)
         row.addWidget(self.kind)
         row.addStretch(1)
-        self.title = QLabel()
-        # wraps rather than widening the dock for a long name
-        self.title.setWordWrap(True)
+        # shortened rather than widening the dock for a long name, which a
+        # file name with no spaces to wrap at did
+        self.title = _ElidedLabel(padding=_INSET)
         self.detail = QLabel()
         self.detail.setStyleSheet(
             f"color: {theme.TEXT_MUTED}; padding: 0 {_INSET}px 4px;")
@@ -1359,6 +1490,18 @@ class PropertiesPanel(QWidget):
             "view before.")
         self.look_at_text.clicked.connect(self.lookAtTextRequested)
         form.addRow(self.look_at_text)
+
+        # A picture: the image it shows, swapped in its frame, and how
+        # much of what is behind shows through it
+        self.picture_image = QPushButton("Change image")
+        self.picture_image.setObjectName("picture_image")
+        self.picture_image.clicked.connect(self._choose_picture_image)
+        form.addRow("Image", self.picture_image)
+        self.picture_opacity = _PercentSlider()
+        self.picture_opacity.setObjectName("picture_opacity")
+        self.picture_opacity.valueChanged.connect(self._change_picture_opacity)
+        form.addRow("Opacity", self.picture_opacity)
+        self._picture_checkpoint_ids = None
 
         # A hatch in the model is edited here after it is placed (#33): its
         # region stays, and pattern, spacing and angle redraw it in place.
@@ -1699,6 +1842,7 @@ class PropertiesPanel(QWidget):
             self._show_detail_layers(detail)
             self._show_detail_clips(detail)
         self._show_hatch()
+        self._show_picture()
         self._show_dim()
         self._show_level()
         editable = self._editable_text()
@@ -2794,6 +2938,7 @@ class PropertiesPanel(QWidget):
         else:
             self.name_edit.setEnabled(True)
             self.name_edit.setText(obj.name)
+            self.name_edit.setCursorPosition(0)
             self.layer_combo.setEnabled(True)
             idx = self.layer_combo.findData(obj.layer_id)
             if idx >= 0:
@@ -2973,6 +3118,7 @@ class PropertiesPanel(QWidget):
             return
         self.name_edit.setEnabled(True)
         self.name_edit.setText(obj.name)
+        self.name_edit.setCursorPosition(0)
         self.measure_label.setText(self._paper_measures(obj))
         self.color_widget.setEnabled(True)
         self._show_swatch(self._ink_of(obj))
@@ -3212,6 +3358,117 @@ class PropertiesPanel(QWidget):
 
         for obj, values in self._apply_text_fields(texts, fields_of):
             self.textTypographyChanged.emit(obj.id, values)
+
+    def _editable_pictures(self) -> list:
+        """The selected pictures, when pictures in the model are all that
+        is selected."""
+        if self._paper_picks():
+            return []
+        objs = self.selection.objects()
+        if objs and all(o.kind == "picture" for o in objs):
+            return objs
+        return []
+
+    def _show_picture(self):
+        pictures = self._editable_pictures()
+        ids = tuple(o.id for o in pictures)
+        if ids != self._picture_checkpoint_ids:
+            self._picture_checkpoint_ids = None
+        for row in (self.picture_image, self.picture_opacity):
+            self.form.setRowVisible(row, bool(pictures))
+        if not pictures:
+            return
+        import os
+        names = sorted({os.path.basename(o.shape.plane.get("path") or "")
+                        or "an embedded image" for o in pictures})
+        self.picture_image.setToolTip(
+            "Shows " + names[0] if len(names) == 1
+            else f"Shows {len(names)} images")
+        alphas = {round(100 * float(o.shape.plane.get("alpha", 1.0)))
+                  for o in pictures}
+        with QSignalBlocker(self.picture_opacity):
+            self.picture_opacity.setValue(max(alphas))
+
+    def _change_picture_opacity(self, value: int):
+        if self._updating:
+            return
+        pictures = [o for o in self._editable_pictures()
+                    if round(100 * float(o.shape.plane.get("alpha", 1.0)))
+                    != value]
+        if not pictures:
+            return
+        # one undo step for a run of edits to the same pictures, as for text
+        ids = tuple(o.id for o in self._editable_pictures())
+        if self._picture_checkpoint_ids != ids:
+            self.history.checkpoint("picture opacity")
+            self._picture_checkpoint_ids = ids
+        with self.scene.batched():
+            for obj in pictures:
+                self.scene.replace_shape(obj.id,
+                                         obj.shape.with_alpha(value / 100))
+
+    def _choose_picture_image(self):
+        import os
+        from PySide6.QtWidgets import QFileDialog
+        from .. import fileio
+        pictures = self._editable_pictures()
+        if not pictures:
+            return
+        current = pictures[0].shape.plane.get("path") or ""
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Replace image", os.path.dirname(current),
+            fileio.picture_filter())
+        if path:
+            self.replace_picture_image(path)
+
+    def replace_picture_image(self, path: str) -> bool:
+        """Show the image at `path` in every selected picture's frame."""
+        import os
+        from PySide6.QtCore import QBuffer, QByteArray
+        from PySide6.QtGui import QImageReader
+        from ..fileio import worldfile
+        from ..utils.units import convert
+        pictures = self._editable_pictures()
+        if not pictures:
+            return False
+        try:
+            with open(path, "rb") as handle:
+                data = handle.read()
+        except OSError:
+            self.measure_label.setText(f"Could not read {path}")
+            return False
+        buffer = QBuffer()
+        buffer.setData(QByteArray(data))
+        reader = QImageReader(buffer)
+        size = reader.size()
+        if not reader.canRead() or not size.isValid() or size.isEmpty():
+            self.measure_label.setText(
+                f"Could not decode {os.path.basename(path)}")
+            return False
+        world = worldfile.find_world_file(path)
+        values = None
+        if world is not None:
+            try:
+                values = worldfile.read_world_file(world)
+            except (OSError, ValueError):
+                values = None
+        self.history.checkpoint("replace image")
+        self._picture_checkpoint_ids = None
+        with self.scene.batched():
+            for obj in pictures:
+                plane = obj.shape.plane
+                flat = abs(plane["u"][2]) < 1e-9 and abs(plane["v"][2]) < 1e-9
+                frame = (worldfile.image_frame(
+                    values, size.width(), size.height(),
+                    scale=convert(1.0, "m", self.scene.units),
+                    elevation=float(plane["origin"][2]))
+                    if values is not None and flat else None)
+                old_name = os.path.basename(plane.get("path") or "")
+                self.scene.replace_shape(obj.id, obj.shape.with_image(
+                    path, data, size.width(), size.height(), frame))
+                if old_name and obj.name == old_name:
+                    self.scene.update(obj.id, name=os.path.basename(path))
+        return True
 
     def _editable_hatch(self):
         obj, paper = self._current()
@@ -3676,6 +3933,8 @@ class PropertiesPanel(QWidget):
                 return cloud_measures(obj, fmt)
             if obj.kind == "hatch":
                 return f"Area: {g.surface_area(obj.shape):.3f} {u}²"
+            if obj.kind == "picture":
+                return _picture_pixels(obj.shape.plane)
         except Superseded:
             raise
         except Exception:
