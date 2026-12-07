@@ -276,6 +276,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `selpt` (`selpoints`) | Select all point objects. |
 | `selsolid` (`selsolids`) | Select all solids. |
 | `selsrf` (`selsurfaces`) | Select all surfaces. |
+| `seltext` (`seltexts`) | Select all text objects. |
 | `unisolate` | Show again what 'isolate' hid. |
 
 ## Solid editing

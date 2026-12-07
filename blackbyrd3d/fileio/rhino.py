@@ -12,6 +12,7 @@ meshes — Rhino re-imports them fine; exact BREP export goes via STEP).
 from __future__ import annotations
 
 import base64
+import math
 import os
 import struct
 import sys
@@ -2160,6 +2161,11 @@ def _read_text_overrides(path: str) -> dict:
                 style = r3.DimensionStyle.Decode(dict(
                     template, data=base64.b64encode(blob).decode()))
                 lettering = _lettering(style)
+                field = r3.DimensionStyle.Field
+                if not style.IsFieldOverridden(field.TextHeight):
+                    del lettering["text_height"]
+                elif style.IsFieldOverridden(field.DimensionScale):
+                    lettering["text_height"] *= style_dim_scale(blob, style)
             except Exception:                                   # noqa: BLE001
                 continue
             lettering.update(style_justification(blob))
@@ -2181,7 +2187,23 @@ _RHINO_HORIZONTAL = ("left", "center", "right", "left")
 # origin (0, Top), its label stands on its own (5, Bottom) and the Comune's
 # name ends at the paper's right (2, Right).
 _JUSTIFIED_AT = 166
+# Rhino 8 marks it 0x02 0x0F, the tail laid out the same: Moroderhof's
+# labels stand on their origin (5, Bottom) as in Rhino.
+_JUSTIFIED_MARKS = (b"\x02\x0b", b"\x02\x0f")
 _VERTICAL_AT, _HORIZONTAL_AT = 72, 76
+
+
+def style_dim_scale(blob: bytes, style) -> float:
+    """The model space scale of an encoded dimension style, 1 when it
+    cannot be read: rhino3dm does not offer it, and Rhino draws text in
+    model space at its height times this. openNURBS writes it after the
+    baseline spacing, a 5 byte gap and the mask color. Moroderhof's PDF
+    imported labels are 17920.9 high at 0.001, 17.9 cm in Rhino."""
+    at = blob.find(struct.pack("<d", float(style.BaselineSpacing)))
+    if at < 0 or at + 25 > len(blob):
+        return 1.0
+    scale = struct.unpack_from("<d", blob, at + 17)[0]
+    return scale if math.isfinite(scale) and 1e-9 < scale < 1e9 else 1.0
 
 
 def style_justification(blob: bytes) -> dict:
@@ -2189,10 +2211,11 @@ def style_justification(blob: bytes) -> dict:
     empty when they cannot be read: rhino3dm does not offer them, and
     anything but the layout seen is not trusted."""
     at = len(blob) - _JUSTIFIED_AT
-    if at < 0 or blob[at:at + 2] != b"":
+    if at < 0 or blob[at:at + 2] not in _JUSTIFIED_MARKS:
         return {}
     vertical, horizontal = blob[at + _VERTICAL_AT], blob[at + _HORIZONTAL_AT]
-    if vertical >= len(_RHINO_VERTICAL)             or horizontal >= len(_RHINO_HORIZONTAL):
+    if vertical >= len(_RHINO_VERTICAL) \
+            or horizontal >= len(_RHINO_HORIZONTAL):
         return {}
     return {"vertical": _RHINO_VERTICAL[vertical],
             "alignment": _RHINO_HORIZONTAL[horizontal]}
@@ -2246,6 +2269,8 @@ def text_to_shape(geo, styles: dict, override: dict | None = None):
     import re
     from ..core.text_object import TextShape
     said = str(geo.PlainText or "").replace("\r\n", "\n").replace("\r", "\n")
+    # Rhino draws nothing for control characters, which PDF imports leave
+    said = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", said)
     if not said.strip():
         return None
     base = styles.get(str(geo.DimensionStyleId), {})

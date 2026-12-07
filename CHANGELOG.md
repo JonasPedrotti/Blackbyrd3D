@@ -12,6 +12,10 @@
 - **Smooth gumball drags.** Whole objects are shown moving and changed
   once on release, the first snap after opening is quick, and an Alt copy
   of a block instance is another instance.
+- **Rhino text at Rhino's size and place.** Text with its own height and
+  model space scale, as PDF imports leave it, comes in as Rhino shows it,
+  Rhino 8 justification is read, and stray control characters are dropped.
+  New `seltext` selects all text.
 
 ## 0.12.2
 
