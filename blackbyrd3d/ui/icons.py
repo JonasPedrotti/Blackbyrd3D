@@ -670,6 +670,34 @@ def _list_remove(p):
     p.restore()
 
 
+def _merge(p):
+    # two streams flowing together into one
+    p.drawLine(QPointF(3, 5), QPointF(11, 11))
+    p.drawLine(QPointF(3, 17), QPointF(11, 11))
+    p.drawLine(QPointF(11, 11), QPointF(19, 11))
+    _dot(p, 3, 5, r=1.6, color=_STROKE)
+    _dot(p, 3, 17, r=1.6, color=_STROKE)
+    _dot(p, 19, 11, r=2.2)
+
+
+def _weave(p):
+    # two streams come in as Merge's do, cross, and braid into one
+    p.save()
+    p.setBrush(Qt.BrushStyle.NoBrush)    # a node's fill would close the curves
+    for sign in (1, -1):
+        path = QPainterPath(QPointF(3, 11 - 6 * sign))
+        path.cubicTo(QPointF(6, 11 - 3.75 * sign), QPointF(9, 11 + 2.5 * sign),
+                     QPointF(11.5, 11 + 2.5 * sign))
+        path.cubicTo(QPointF(13.5, 11 + 2.5 * sign), QPointF(14, 11),
+                     QPointF(16, 11))
+        p.drawPath(path)
+    p.restore()
+    p.drawLine(QPointF(16, 11), QPointF(19, 11))
+    _dot(p, 3, 5, r=1.6, color=_STROKE)
+    _dot(p, 3, 17, r=1.6, color=_STROKE)
+    _dot(p, 19, 11, r=2.2)
+
+
 def _toggle(p):
     # a switch, its knob over to one side
     p.drawRoundedRect(QRectF(3, 7, 16, 8), 4, 4)
@@ -1121,7 +1149,8 @@ _DRAWERS = {
     "lockother": _lockother,
     "mesh": _mesh, "vector": _vector, "distance": _distance, "dim": _dim,
     "wyrm": _wyrm, "listitem": _list_item,
-    "listremove": _list_remove, "toggle": _toggle, "pipeline": _pipeline,
+    "listremove": _list_remove, "merge": _merge, "weave": _weave,
+    "toggle": _toggle, "pipeline": _pipeline,
     "panel": _panel, "delaunay": _delaunay, "addition": _addition,
     "subtraction": _subtraction, "multiplication": _multiplication,
     "division": _division, "series": _series, "range": _range,

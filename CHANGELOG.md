@@ -19,6 +19,9 @@
 - **Several texts edited at once.** With more than one text picked,
   Properties changes font, size, alignment and background for all of them,
   and only what you touch.
+- **Merge and Weave in Wyrm.** Two new list components combine any number
+  of streams; a free input appears as soon as the last one is taken. Panels
+  now scroll smoothly when their text does not fit.
 
 ## 0.12.2
 

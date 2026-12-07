@@ -580,6 +580,13 @@ class WyrmCanvas(QGraphicsView):
         super().keyPressEvent(event)
 
     def wheelEvent(self, event):
+        # over a panel with more text than fits, the wheel scrolls it
+        for item in self.items(event.position().toPoint()):
+            scroll = getattr(item.topLevelItem(), "scroll_wheel", None)
+            if scroll is not None:
+                if scroll(event):
+                    return
+                break
         factor = 1.15 if event.angleDelta().y() > 0 else 1 / 1.15
         if 0.2 < self.transform().m11() * factor < 3.0:
             self.scale(factor, factor)

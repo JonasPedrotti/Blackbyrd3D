@@ -6,10 +6,17 @@ NodeItem subclass, added to ITEMS under its component's key."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt
-from PySide6.QtGui import QActionGroup, QColor, QFont, QFontMetrics, QPen
+from PySide6.QtCore import (
+    QEasingCurve, QPointF, QRect, QRectF, Qt, QVariantAnimation,
+)
+from PySide6.QtGui import (
+    QActionGroup, QColor, QFont, QFontMetrics, QFontMetricsF, QPen,
+)
+
+from PySide6.QtWidgets import QApplication
 
 from ...core import wyrm
+from ..smooth_scroll import DURATION_MS
 from .items import NodeItem
 from .style import (
     ACCENT, MUTED, NODE_HEIGHT, NODE_WIDTH, PANEL_HEAD, PANEL_HEIGHT,
@@ -20,6 +27,8 @@ from .style import (
 
 PANEL_GRIP = 14              # the corner of a panel that drags its size
 PANEL_SMALLEST = (120, 60)   # how small a panel can be dragged
+PANEL_BAR = 6                # the width of a panel's scroll bar
+PANEL_MOST = 2000            # the most lines a wired panel lists
 
 
 class ValueItem(NodeItem):
@@ -248,6 +257,12 @@ class PanelItem(NodeItem):
     def __init__(self, editor, node):
         super().__init__(editor, node)
         self._resize_from = None
+        self._scroll = 0.0
+        self._bar_from = None
+        self._glide = QVariantAnimation()
+        self._glide.setDuration(DURATION_MS)
+        self._glide.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._glide.valueChanged.connect(self._scroll_to)
 
     @classmethod
     def size(cls, comp, flags=None, title=None, params=None):
@@ -281,7 +296,89 @@ class PanelItem(NodeItem):
         self.unsetCursor()
         super().hoverLeaveEvent(event)
 
+    @staticmethod
+    def _text_font():
+        font = QFont()
+        font.setPointSizeF(8.5)
+        return font
+
+    def _line_height(self):
+        return QFontMetricsF(self._text_font()).lineSpacing()
+
+    def _text_area(self):
+        """Where the lines go inside the box, clear of the scroll bar."""
+        return self.panel_area().adjusted(6, 4, -6 - PANEL_BAR, -4)
+
+    def _most_scroll(self):
+        lines, _filled = self.panel_lines()
+        tall = len(lines) * self._line_height()
+        return max(0.0, tall - self._text_area().height())
+
+    def _bar(self):
+        """The scroll bar's track and handle, or None when all fits."""
+        most = self._most_scroll()
+        if most <= 0:
+            return None
+        area = self.panel_area()
+        track = QRectF(area.right() - PANEL_BAR - 3, area.top() + 4,
+                       PANEL_BAR, area.height() - 8)
+        seen = track.height() / (track.height() + most)
+        tall = max(16.0, track.height() * seen)
+        top = track.top() + (track.height() - tall) * (self._scroll / most)
+        return track, QRectF(track.left(), top, PANEL_BAR, tall)
+
+    def _scroll_to(self, value):
+        value = min(max(value, 0.0), self._most_scroll())
+        if value != self._scroll:
+            self._scroll = value
+            self.update()
+
+    def itemChange(self, change, value):
+        if (change == self.GraphicsItemChange.ItemSceneChange
+                and value is None):
+            self._glide.stop()           # taken off the canvas mid-glide
+        return super().itemChange(change, value)
+
+    def scroll_wheel(self, event) -> bool:
+        """The mouse wheel turned over it: its text glides there, as the
+        app's lists do, if there is more than fits. Returns whether it
+        did."""
+        most = self._most_scroll()
+        if most <= 0:
+            return False
+        pixels = event.pixelDelta().y()
+        if pixels:
+            # a touchpad already scrolls by the pixel
+            self._glide.stop()
+            self._scroll_to(self._scroll - pixels)
+            return True
+        gliding = self._glide.state() == QVariantAnimation.State.Running
+        aim = self._glide.endValue() if gliding else self._scroll
+        step = QApplication.wheelScrollLines() * self._line_height()
+        target = min(max(aim - event.angleDelta().y() / 120 * step, 0.0),
+                     most)
+        if target != self._scroll:
+            self._glide.stop()
+            self._glide.setStartValue(self._scroll)
+            self._glide.setEndValue(target)
+            self._glide.start()
+        return True
+
     def mousePressEvent(self, event):
+        bar = self._bar()
+        if (bar is not None and event.button() == Qt.MouseButton.LeftButton
+                and bar[0].adjusted(-3, 0, 3, 0).contains(event.pos())):
+            track, handle = bar
+            if not handle.contains(event.pos()):
+                # a click on the track brings the handle there
+                share = ((event.pos().y() - track.top() - handle.height() / 2)
+                         / max(1.0, track.height() - handle.height()))
+                self._glide.stop()
+                self._scroll_to(share * self._most_scroll())
+            self._glide.stop()
+            self._bar_from = (event.pos().y(), self._scroll)
+            event.accept()
+            return
         if (event.button() == Qt.MouseButton.LeftButton
                 and self._on_grip(event.pos())):
             width, height = self.node.params.get(
@@ -294,6 +391,14 @@ class PanelItem(NodeItem):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        if self._bar_from is not None:
+            y, scroll = self._bar_from
+            track, handle = self._bar() or (None, None)
+            if track is not None:
+                room = max(1.0, track.height() - handle.height())
+                self._scroll_to(scroll + (event.pos().y() - y) / room
+                                * self._most_scroll())
+            return
         if self._resize_from is None:
             super().mouseMoveEvent(event)
             return
@@ -305,6 +410,9 @@ class PanelItem(NodeItem):
         self.relayout()
 
     def mouseReleaseEvent(self, event):
+        if self._bar_from is not None:
+            self._bar_from = None
+            return
         if self._resize_from is None:
             super().mouseReleaseEvent(event)
             return
@@ -329,7 +437,7 @@ class PanelItem(NodeItem):
         tree, wired = self.editor.graph.input_values(
             self.node.id, port, self.editor.results)
         if wired:
-            return wyrm.list_tree(tree, most=40) or ["empty"], True
+            return wyrm.list_tree(tree, most=PANEL_MOST) or ["empty"], True
         text = self.node.params.get("text", "")
         if not text.strip():
             return ["Double-click to type"], False
@@ -351,16 +459,30 @@ class PanelItem(NodeItem):
         painter.setBrush(QColor("#25272b"))
         painter.drawRoundedRect(area, 3, 3)
         lines, filled = self.panel_lines()
-        font.setBold(False)
-        font.setPointSizeF(8.5)
-        painter.setFont(font)
+        painter.setFont(self._text_font())
         painter.setPen(TEXT if filled else MUTED)
+        # what came in may have shrunk since it was scrolled
+        self._scroll = min(self._scroll, self._most_scroll())
+        text = self._text_area()
+        step = self._line_height()
         painter.save()
-        painter.setClipRect(area)
-        painter.drawText(area.adjusted(6, 4, -6, -4),
-                         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-                         "\n".join(lines))
+        painter.setClipRect(text.adjusted(0, -4, 0, 4))
+        for i in range(int(self._scroll // step), len(lines)):
+            top = text.top() + i * step - self._scroll
+            if top > text.bottom():
+                break
+            painter.drawText(QRectF(text.left(), top, text.width(), step),
+                             Qt.AlignmentFlag.AlignLeft
+                             | Qt.AlignmentFlag.AlignVCenter, lines[i])
         painter.restore()
+        bar = self._bar()
+        if bar is not None:
+            track, handle = bar
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#1b1c1f"))
+            painter.drawRoundedRect(track, PANEL_BAR / 2, PANEL_BAR / 2)
+            painter.setBrush(MUTED)
+            painter.drawRoundedRect(handle, PANEL_BAR / 2, PANEL_BAR / 2)
         self._paint_flags(painter)
         self._paint_grip(painter)
 
