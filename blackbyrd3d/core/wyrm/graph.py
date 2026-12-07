@@ -206,6 +206,40 @@ class Graph:
             dst.show_extra(dst.extra + (input,))
         return wire
 
+    def wires_at(self, node_id: str, port: str, is_output: bool) -> list[Wire]:
+        """Every wire out of that output, or into that input."""
+        if is_output:
+            return [w for w in self.wires
+                    if (w.source, w.output) == (node_id, port)]
+        return [w for w in self.wires if (w.target, w.input) == (node_id, port)]
+
+    def move_wires(self, wires, node_id: str, port: str,
+                   is_output: bool) -> int:
+        """Each wire's end at an output, or at an input, moved onto another
+        port of that side, the other end staying; in their place among the
+        rest, and all or none. Wires already on the new port stay beside
+        them."""
+        before = list(self.wires)
+        moved = 0
+        try:
+            for wire in wires:
+                if wire not in self.wires:
+                    continue
+                at = self.wires.index(wire)
+                del self.wires[at]
+                ends = ((node_id, port, wire.target, wire.input) if is_output
+                        else (wire.source, wire.output, node_id, port))
+                if Wire(*ends) in self.wires:
+                    continue
+                new = self.connect(*ends, add=True)
+                self.wires.remove(new)
+                self.wires.insert(at, new)
+                moved += 1
+        except WyrmError:
+            self.wires = before
+            raise
+        return moved
+
     def wire_between(self, source, output, target, input):
         """The wire from that output into that input, if there is one."""
         wire = Wire(source, output, target, input)

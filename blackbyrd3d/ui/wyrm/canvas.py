@@ -37,6 +37,7 @@ class WyrmScene(QGraphicsScene):
         # whose answer lags a key let go
         self.modifiers = Qt.KeyboardModifier.NoModifier
         self._copying = None       # (press point, {NodeItem: start}) Alt-drag
+        self._shifting = None      # (PortItem, [Wire], [WireItem]) Ctrl+Shift
         self._guides = []          # the lines a dragged component is aligned on
         self.setBackgroundBrush(QColor("#232427"))
 
@@ -182,6 +183,91 @@ class WyrmScene(QGraphicsScene):
         fitting = [o for o in own if fits(o)] or own
         return min(fitting, key=far) if fitting else None
 
+    def _shift_dock_at(self, pos, port, wires):
+        """Where the wires at `port`, Ctrl+Shift-dragged, would go if let
+        go at `pos`: the nearest port of the same side within reach, or,
+        over a component, its nearest one taking what they all carry."""
+        reach = SNAP_REACH / max(self.canvas.transform().m11(), 1e-6)
+        items = self.canvas.node_items
+
+        def far(other):
+            d = other.scenePos() - pos
+            return (d.x() ** 2 + d.y() ** 2) ** 0.5
+
+        def fits(other):
+            for wire in wires:
+                if port.is_output:
+                    end = items[wire.target].port(wire.input, False)
+                    if end is not None and not wyrm.takes(end.port.kind,
+                                                          other.port.kind):
+                        return False
+                else:
+                    end = items[wire.source].port(wire.output, True)
+                    if end is not None and not wyrm.takes(other.port.kind,
+                                                          end.port.kind):
+                        return False
+            return True
+
+        def side(item):
+            return item.outputs if port.is_output else item.inputs
+
+        ends = [other for item in items.values() for other in side(item)
+                if other is not port]
+        near = [o for o in ends if far(o) <= reach]
+        if near:
+            return min([o for o in near if fits(o)] or near, key=far)
+        node = self._node_at(pos)
+        if node is None:
+            return None
+        fitting = [o for o in side(node) if o is not port and fits(o)]
+        return min(fitting, key=far) if fitting else None
+
+    def _start_shift(self, port, wires, at):
+        """Ctrl+Shift-drag from a port with wires: all of them go with the
+        cursor, their other ends staying."""
+        for item in self.canvas.wire_items:
+            if item.wire in wires:
+                item.setVisible(False)
+        temps = []
+        for _ in wires:
+            temp = WireItem()
+            temp.mode = "move"
+            self.addItem(temp)
+            temps.append(temp)
+        self._mode = "move"
+        self._shifting = (port, wires, temps)
+        self._follow_shift(at)
+
+    def _follow_shift(self, pos):
+        port, wires, temps = self._shifting
+        target = self._shift_dock_at(pos, port, wires)
+        self._show_target(target)
+        end = pos if target is None else target.scenePos()
+        items = self.canvas.node_items
+        for wire, temp in zip(wires, temps):
+            if port.is_output:
+                other = items[wire.target].port(wire.input, False)
+                if other is not None:
+                    temp.set_ends(end, other.scenePos())
+            else:
+                other = items[wire.source].port(wire.output, True)
+                if other is not None:
+                    temp.set_ends(other.scenePos(), end)
+
+    def _end_shift(self, pos):
+        port, wires, temps = self._shifting
+        target = self._shift_dock_at(pos, port, wires)
+        self._shifting = None
+        for temp in temps:
+            self.removeItem(temp)
+        self._show_target(None)
+        self._mode = None
+        if target is not None:
+            self.canvas.editor.move_wires(wires, target)
+        else:
+            for item in self.canvas.wire_items:
+                item.setVisible(True)
+
     def _show_target(self, target):
         if self._target is not None and self._target is not target:
             self._target.set_highlight(False)
@@ -215,6 +301,13 @@ class WyrmScene(QGraphicsScene):
         port = self._port_at(event.scenePos())
         if port is not None and left:
             self._mode = wiring_mode(event.modifiers())
+            if self._mode == "move":
+                wires = self.canvas.editor.graph.wires_at(
+                    port.node_id, port.port.name, port.is_output)
+                if wires:
+                    self._start_shift(port, wires, event.scenePos())
+                    event.accept()
+                    return
             # with Shift or Ctrl a wire is drawn, not one picked up
             wire = (None if port.is_output or self._mode is not None
                     else self.canvas.editor.wire_into(port))
@@ -264,6 +357,9 @@ class WyrmScene(QGraphicsScene):
             if held in starts:
                 self._align(held, list(starts))
             return
+        if self._shifting is not None:
+            self._follow_shift(event.scenePos())
+            return
         if self._drag is not None:
             mode = wiring_mode(event.modifiers())
             if mode != self._mode:
@@ -296,6 +392,9 @@ class WyrmScene(QGraphicsScene):
         if self._copying is not None:
             self._copying = None
             self.canvas.editor.changed()
+            return
+        if self._shifting is not None:
+            self._end_shift(event.scenePos())
             return
         if self._drag is not None:
             port, temp = self._drag

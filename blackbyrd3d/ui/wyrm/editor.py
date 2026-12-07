@@ -1049,6 +1049,22 @@ class WyrmEditor(QWidget):
         self.status.setText("Wire taken away")
         return True
 
+    def move_wires(self, wires, port_item):
+        """Ctrl+Shift-drag: the wires at one port moved onto `port_item`."""
+        try:
+            count = self.graph.move_wires(wires, port_item.node_id,
+                                          port_item.port.name,
+                                          port_item.is_output)
+        except WyrmError as exc:
+            self.status.setText(str(exc))
+            self.canvas.sync_wires()
+            return 0
+        self.canvas.sync_wires()
+        self.changed()
+        self.status.setText(f"Moved {count} wire" + ("" if count == 1 else "s")
+                            + f" to {port_item.port.name}")
+        return count
+
     def disconnect(self, wire):
         self.graph.disconnect(wire)
         self.canvas.sync_wires()
