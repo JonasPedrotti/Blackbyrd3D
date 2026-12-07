@@ -65,6 +65,9 @@ _UNLINED = ("none", "solid")           # the fills with no lines to space
 _PATTERN_ACTIONS = {"load-patterns": "Load", "delete-patterns": "Delete"}
 
 
+_MIXED = "Mixed"
+
+
 def _fill_patterns(combo, names, keep: int = 0):
     """Put a drawing's patterns in a pattern drop-down, after its first
     `keep` entries, then Load patterns… and Delete patterns…, which run
@@ -1302,7 +1305,7 @@ class PropertiesPanel(QWidget):
         self.text_background.setObjectName("text_background")
         self.text_background.setToolTip(
             "Sit the text on a patch of the drawing's own colour")
-        self.text_background.toggled.connect(self._change_text_background)
+        self.text_background.stateChanged.connect(self._change_text_background)
         form.addRow("Background", self.text_background)
         self.text_margin = QDoubleSpinBox()
         self.text_margin.setObjectName("text_margin")
@@ -1697,7 +1700,8 @@ class PropertiesPanel(QWidget):
         self._show_dim()
         self._show_level()
         editable = self._editable_text()
-        editable_id = editable.id if editable is not None else None
+        texts = self._editable_texts()
+        editable_id = tuple(t.id for t in texts) or None
         selection_changed = editable_id != self._text_edit_selection_id
         if selection_changed:
             self._text_checkpoint_id = None
@@ -1711,7 +1715,7 @@ class PropertiesPanel(QWidget):
                     else editable.shape.text)
             if self.text_content.toPlainText() != text:
                 self.text_content.setPlainText(text)
-        self._show_text_typography(editable)
+        self._show_text_typography(texts)
         tools_visible = (self._model_text_command_active
                          or model_text is not None)
         if (selection_changed and model_text is not None
@@ -2581,32 +2585,55 @@ class PropertiesPanel(QWidget):
         self.selection.set([o.id for o in self.scene.selectable_objects()
                             if o.layer_id in ids])
 
-    def _show_text_typography(self, editable):
+    def _show_text_typography(self, texts):
+        """The lettering rows for every picked text; a row whose texts
+        disagree says so rather than showing one of them."""
         controls = (self.text_font_family, self.text_font_style,
                     self.text_height, self.text_alignment,
                     self.text_background, self.text_margin)
-        visible = editable is not None
+        visible = bool(texts)
         for control in controls:
             self.form.setRowVisible(control, visible)
             control.setEnabled(visible)
         if not visible:
             return
-        source = editable if isinstance(editable, TextNote) else editable.shape
+        editable = texts[0]
+        sources = [t if isinstance(t, TextNote) else t.shape for t in texts]
+        source = sources[0]
         family = source.font_family
         if not family:
             from .text_editor import default_typography
             family = default_typography()["font_family"]
         self.text_font_family.setCurrentFont(QFont(family))
-        self._populate_text_styles(family, source.font_style)
+        same_style = len({(s.font_family, s.font_style) for s in sources}) == 1
+        self._populate_text_styles(family, source.font_style
+                                   if same_style else None)
         unit, per = self._text_height_units(editable)
         self.text_height.setSuffix(" " + unit)
         # a step of one inch would take 1/8" text to 1 1/8"
         self.text_height.setSingleStep(0.01 if unit == "in" else 1.0)
-        self.text_height.setValue(self._text_height_of(editable) / per)
-        self.text_alignment.set_values(source.alignment, source.vertical)
-        self.text_background.setChecked(source.background)
+        heights = {round(self._text_height_of(t) / per,
+                         self.text_height.decimals()) for t in texts}
+        if len(heights) == 1:
+            self.text_height.setSpecialValueText("")
+            self.text_height.setValue(self._text_height_of(editable) / per)
+        else:
+            self.text_height.setSpecialValueText(_MIXED)
+            self.text_height.setValue(self.text_height.minimum())
+        aligns = {s.alignment for s in sources}
+        verticals = {s.vertical for s in sources}
+        self.text_alignment.set_values(
+            source.alignment if len(aligns) == 1 else None,
+            source.vertical if len(verticals) == 1 else None)
+        backgrounds = {bool(s.background) for s in sources}
+        mixed = len(backgrounds) > 1
+        self.text_background.setTristate(mixed)
+        self.text_background.setCheckState(
+            Qt.CheckState.PartiallyChecked if mixed
+            else Qt.CheckState.Checked if source.background
+            else Qt.CheckState.Unchecked)
         self.text_margin.setValue(source.margin)
-        self.text_margin.setEnabled(source.background)
+        self.text_margin.setEnabled(any(backgrounds))
 
     def _text_height_units(self, editable) -> tuple[str, float]:
         """The units the cap height box reads, and the millimetres in one
@@ -2642,6 +2669,10 @@ class PropertiesPanel(QWidget):
         self.text_font_style.clear()
         styles = QFontDatabase.styles(family)
         self.text_font_style.addItems(styles)
+        if preferred is None:
+            self.text_font_style.setCurrentIndex(-1)
+            del blocker
+            return
         style = preferred if preferred in styles else next(
             (name for name in styles
              if name in ("Regular", "Book", "Normal")), "")
@@ -3048,10 +3079,7 @@ class PropertiesPanel(QWidget):
         current = obj.text if isinstance(obj, TextNote) else obj.shape.text
         if text == current or not text.strip():
             return
-        if (self._live_text_id != obj.id
-                and self._text_checkpoint_id != obj.id):
-            self.history.checkpoint("edit text")
-            self._text_checkpoint_id = obj.id
+        self._text_checkpoint([obj])
         if isinstance(obj, TextNote):
             obj.text = text
             obj.style = ""
@@ -3067,61 +3095,121 @@ class PropertiesPanel(QWidget):
                                    self.text_font_style.currentText())
         self._change_text_typography()
 
+    def _text_checkpoint(self, texts):
+        """One undo step for a run of edits to the same picked texts."""
+        key = tuple(t.id for t in texts)
+        if len(texts) == 1 and self._live_text_id == key[0]:
+            return
+        if self._text_checkpoint_id != key:
+            self.history.checkpoint("edit text")
+            self._text_checkpoint_id = key
+
+    def _apply_text_fields(self, texts, fields_of) -> list:
+        """Give each text the fields `fields_of(text, source)` asks for,
+        leaving every other field as that text has it."""
+        looks = {"background", "margin"}
+        changes = []
+        for obj in texts:
+            source = obj if isinstance(obj, TextNote) else obj.shape
+            values = fields_of(obj, source)
+            styled = (isinstance(obj, TextNote) and obj.style
+                      and bool(set(values) - looks))
+            if values and (styled or any(getattr(source, k) != v
+                                         for k, v in values.items())):
+                changes.append((obj, values))
+        if not changes:
+            return []
+        self._text_checkpoint(texts)
+        notes = False
+        with self.scene.batched():
+            for obj, values in changes:
+                if isinstance(obj, TextNote):
+                    for name, value in values.items():
+                        setattr(obj, name, value)
+                    if set(values) - looks:
+                        obj.style = ""
+                    notes = True
+                elif set(values) <= looks:
+                    shape = obj.shape
+                    self.scene.replace_shape(obj.id, shape.with_background(
+                        values.get("background", shape.background),
+                        values.get("margin", shape.margin)))
+                else:
+                    self.scene.replace_shape(obj.id,
+                                             obj.shape.edited(**values))
+        if notes:
+            self.scene.notify("layouts")
+        return changes
+
     def _change_text_background(self, *_):
         if self._updating:
             return
-        obj = self._editable_text()
-        if obj is None:
+        texts = self._editable_texts()
+        if not texts:
             return
-        background = self.text_background.isChecked()
-        margin = self.text_margin.value()
-        self.text_margin.setEnabled(background)
-        source = obj if isinstance(obj, TextNote) else obj.shape
-        if (source.background, source.margin) == (background, margin):
-            return
-        if (self._live_text_id != obj.id
-                and self._text_checkpoint_id != obj.id):
-            self.history.checkpoint("edit text")
-            self._text_checkpoint_id = obj.id
-        if isinstance(obj, TextNote):
-            obj.background, obj.margin = background, margin
-            self.scene.notify("layouts")
-        else:
-            self.scene.replace_shape(
-                obj.id, obj.shape.with_background(background, margin))
+        box = self.text_background
+        partial = Qt.CheckState.PartiallyChecked
+        if box.isTristate() and box.checkState() != partial:
+            box.setTristate(False)
+        sender = self.sender()
+        fields = {}
+        if sender is not self.text_margin and box.checkState() != partial:
+            fields["background"] = box.isChecked()
+        if sender is not box or len(texts) == 1:
+            fields["margin"] = self.text_margin.value()
+        self.text_margin.setEnabled(box.checkState()
+                                    != Qt.CheckState.Unchecked)
+        self._apply_text_fields(texts, lambda _obj, _src: fields)
+
+    def _typography_fields(self, texts) -> set:
+        """The fields the control just touched stands for: all of them for
+        a single text, only its own across several."""
+        every = {"font_family", "font_style", "height", "alignment",
+                 "vertical"}
+        if len(texts) == 1:
+            return every
+        sender = self.sender()
+        if sender is self.text_font_family:
+            return {"font_family", "font_style"}
+        if sender is self.text_font_style:
+            return {"font_style"}
+        if sender is self.text_height:
+            return {"height"}
+        if sender is self.text_alignment:
+            return {self.text_alignment.last_kind}
+        return every
 
     def _change_text_typography(self, *_):
         if self._updating:
             return
-        obj = self._editable_text()
-        if obj is None:
+        texts = self._editable_texts()
+        if not texts:
             return
-        values = dict(
-            font_family=self.text_font_family.currentFont().family(),
-            font_style=self.text_font_style.currentText(),
-            height=self._typed_text_height(obj),
-            alignment=self.text_alignment.alignment(),
-            vertical=self.text_alignment.vertical(),
-        )
-        source = obj if isinstance(obj, TextNote) else obj.shape
-        changed = any(getattr(source, name) != value
-                      for name, value in values.items())
-        if isinstance(obj, TextNote) and obj.style:
-            changed = True
-        if not changed:
-            return
-        if (self._live_text_id != obj.id
-                and self._text_checkpoint_id != obj.id):
-            self.history.checkpoint("edit text")
-            self._text_checkpoint_id = obj.id
-        if isinstance(obj, TextNote):
-            for name, value in values.items():
-                setattr(obj, name, value)
-            obj.style = ""
-            self.scene.notify("layouts")
-        else:
-            self.scene.replace_shape(obj.id, obj.shape.edited(**values))
-        self.textTypographyChanged.emit(obj.id, values)
+        fields = self._typography_fields(texts)
+        box = self.text_height
+        if box.specialValueText() and box.value() == box.minimum():
+            fields.discard("height")
+        if self.text_font_style.currentIndex() < 0:
+            fields.discard("font_style")
+        family = self.text_font_family.currentFont().family()
+        style = self.text_font_style.currentText()
+
+        def fields_of(obj, source):
+            values = dict(font_family=family, font_style=style,
+                          alignment=self.text_alignment.alignment(),
+                          vertical=self.text_alignment.vertical())
+            if "height" in fields:
+                values["height"] = self._typed_text_height(obj)
+            values = {k: v for k, v in values.items() if k in fields}
+            # a style only where the text's own family has it
+            if ("font_style" in values and "font_family" not in values
+                    and style not in QFontDatabase.styles(
+                        source.font_family or family)):
+                del values["font_style"]
+            return values
+
+        for obj, values in self._apply_text_fields(texts, fields_of):
+            self.textTypographyChanged.emit(obj.id, values)
 
     def _editable_hatch(self):
         obj, paper = self._current()
@@ -3412,11 +3500,21 @@ class PropertiesPanel(QWidget):
         self.scene.replace_shape(obj.id, edited)
 
     def _editable_text(self):
+        texts = self._editable_texts()
+        return texts[0] if len(texts) == 1 else None
+
+    def _editable_texts(self) -> list:
+        """Every picked text while nothing but text is picked: the notes on
+        the sheet, or the lettering in the model."""
         notes = self._sheet_picks("note")
         if notes:
-            return notes[0] if len(notes) == 1 else None
-        obj, _paper = self._current()
-        return obj if obj is not None and isinstance(obj.shape, TextShape) else None
+            return notes
+        if self._paper_picks():
+            return []
+        objs = self.selection.objects()
+        if objs and all(isinstance(o.shape, TextShape) for o in objs):
+            return list(objs)
+        return []
 
     def _paper_edit(self, label: str, obj, **fields):
         """One undo step, then tell the scene its sheet changed.
