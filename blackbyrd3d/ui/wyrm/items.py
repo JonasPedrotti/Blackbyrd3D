@@ -128,6 +128,10 @@ class PortItem(QGraphicsItem):
         painter.drawEllipse(at, 5.5, 5.5)
         painter.setPen(QPen(QColor("#1b1c1f"), 1.6))
         painter.drawLine(at - QPointF(3, 0), at + QPointF(3, 0))
+        if hint == "move":
+            # an arrow: the wires go elsewhere
+            painter.drawLine(at + QPointF(3, 0), at + QPointF(0.5, -2.5))
+            painter.drawLine(at + QPointF(3, 0), at + QPointF(0.5, 2.5))
         if hint == "add":
             painter.drawLine(at - QPointF(0, 3), at + QPointF(0, 3))
 

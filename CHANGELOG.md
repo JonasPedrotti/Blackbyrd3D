@@ -22,6 +22,8 @@
 - **Merge and Weave in Wyrm.** Two new list components combine any number
   of streams; a free input appears as soon as the last one is taken. Panels
   now scroll smoothly when their text does not fit.
+- **Move all wires at once in Wyrm.** Ctrl+Shift drag from an input or
+  output carries every wire on it over to another port in one step.
 
 ## 0.12.2
 

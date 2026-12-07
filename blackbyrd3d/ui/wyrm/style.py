@@ -106,4 +106,4 @@ FLAG_COLOUR = QColor("#e4e5e7")
 
 
 HINT = {None: ACCENT, "add": QColor("#6fcf7a"),
-         "remove": QColor("#e0605a")}
+         "remove": QColor("#e0605a"), "move": QColor("#e0b84a")}

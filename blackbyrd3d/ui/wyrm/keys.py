@@ -32,9 +32,12 @@ MODIFIER_OF = {Qt.Key.Key_Shift: Qt.KeyboardModifier.ShiftModifier,
 
 def wiring_mode(modifiers):
     """"add" with Shift, a wire beside the ones already in; "remove" with
-    Ctrl, taking a wire away; None otherwise, a wire in place of the old."""
+    Ctrl, taking a wire away; "move" with both, every wire at a port moved
+    to another; None otherwise, a wire in place of the old."""
     shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
     ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
+    if shift and ctrl:
+        return "move"
     if shift and not ctrl:
         return "add"
     if ctrl and not shift:
