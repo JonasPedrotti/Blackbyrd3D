@@ -79,8 +79,8 @@ def test_twist_orbits_and_push_zooms(win_sm):
     feed.sendall(_motion())                # let go
     assert _pump_until(app, lambda: not sm._tick_timer.isActive())
     az1 = cam.azimuth
-    feed.sendall(_motion(z=350))           # push forward = zoom in
-    assert _pump_until(app, lambda: cam.distance < dist0), "the push never came"
+    feed.sendall(_motion(z=350))           # push away = the model shrinks
+    assert _pump_until(app, lambda: cam.distance > dist0), "the push never came"
     assert cam.azimuth == az1              # zoom does not orbit
     feed.sendall(_motion())
     feed.sendall(_motion(x=350, y=200))    # slide pans the target
@@ -93,7 +93,7 @@ def test_events_coalesce_and_disabled_flag(win_sm):
     cam = w.viewport.camera
     d0 = cam.distance
     feed.sendall(b"".join(_motion(z=350) for _ in range(10)))
-    assert _pump_until(app, lambda: cam.distance < d0), "the burst never came"
+    assert _pump_until(app, lambda: cam.distance > d0), "the burst never came"
     _pump(app)                             # and let the rest of it land
     d1 = cam.distance
     w.cfg.set("spacemouse", "enabled", False)
@@ -227,3 +227,52 @@ def test_a_lost_release_stops_after_a_while(win_sm):
     sm._held_at -= sm_mod._STALE + 1
     sm._tick()
     assert not sm._tick_timer.isActive() and not any(sm.held)
+
+
+def _screen_x_of_origin(w):
+    import numpy as np
+    vp = w.viewport
+    cam = vp.camera
+    right, _ = cam.right_up()
+    return float(np.dot(np.zeros(3) - cam.target, right))
+
+
+def test_the_model_follows_the_hand_and_camera_mode_turns_it_round(win_sm):
+    w, sm, feed, app = win_sm
+    cam = w.viewport.camera
+    before = _screen_x_of_origin(w)
+    sm._apply([300, 0, 0, 0, 0, 0], [])
+    sm.move(0.1)
+    sm._rest()
+    assert _screen_x_of_origin(w) > before, "slide right: model goes right"
+
+    w.cfg.set("spacemouse", "moves", "camera")
+    dist0 = cam.distance
+    sm._apply([0, 0, 300, 0, 0, 0], [])
+    sm.move(0.1)
+    sm._rest()
+    assert cam.distance < dist0, "camera mode: push away flies in"
+
+
+def test_settings_from_before_object_mode_keep_their_feel():
+    from blackbyrd3d.ui.spacemouse import upgrade_settings
+    names = ("pan_x", "pan_y", "zoom", "tilt", "twist")
+    cad_user = {"axes": {n: {"on": True, "speed": 1.0,
+                             "invert": n != "twist"} for n in names}}
+    upgrade_settings(cad_user)
+    assert cad_user["moves"] == "object"
+    assert not any(cad_user["axes"][n]["invert"] for n in names)
+
+    untouched = {"sensitivity": 1.5}
+    upgrade_settings(untouched)
+    assert untouched == {"sensitivity": 1.5, "moves": "object"}
+
+    legacy = {"invert_orbit": True}
+    upgrade_settings(legacy)
+    assert "invert_orbit" not in legacy
+    assert not legacy["axes"]["tilt"]["invert"]
+    assert legacy["axes"]["twist"]["invert"]
+    assert legacy["axes"]["pan_x"]["invert"]
+
+    upgrade_settings(cad_user)
+    assert not cad_user["axes"]["pan_x"]["invert"], "runs only once"

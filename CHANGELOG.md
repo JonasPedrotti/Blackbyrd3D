@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **SpaceMouse moves the model, as in CAD.** Slide right and the model
+  moves right, push away and it gets smaller. *The puck moves* in
+  Settings > Mouse switches to steering the camera; axes you had already
+  inverted keep the same feel.
 - **Wyrm wire display.** A wired input's menu offers Normal, Faint or
   Hidden for its wires, and ports with a wire are filled white.
 - **Tapered extrude.** `extrudetapered` extrudes closed curves or flat

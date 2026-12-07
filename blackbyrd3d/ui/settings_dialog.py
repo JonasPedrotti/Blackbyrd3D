@@ -295,6 +295,18 @@ class SettingsDialog(CardDialog):
         note.setStyleSheet("color: #85868a;")
         layout.addWidget(note)
 
+        row = QHBoxLayout()
+        row.addWidget(QLabel("The puck moves"))
+        self.cmb_sm_moves = QComboBox()
+        self.cmb_sm_moves.addItem("The model (as in CAD)", "object")
+        self.cmb_sm_moves.addItem("The camera", "camera")
+        self.cmb_sm_moves.setCurrentIndex(max(0, self.cmb_sm_moves.findData(
+            self.cfg.get("spacemouse", "moves", default="object"))))
+        self.cmb_sm_moves.currentIndexChanged.connect(self._mouse_changed)
+        row.addWidget(self.cmb_sm_moves)
+        row.addStretch(1)
+        layout.addLayout(row)
+
         from .spacemouse import AXES, axis_settings
         grid = QGridLayout()
         grid.setHorizontalSpacing(12)
@@ -364,6 +376,7 @@ class SettingsDialog(CardDialog):
                      self.cb_sm_dominant.isChecked())
         self.cfg.set("spacemouse", "zoom_axis",
                      self.cmb_sm_zoom.currentData())
+        self.cfg.set("spacemouse", "moves", self.cmb_sm_moves.currentData())
 
     # --------------------------------------------------------- shortcuts
     #

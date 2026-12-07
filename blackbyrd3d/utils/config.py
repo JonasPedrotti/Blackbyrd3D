@@ -187,6 +187,9 @@ class Config:
             # Ctrl+P opens the print dialog since version 2; a key bound
             # to anything else was the user's choice and stays
             self.data["shortcuts"]["Ctrl+P"] = "printsheets"
+        if isinstance(self.data.get("spacemouse"), dict):
+            from ..ui.spacemouse import upgrade_settings
+            upgrade_settings(self.data["spacemouse"])
 
     def save(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)

@@ -347,8 +347,8 @@ def cmd_spacemouse(ctx):
     elif action == "Diag":
         import time
         sm.diag_until = time.time() + 10
-        ctx.echo("SpaceMouse diagnostics for 10 s — move the puck and "
-                 "watch the axis values here.")
+        ctx.echo("SpaceMouse diagnostics for 10 s: move the puck, the axis "
+                 "values appear here in the command history.")
     else:
         state = "on" if cfg.get("spacemouse", "enabled",
                                 default=True) else "off"

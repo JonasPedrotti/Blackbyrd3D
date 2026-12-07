@@ -15,8 +15,8 @@ One source per platform, no third-party dependencies:
 4. **3DconnexionClient** on macOS (spacemouse_mac): the driver's own
    framework, which holds the device there.
 
-Windows and macOS are untested on real hardware so far; their axes go
-through the same HID mapping as evdev (`hid_motion`).
+Windows is tried on real hardware, macOS not yet; both go through the
+same HID mapping as evdev (`hid_motion`).
 
 Every source only reports where the puck is; a timer moves the camera
 from that, scaled by the time passed. Applying each report as a step
@@ -28,13 +28,17 @@ settings never reach the program. The same choices (per-axis on, speed
 and invert, dominant, zoom on push/pull or lift) live in Settings >
 Mouse instead, config ``spacemouse.axes`` and friends.
 
-Mapping (turntable camera — the app has no roll):
+Mapping (turntable camera, the app has no roll):
   - slide left/right  -> pan X
   - lift up/down      -> pan Y
-  - push/pull         -> zoom (push forward = zoom in)
+  - push/pull         -> zoom
   - tilt (pitch)      -> orbit elevation
   - twist (yaw)       -> orbit azimuth
   - roll              -> ignored
+By default the model follows the hand, as in CAD programs: slide right
+and it moves right, push away and it shrinks. Config
+``spacemouse.moves = "camera"`` turns every axis round so the hand
+steers the eye instead.
 Buttons run commands (config ``spacemouse.buttons``; defaults:
 0 = zoomextents, 1 = perspective). In a paper layout, slide pans the
 sheet and push/pull zooms it.
@@ -112,9 +116,49 @@ def navigation(held, cfg) -> dict:
     if cfg.get("spacemouse", "dominant", default=False):
         top = max(out, key=lambda k: abs(out[k]))
         out = {k: (val if k == top else 0.0) for k, val in out.items()}
+    camera = cfg.get("spacemouse", "moves", default="object") == "camera"
     return {k: val * settings[k]["speed"]
-            * (-1.0 if settings[k]["invert"] else 1.0)
+            * (-1.0 if settings[k]["invert"] != camera else 1.0)
             for k, val in out.items()}
+
+
+# The axes whose sign the move to object mode turned round; twist already
+# went the CAD way.
+_FLIPPED_FOR_OBJECT = ("pan_x", "pan_y", "zoom", "tilt")
+
+
+def upgrade_settings(section: dict):
+    """Carry settings from before object mode over unchanged in feel.
+
+    Back then the view followed the camera on every axis but twist, and
+    CAD users ticked invert on those four to get the model to follow the
+    hand. Whoever inverted anything keeps exactly the motion they had,
+    now with fewer ticks; whoever left it alone gets the new default."""
+    if "moves" in section:
+        return
+    section["moves"] = "object"
+    cfg = _Section(section)
+    old = {name: axis_settings(cfg, name) for name, _, _ in AXES}
+    if not any(a["invert"] for a in old.values()):
+        return
+    for name in _FLIPPED_FOR_OBJECT:
+        old[name]["invert"] = not old[name]["invert"]
+    section["axes"] = old
+    for key in set(_LEGACY_INVERT.values()):
+        section.pop(key, None)
+
+
+class _Section:
+    def __init__(self, section):
+        self.section = section
+
+    def get(self, _group, *keys, default=None):
+        node = self.section
+        for k in keys:
+            if not isinstance(node, dict) or k not in node:
+                return default
+            node = node[k]
+        return node
 
 
 # The device's own HID axes (X, Y, Z, Rx, Ry, Rz, as evdev and Raw Input
@@ -314,8 +358,10 @@ class SpaceMouseNavigator(QObject):
                 return "no SpaceMouse source: Raw Input is unavailable"
             return ("no SpaceMouse source — is spacenavd running? "
                     f"(looked for {SPNAV_SOCKET} and /dev/input)")
-        if self.source in ("Windows Raw Input", "3DconnexionClient"):
+        if self.source == "3DconnexionClient":
             return f"listening via {self.source} (experimental)"
+        if self.source == "Windows Raw Input":
+            return f"listening via {self.source}"
         return f"connected via {self.source}"
 
     def hid_report(self, report: bytes):
@@ -448,26 +494,25 @@ class SpaceMouseNavigator(QObject):
         if vp.space != "model":
             lv = vp.layout_view
             per_mm = _PAN_PX * k / max(lv.px_per_mm, 1e-6)
-            lv.pan[0] += nav["pan_x"] * per_mm
+            lv.pan[0] -= nav["pan_x"] * per_mm
             lv.pan[1] -= nav["pan_y"] * per_mm
             if nav["zoom"]:
-                lv.wheel(nav["zoom"] * _ZOOM_STEPS * k * 4,
+                lv.wheel(-nav["zoom"] * _ZOOM_STEPS * k * 4,
                          vp.width() / 2, vp.height() / 2)
             vp.update()
             return
 
         cam = vp.camera
-        # signs calibrated against real hardware (spacenavd, Universal
-        # Receiver): the mathematically 'obvious' convention was
-        # uniformly backwards in the hand
+        # the model follows the hand; signs checked on real hardware
+        # (spacenavd, and Windows Raw Input with a CAD user)
         if nav["pan_x"] or nav["pan_y"]:
-            cam.pan(-nav["pan_x"] * _PAN_PX * k,
-                    nav["pan_y"] * _PAN_PX * k, vp.height())
+            cam.pan(nav["pan_x"] * _PAN_PX * k,
+                    -nav["pan_y"] * _PAN_PX * k, vp.height())
         if nav["zoom"]:
-            cam.zoom(nav["zoom"] * _ZOOM_STEPS * k)
+            cam.zoom(-nav["zoom"] * _ZOOM_STEPS * k)
         if nav["tilt"] or nav["twist"]:
             cam.orbit(nav["twist"] * _ORBIT_PX * k,
-                      -nav["tilt"] * _ORBIT_PX * k)
+                      nav["tilt"] * _ORBIT_PX * k)
         vp.update()
 
     def _button(self, num):

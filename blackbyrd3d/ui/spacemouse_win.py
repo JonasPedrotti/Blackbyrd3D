@@ -6,8 +6,6 @@ of WM_INPUT as they reach whichever of its windows has the focus. This
 works with or without the 3Dconnexion driver installed; with it, the
 driver may also turn the puck into scrolling for programs it does not
 know, which its settings can switch off for Blackbyrd3D.
-
-Untested on real hardware so far.
 """
 
 from __future__ import annotations
