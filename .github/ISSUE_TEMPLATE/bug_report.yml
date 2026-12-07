@@ -45,9 +45,9 @@ body:
       description: Shown in Help → About, or `pip show blackbyrd3d`.
       options:
         # versions:start (kept up to date by .github/workflows/issue-form-versions.yml)
+        - "0.12.2"
         - "0.12.1"
         - "0.12.0"
-        - "0.11.0"
         # versions:end
     validations:
       required: true
