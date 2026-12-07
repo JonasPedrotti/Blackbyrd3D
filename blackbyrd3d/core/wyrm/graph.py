@@ -81,6 +81,20 @@ class Node:
         if not kept:
             self.params.pop("internal")
 
+    def wire_display(self, name: str):
+        """How the wires into input `name` are drawn: None as usual,
+        "faint" or "hidden"."""
+        return self.params.get("wire_display", {}).get(name)
+
+    def set_wire_display(self, name: str, mode):
+        shown = self.params.setdefault("wire_display", {})
+        if mode is None:
+            shown.pop(name, None)
+        else:
+            shown[name] = mode
+        if not shown:
+            self.params.pop("wire_display")
+
 
 @dataclass(frozen=True)
 class Wire:
@@ -289,6 +303,7 @@ class Graph:
             node = self.nodes[nid]
             self._show_extra(node, results)
             params = copy.deepcopy(node.params)
+            params.pop("wire_display", None)    # only how wires look
             if node.component.model_units:
                 params["units"] = _units(scene)
             source = (params, tuple(

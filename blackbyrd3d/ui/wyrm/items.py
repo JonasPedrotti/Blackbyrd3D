@@ -92,7 +92,7 @@ class PortItem(QGraphicsItem):
             self.update()
 
     def hint(self, modifiers=None):
-        """What lighting it up says: None, "add" or "remove"."""
+        """What lighting it up says: None, "add", "remove" or "move"."""
         if self._mode is not None:
             return self._mode
         if modifiers is None:
@@ -114,10 +114,23 @@ class PortItem(QGraphicsItem):
                                 PORT_RADIUS + 4)
         painter.setPen(QPen(colour if self._hover else QColor("#1b1c1f"),
                             1.5))
-        painter.setBrush(PORT_COLOURS.get(self.port.kind, WIRE))
+        free = PORT_COLOURS.get(self.port.kind, WIRE).darker(135)
+        painter.setBrush(QColor("white") if self.is_wired() else free)
         painter.drawEllipse(QPointF(0, 0), PORT_RADIUS, PORT_RADIUS)
         if hint is not None:
             self._paint_badge(painter, colour, hint)
+
+    def is_wired(self):
+        """Whether a wire runs into or out of this port, shown or not."""
+        scene = self.scene()
+        if scene is None:
+            return False
+        node_id, name = self.node_item.node.id, self.port.name
+        if self.is_output:
+            return any(w.source == node_id and w.output == name
+                       for w in scene.canvas.editor.graph.wires)
+        return any(w.target == node_id and w.input == name
+                   for w in scene.canvas.editor.graph.wires)
 
     def _paint_badge(self, painter, colour, hint):
         """A small + or - above the port, on the side away from its node."""
@@ -151,6 +164,8 @@ class WireItem(QGraphicsPathItem):
         self.wire = wire
         self.mode = None           # a dragged wire's "add" or "remove"
         self.carries = "item"      # item | list | tree, from the last solve
+        self.display = None        # None | faint | hidden, set on the input
+        self.ends = ()             # the components it runs between
         self.setZValue(-1)
         if wire is not None:
             self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable)
@@ -162,7 +177,9 @@ class WireItem(QGraphicsPathItem):
         self.setPath(path)
 
     def paint(self, painter, option, widget=None):
-        colour = ACCENT if self.isSelected() else WIRE
+        colour = QColor(ACCENT if self.isSelected() else WIRE)
+        if self.wire is not None and self.display is not None:
+            colour.setAlpha(70)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if self.wire is None:
             pen = QPen(HINT[self.mode] if self.mode is not None else colour,
