@@ -57,7 +57,9 @@ directly, on X11 and Wayland alike.
 
 On **Windows**, the device is read directly, with or without the
 3Dconnexion driver. If the view scrolls as well as moves, switch off the
-driver's mouse emulation for Blackbyrd3D in its settings.
+driver's mouse emulation for Blackbyrd3D in its settings. The driver's
+other settings (speed, invert, dominant) do not reach Blackbyrd3D; set
+them in *Settings → Mouse* instead.
 
 On **macOS**, install the 3Dconnexion driver (3DxWare); Blackbyrd3D reads
 the device through it.
@@ -68,7 +70,9 @@ your device moves the wrong way or not at all, please open an
 with the output of `spacemouse` > `Diag`.
 
 Slide to pan, push/pull to zoom, tilt/twist to orbit; buttons default to
-Fit and Perspective. Sensitivity and inversion live in *Settings → Mouse*;
+Fit and Perspective. Overall speed and, per axis, on/off, speed and
+invert live in *Settings → Mouse*, along with Dominant and whether
+push/pull or lift zooms;
 the `spacemouse` command shows status and a live axis readout (`Diag`).
 
 ## Configuration

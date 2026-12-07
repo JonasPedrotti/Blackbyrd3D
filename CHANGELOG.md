@@ -8,6 +8,9 @@
 - **Rhino blocks stay blocks.** Instances share their definition's
   geometry, so a block placed many times is converted, meshed and saved
   once. A file with shared blocks needs 0.12.2 or newer to open.
+- **SpaceMouse at a steady pace.** It no longer races off on Windows, and
+  Settings > Mouse sets each axis on its own (on, speed, invert), plus
+  Dominant and zoom on push/pull or lift.
 
 ## 0.12.1
 
