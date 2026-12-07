@@ -260,9 +260,9 @@ def _drawn_order(gl, view, **kw):
     seen = []
     cull = view._cull
 
-    def catch(mvp, objects):
+    def catch(mvp, objects, **kw):
         seen.append(list(objects))
-        return cull(mvp, objects)
+        return cull(mvp, objects, **kw)
     view._cull = catch
     _frame_draws(gl, view, **kw)
     return seen[0]
