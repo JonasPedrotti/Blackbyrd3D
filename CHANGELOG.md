@@ -10,6 +10,8 @@
   too steep to the angle typed, as ArtCAM's Add Draft does, keeping the
   foot or the top; it sits with `draftanalysis` in a new CAM toolbar
   category, hidden until you tick it on.
+- **Wyrm files look like Byrd files.** A .wyrm file's icon sits on the
+  same dark tile as a .byrd one instead of a see-through background.
 
 ## 0.13.1
 
