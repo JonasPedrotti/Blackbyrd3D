@@ -84,6 +84,17 @@ def bare_pixmap(px: int) -> QPixmap:
     return QPixmap.fromImage(render(svg, px))
 
 
+def tile_pixmap(px: int) -> QPixmap:
+    """Only the icon's tile, the dark rounded square, for a mark of another
+    kind to sit on as the logo does: the Wyrm file icon."""
+    svg = _svg_for(px)
+    head = svg[:svg.index("</defs>") + len("</defs>")]
+    tiles = re.findall(
+        r'<path d="[^"]*" style="fill:(?:url\(#_Linear1\)|#3a3b40)[^"]*"/>',
+        svg)
+    return QPixmap.fromImage(render(head + "".join(tiles) + "</svg>", px))
+
+
 def app_icon() -> QIcon:
     icon = QIcon()
     for px in (16, 24, 32, 48, 64, 128, 256):
