@@ -56,14 +56,14 @@ def _save(w, path):
     w.mark_saved()
 
 
-def _killed(w):
+def _killed(w, pid=999999):
     """As the Task Manager leaves it: the lock of a process that is gone,
     nothing closed, nothing cleaned."""
     lock = w.autosave.lock_path
     with open(lock, encoding="utf-8") as f:
         data = json.load(f)
-    data["pid"] = 999999
-    with open(os.path.join(os.path.dirname(lock), "session-999999.json"),
+    data["pid"] = pid
+    with open(os.path.join(os.path.dirname(lock), f"session-{pid}.json"),
               "w", encoding="utf-8") as f:
         json.dump(data, f)
     os.unlink(lock)
@@ -179,6 +179,27 @@ def test_closed_with_the_cross_it_is_offered_again(dirs, monkeypatch):
         b.offer_recovery()
         assert b.autosave.find_recoverable() == []
     finally:
+        _close(b)
+        _close(a)
+
+
+def test_discard_is_not_asked_again_for_an_older_session(dirs, monkeypatch):
+    a = _window()
+    _box(a)
+    _killed(a, pid=999998)
+    b = _window()
+    _box(b, x=20)
+    _killed(b, pid=999999)
+    c = _window()
+    try:
+        asked = _answer(monkeypatch, recovery_prompt.DISCARD)
+        c.offer_recovery()
+        assert len(asked) == 1
+        assert c.autosave.find_recoverable() == []
+        c.offer_recovery()
+        assert len(asked) == 1
+    finally:
+        _close(c)
         _close(b)
         _close(a)
 

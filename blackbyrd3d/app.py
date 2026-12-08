@@ -3314,6 +3314,9 @@ class MainWindow(QMainWindow):
         candidates = self.autosave.find_recoverable()
         if not candidates:
             return
+        # Only the newest is offered; the rest are older states, which
+        # Discard throws out with it so they do not come up one by one.
+        self._left_behind = candidates
         entry = candidates[0]
         from .core import recovery
         journal = entry.get("journal")
@@ -3355,7 +3358,7 @@ class MainWindow(QMainWindow):
             f"{plan.commands} change(s) to {name} made since {since} can "
             f"be restored, the last one {last}.")
         if answer == recovery_prompt.DISCARD:
-            self.autosave.discard(entry)
+            self._discard_left_behind(entry)
         if answer != recovery_prompt.RESTORE:
             return
         try:
@@ -3404,10 +3407,15 @@ class MainWindow(QMainWindow):
             f" from {self._clock(os.path.getmtime(entry['autosave']))} "
             "holds changes made after it was last saved.")
         if answer == recovery_prompt.DISCARD:
-            self.autosave.discard(entry)
+            self._discard_left_behind(entry)
         if answer != recovery_prompt.RESTORE:
             return
         self._restore_autosave(entry)
+
+    def _discard_left_behind(self, entry: dict):
+        for other in getattr(self, "_left_behind", None) or [entry]:
+            self.autosave.discard(other)
+        self._left_behind = []
 
     def _restore_autosave(self, entry: dict):
         try:
