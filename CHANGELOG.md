@@ -12,6 +12,8 @@
   category, hidden until you tick it on.
 - **Wyrm files look like Byrd files.** A .wyrm file's icon sits on the
   same dark tile as a .byrd one instead of a see-through background.
+- **Discard sticks.** Discarding unsaved work at startup also drops older
+  sessions left behind, so the prompt does not come back for each one.
 
 ## 0.13.1
 
