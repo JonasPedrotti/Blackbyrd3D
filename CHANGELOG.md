@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Parts and whole objects together.** Shift picking a whole object keeps
+  the faces, edges and corners held on other objects, and the gumball moves,
+  turns and scales both at once.
+
 ## 0.13.2
 
 - **SpaceMouse follows the 3Dconnexion app.** On Windows Blackbyrd3D now
