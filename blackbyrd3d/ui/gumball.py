@@ -1156,13 +1156,14 @@ class Gumball:
                 d["axes"]
         tf = self._tf_target() if d is None else None
         if tf is not None:                   # held parts: a whole gumball
-            return self._aligned(tf[1])
+            return self._aligned(self._with_riders(tf[1], tf[0]))
         if self.drag is None:
             cv = self._cv_target()
             if cv is not None:               # a held control point comes first
                 cp = self._plane()
-                return cv[1], (np.asarray(cp.xdir), np.asarray(cp.ydir),
-                               np.asarray(cp.normal))
+                return self._with_riders(cv[1], cv[0]), (
+                    np.asarray(cp.xdir), np.asarray(cp.ydir),
+                    np.asarray(cp.normal))
             pp = self._pushpull_target()
             if pp is not None:               # a held face: its own frame,
                 _, _, centroid, basis, _ = pp   # unless told otherwise
@@ -1184,7 +1185,8 @@ class Gumball:
         seg = (self._segment_target() if self.drag is None
                else self.drag.get("segments"))
         if seg is not None and self.drag is None:
-            anchor = seg[1]                  # a held curve segment: on it
+            # a held curve segment: on it
+            anchor = self._with_riders(seg[1], list(seg[0]) + list(seg[2]))
         elif seg is not None:
             anchor = self.drag["anchor"]
         else:
@@ -1990,6 +1992,9 @@ class Gumball:
                     self._set_pivot(pivot)
                 objs = new_objs
             originals = {o.id: o.shape for o in objs}
+        riders = ({o.id: o.shape for o in self._riders(originals)}
+                  if tf is not None or cv is not None or seg is not None
+                  else {})
         whole = (tf is None and cv is None and seg is None and pp is None
                  and parts is None and mf is None and ex is None
                  and ft is None)
@@ -2023,6 +2028,7 @@ class Gumball:
             "tf": ({k: tuple(list(x) for x in v) for k, v in tf[0].items()}
                    if tf is not None else None),
             "tf_copy": tf is not None and _alt_held(modifiers),
+            "riders": riders, "rider_live": None,
             "tf_draft": tf_draft, "tf_matrix": None, "tf_moved": None,
             "center_normal": center_normal,
             "ref": ref, "last_label": "", "offset": np.zeros(3),
@@ -2055,7 +2061,8 @@ class Gumball:
                           if tuple(np.round(p, 6)) not in moving]
             except (g.GeometryError, IndexError):
                 continue
-        return set(d["originals"]), extra, self._carried_meshes()
+        return (set(d["originals"]) | set(d.get("riders") or ()), extra,
+                self._carried_meshes())
 
     def _carried_meshes(self) -> list:
         """The meshes of what a whole-object move carries, as they stood
@@ -2458,10 +2465,13 @@ class Gumball:
         `whole`."""
         if self.drag.get("tf") is not None:
             self._apply_tf(whole)
+            self._carry_riders(whole)
         elif self.drag.get("cvs"):
             self._apply_cvs(at)
+            self._carry_riders(whole)
         elif self.drag.get("segments") is not None:
             self._apply_segments(at)
+            self._carry_riders(whole)
         elif self.drag.get("whole"):
             self._preview(whole)
         else:
@@ -2478,6 +2488,57 @@ class Gumball:
         self.vp.selection.live_preview = {oid: matrix
                                           for oid in d["originals"]}
         self._repaint_panes()
+
+    def _riders(self, held_ids):
+        """Whole objects picked alongside held parts, which a parts drag
+        carries along as a whole."""
+        return [o for o in self.vp.selection.objects() if o.id not in held_ids]
+
+    def _with_riders(self, at, held_ids):
+        """`at`, the middle of the held parts, widened to the middle of
+        everything picked when whole objects are picked as well."""
+        riders = self._riders(held_ids)
+        if not riders:
+            return at
+        at = np.asarray(at, float)
+        boxes = np.array([o.bbox() for o in riders], float)
+        low = np.minimum(boxes[:, 0].min(axis=0), at)
+        high = np.maximum(boxes[:, 1].max(axis=0), at)
+        return (low + high) / 2
+
+    def _carry_riders(self, whole):
+        """Show the whole objects riding along with held parts where
+        `whole` puts them; they are changed when the drag ends."""
+        d = self.drag
+        if not d.get("riders"):
+            return
+        matrix = np.eye(4)
+        matrix[:3] = g.affine_of(whole, tuple(d["anchor"]))
+        d["rider_live"] = (whole, matrix)
+        self.vp.selection.live_preview = {oid: matrix for oid in d["riders"]}
+        self._repaint_panes()
+
+    def _land_riders(self, d, apply: bool):
+        """Give the riding objects the transform they were shown with, as
+        copies of their own for an Alt drag."""
+        live = d.get("rider_live") if d is not None else None
+        if live is None:
+            return
+        d["rider_live"] = None
+        if not apply or np.allclose(live[1], np.eye(4), atol=1e-12):
+            return
+        vp, regroup = self.vp, {}
+        for oid, original in d["riders"].items():
+            obj = vp.scene.get(oid)
+            if obj is None:
+                continue
+            try:
+                shape = live[0](original)
+            except g.GeometryError:
+                continue
+            if d.get("tf_copy"):
+                oid = self._copy_of(obj, regroup).id
+            vp.scene.replace_shape(oid, shape)
 
     def _commit_preview(self, d, apply: bool):
         """Drop the preview, and with `apply` make the change it showed."""
@@ -2911,6 +2972,7 @@ class Gumball:
             float(np.linalg.norm(d["offset"])) > 1e-9
             or abs(float(d.get("turned", 0.0))) > 1e-9
             or bool(d.get("reshaped")))
+        self._land_riders(d, apply=True)
         if d is not None and d.get("tf") is not None:
             self._clear_tf_ghost()
             if changed:

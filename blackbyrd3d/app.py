@@ -2143,11 +2143,12 @@ class MainWindow(QMainWindow):
         if additive:
             if self.selection.is_selected(obj_id):
                 self.selection.set([i for i in self.selection.ids
-                                    if i not in ids])
+                                    if i not in ids], keep_subobjects=True)
             else:
                 self.selection.set(self.selection.ids
                                    + [i for i in ids
-                                      if i not in self.selection.ids])
+                                      if i not in self.selection.ids],
+                                   keep_subobjects=True)
         else:
             self.selection.set(ids)
 
@@ -2199,11 +2200,11 @@ class MainWindow(QMainWindow):
         ids = self.scene.expand_group_ids(ids)
         if modifiers & Qt.KeyboardModifier.ControlModifier:
             remaining = [i for i in self.selection.ids if i not in ids]
-            self.selection.set(remaining)
+            self.selection.set(remaining, keep_subobjects=True)
         elif modifiers & Qt.KeyboardModifier.ShiftModifier:
             merged = self.selection.ids + [i for i in ids
                                            if i not in self.selection.ids]
-            self.selection.set(merged)
+            self.selection.set(merged, keep_subobjects=True)
         else:
             self.selection.set(ids)
 
