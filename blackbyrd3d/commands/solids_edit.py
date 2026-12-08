@@ -669,9 +669,9 @@ def cmd_draftangle(ctx):
     does: every side standing steeper than the angle to the CPlane's Z
     leans to exactly that angle, holes widen the same way, so the part
     comes out of a mould. DraftAngle is set while selecting, a number
-    typed there sets it, and Enter drafts at once. Neutral sets where the
-    sides keep their size: Bottom makes the top smaller, Top makes the foot
-    bigger. With solids selected beforehand the angle is asked instead.
+    typed there sets it, and Enter drafts at once. Neutral sets where each
+    side keeps its size: Bottom keeps its foot, so a boss keeps the outline
+    it stands on, Top keeps its top edge and widens the foot. With solids selected beforehand the angle is asked instead.
     Faces the kernel cannot lean, such as a sphere's, stay as they were."""
     from .base import NumberReq
     preselected = any(o.kind == "solid" for o in ctx.selection.objects())

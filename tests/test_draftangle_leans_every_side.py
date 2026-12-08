@@ -6,7 +6,7 @@ decides whether the foot or the top keeps its size."""
 import math
 
 import pytest
-from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder, \
     BRepPrimAPI_MakeSphere
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
@@ -112,6 +112,27 @@ def test_a_hole_widens_upwards():
     assert hole[1][0] - hole[0][0] == pytest.approx(2 * radius, abs=1e-2)
     assert outer[0][0] == pytest.approx(19.0 * math.tan(math.radians(5)),
                                         abs=1e-3)
+
+
+def _plate_with_boss():
+    boss = BRepPrimAPI_MakeBox(gp_Pnt(10, 10, 10), 20, 20, 15).Shape()
+    return g.unwrap_compound(BRepAlgoAPI_Fuse(_box(40, 10), boss).Shape())
+
+
+def test_a_boss_keeps_the_outline_it_stands_on():
+    obj, _ctx = _run(_plate_with_boss(), 5)
+    (lo, hi), = _section(obj.shape, 10.001)
+    assert lo[0] == pytest.approx(10, abs=1e-2)
+    assert hi[0] == pytest.approx(30, abs=1e-2)
+
+
+def test_with_neutral_top_a_boss_keeps_its_top_edge():
+    obj, _ctx = _run(_plate_with_boss(), 5, neutral="Top")
+    (lo, hi), = _section(obj.shape, 24.999)
+    assert lo[0] == pytest.approx(10, abs=1e-2)
+    grow = 15 * math.tan(math.radians(5))
+    (lo, hi), = _section(obj.shape, 10.001)
+    assert lo[0] == pytest.approx(10 - grow, abs=1e-2)
 
 
 def test_a_round_part_becomes_a_frustum():

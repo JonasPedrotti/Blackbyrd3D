@@ -936,11 +936,11 @@ def draft_solid(shape, pull: Point, angle_deg: float,
                 neutral: str = "Bottom") -> tuple:
     """Every side of a solid that stands steeper than `angle_deg` to the
     pull direction leant to exactly that angle in one go, so the whole part
-    comes out of a mould along `pull`. The neutral plane, where the sides
-    keep their size, runs through the solid's lowest point along the pull
-    ("Bottom": the top gets smaller) or its highest ("Top": the foot gets
-    bigger). Faces the kernel cannot lean, and undercuts, stay as they
-    were.
+    comes out of a mould along `pull`. Each side keeps its own foot
+    ("Bottom": it gets smaller towards its top) or its own top edge ("Top":
+    it gets bigger towards its foot), so a boss standing on a plate keeps
+    the outline it meets the plate with. Faces the kernel cannot lean stay
+    as they were.
 
     Returns (result, faces drafted, faces left as they were)."""
     from OCP.BRepCheck import BRepCheck_Analyzer
@@ -956,9 +956,6 @@ def draft_solid(shape, pull: Point, angle_deg: float,
     pull = tuple(float(v) / size for v in pull)
     angle = math.radians(float(angle_deg))
     want = math.sin(angle)
-    lo, hi = _span_along(shape, pull)
-    level = lo if neutral == "Bottom" else hi
-    plane = gp_Pln(_pnt(tuple(level * u for u in pull)), _dir(pull))
     steep = []
     for face in faces_of(shape):
         leans = _leans(face, pull)
@@ -972,6 +969,9 @@ def draft_solid(shape, pull: Point, angle_deg: float,
         if any(face.IsSame(f) for f in drafted):
             continue
         try:
+            lo, hi = _span_along(face, pull)
+            level = lo if neutral == "Bottom" else hi
+            plane = gp_Pln(_pnt(tuple(level * u for u in pull)), _dir(pull))
             da.Add(face, _dir(pull), angle, plane)
             ok = da.AddDone()
         except Exception:                    # noqa: BLE001
