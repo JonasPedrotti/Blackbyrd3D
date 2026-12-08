@@ -51,25 +51,21 @@ def _drag(vp, handle, to):
     return snap
 
 
-@pytest.mark.parametrize("handle", [("center", 0), ("move", 0)])
-def test_an_end_behind_the_dragged_box_does_not_snap(pane, handle):
+def test_an_end_behind_the_dragged_box_does_not_snap(pane):
     pane.scene.add(g.make_line((20, 10, 0), (20, 10, 30)))
-    assert _drag(pane, handle, (20, 10, 0)) is None
+    assert _drag(pane, ("center", 0), (20, 10, 0)) is None
 
 
-@pytest.mark.parametrize("handle", [("center", 0), ("move", 0)])
-def test_an_end_in_front_of_the_dragged_box_snaps(pane, handle):
+def test_an_end_in_front_of_the_dragged_box_snaps(pane):
     pane.scene.add(g.make_line((20, -20, 0), (20, -20, 30)))
-    hit = _drag(pane, handle, (20, -20, 0))
+    hit = _drag(pane, ("center", 0), (20, -20, 0))
     assert hit[1] == "end"
     assert hit[0] == pytest.approx((20, -20, 0))
 
 
-def test_an_end_beside_the_dragged_box_snaps(pane):
-    pane.scene.add(g.make_line((20, 10, 10), (20, 10, 30)))
-    hit = _drag(pane, ("move", 0), (20, 10, 10))
-    assert hit[1] == "end"
-    assert hit[0] == pytest.approx((20, 10, 10))
+def test_an_axis_drag_does_not_snap_to_an_end(pane):
+    pane.scene.add(g.make_line((20, -20, 0), (20, -20, 30)))
+    assert _drag(pane, ("move", 0), (20, -20, 0)) is None
 
 
 def test_in_wireframe_the_dragged_box_hides_nothing(pane):

@@ -341,23 +341,21 @@ def test_move_snaps_a_held_corner_onto_another(env):
     assert np.allclose(snap[0], (10, 10, 0))
 
 
-def test_the_gumball_snaps_a_dragged_triangle_to_a_corner(pane):
+def test_an_axis_drag_does_not_snap_a_dragged_triangle_to_a_corner(pane):
     vp, obj = pane
     _click(vp, *_screen(vp, (2.5, 7.5, 0)), PART)  # the second triangle
     gb = vp.gumball
     anchor, axes = gb.anchor_and_axes()
     at = anchor + axes[0] * (SHAFT0 + CONE1) / 2 * gb._size_world(anchor)
     assert gb.begin_drag(("move", 0), *_screen(vp, at), NONE)
-    # drag along X to just short of the far corner's X, 10: it snaps there
+    # just short of the far corner's X, 10: it stays with the cursor
     gb.drag_to(*_screen(vp, (10.3, 5, 8)), NONE)
-    assert vp._active_snap is not None
-    assert np.allclose(vp._active_snap[0], (10, 5, 8))
-    gb.end_drag()
     assert vp._active_snap is None
+    gb.end_drag()
     xs = sorted({round(float(p[0]), 6)
                  for p in vp.scene.get(obj.id).shape.points()})
-    # its centre moved along X onto 10: by 10 - 10/3
-    assert any(abs(x - (10 + 10 - 10 / 3)) < 1e-6 for x in xs)
+    assert any(abs(x - (10 + 10.3 - at[0])) < 1e-3 for x in xs)
+    assert not any(abs(x - (10 + 10 - 10 / 3)) < 1e-3 for x in xs)
 
 
 def test_a_dragged_corner_does_not_snap_to_itself(pane):
