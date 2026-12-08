@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **SpaceMouse follows the 3Dconnexion app.** On Windows Blackbyrd3D now
+  talks to the 3Dconnexion driver like CAD programs do, so speed,
+  directions and buttons set there for it apply; Settings > Mouse keeps
+  only the on/off switch then.
+
 ## 0.13.1
 
 - **Pictures at their map position.** An image with a world file beside

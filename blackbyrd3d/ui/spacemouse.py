@@ -10,23 +10,26 @@ One source per platform, no third-party dependencies:
    from ``/dev/input/eventN`` (found via ``/proc/bus/input/devices``)
    using only the stdlib. Needs read access to the device node (usually
    the ``input`` group).
-3. **Raw Input** on Windows (spacemouse_win): the device's HID reports,
-   with or without the 3Dconnexion driver.
+3. **3Dconnexion driver** on Windows (spacemouse_win): its SiApp
+   library, as CAD programs use it; **Raw Input**, the device's HID
+   reports, where the driver is not installed.
 4. **3DconnexionClient** on macOS (spacemouse_mac): the driver's own
    framework, which holds the device there.
 
-Windows is tried on real hardware, macOS not yet; both go through the
-same HID mapping as evdev (`hid_motion`).
+Raw Input is tried on real hardware, SiApp and macOS not yet; Raw Input
+and macOS go through the same HID mapping as evdev (`hid_motion`).
 
 Every source only reports where the puck is; a timer moves the camera
 from that, scaled by the time passed. Applying each report as a step
 made the speed hang on the report rate, and Windows hands over every
 HID report where evdev drops repeats, so the view raced off there.
 
-Raw Input and evdev bypass the 3Dconnexion driver, so its per-app
-settings never reach the program. The same choices (per-axis on, speed
-and invert, dominant, zoom on push/pull or lift) live in Settings >
-Mouse instead, config ``spacemouse.axes`` and friends.
+Through the driver (SiApp, 3DconnexionClient) its per-program settings
+apply, set in the 3Dconnexion app like those of every other program.
+Raw Input, spacenavd and evdev have no such settings, so the same
+choices (sensitivity, per-axis on, speed and invert, dominant, zoom on
+push/pull or lift) live in Settings > Mouse for them, config
+``spacemouse.axes`` and friends.
 
 Mapping (turntable camera, the app has no roll):
   - slide left/right  -> pan X
@@ -103,20 +106,28 @@ def _shape(v: float) -> float:
     return a if v > 0 else -a
 
 
-def navigation(held, cfg) -> dict:
+_DRIVER_AXIS = {"on": True, "speed": 1.0, "invert": False}
+
+
+def navigation(held, cfg, driver: bool = False) -> dict:
     """What the held deflection asks of the view, per axis, in -1..1
     times the axis's speed: deadzone, curve, zoom axis, dominant, on and
-    invert applied."""
+    invert applied. With the driver those, and camera mode, are its
+    business: the model follows the hand as in CAD, and the driver's
+    invert turns any axis round."""
     v = [x / _FULL for x in held]
-    if cfg.get("spacemouse", "zoom_axis", default="push") == "lift":
+    if not driver and cfg.get("spacemouse", "zoom_axis",
+                              default="push") == "lift":
         v[1], v[2] = v[2], v[1]
-    settings = {name: axis_settings(cfg, name) for name, _, _ in AXES}
+    settings = {name: (_DRIVER_AXIS if driver else axis_settings(cfg, name))
+                for name, _, _ in AXES}
     out = {name: (_shape(v[i]) if settings[name]["on"] else 0.0)
            for name, i, _ in AXES}
-    if cfg.get("spacemouse", "dominant", default=False):
+    if not driver and cfg.get("spacemouse", "dominant", default=False):
         top = max(out, key=lambda k: abs(out[k]))
         out = {k: (val if k == top else 0.0) for k, val in out.items()}
-    camera = cfg.get("spacemouse", "moves", default="object") == "camera"
+    camera = not driver and cfg.get("spacemouse", "moves",
+                                    default="object") == "camera"
     return {k: val * settings[k]["speed"]
             * (-1.0 if settings[k]["invert"] != camera else 1.0)
             for k, val in out.items()}
@@ -178,6 +189,16 @@ def hid_motion(axes) -> list[float]:
             motion[_HID_ORDER[code]] += (value * _HID_SIGN[code]
                                          * _HID_SCALE)
     return motion
+
+
+# The driver's SiApp axes (X right, Y up, Z toward the user, rotations
+# about those) into the navigator's order and signs.
+_SI_SIGN = (1, 1, -1, 1, 1, -1)
+
+
+def si_motion(axes) -> list[float]:
+    """The six SiApp axis values in the navigator's order."""
+    return [v * s * _HID_SCALE for v, s in zip(axes, _SI_SIGN)]
 
 
 def button_changes(old: int, new: int) -> list[tuple[int, bool]]:
@@ -254,6 +275,10 @@ def _dial_spacenavd(path: str):
         return None
 
 
+# sources whose driver applies its own per-program settings
+DRIVER_SOURCES = ("3Dconnexion driver", "3DconnexionClient")
+
+
 class SpaceMouseNavigator(QObject):
     """Owns the event source and drives the active viewport's camera."""
 
@@ -289,8 +314,13 @@ class SpaceMouseNavigator(QObject):
             return
         if sys.platform == "win32":
             from . import spacemouse_win
-            if spacemouse_win.listen(self):
-                self.source = "Windows Raw Input"
+            try:
+                hwnd = int(self.window.winId())
+            except (AttributeError, TypeError):
+                hwnd = None
+            source = spacemouse_win.listen(self, hwnd)
+            if source:
+                self.source = source
                 self._retry.stop()
             return
         if sys.platform == "darwin":
@@ -349,6 +379,11 @@ class SpaceMouseNavigator(QObject):
                                          QSocketNotifier.Type.Read, self)
         self._notifier.activated.connect(self._read)
 
+    @property
+    def driver(self) -> bool:
+        """True when the 3Dconnexion driver's own settings apply."""
+        return self.source in DRIVER_SOURCES
+
     def status(self) -> str:
         if self.source is None:
             if sys.platform == "darwin":
@@ -358,8 +393,8 @@ class SpaceMouseNavigator(QObject):
                 return "no SpaceMouse source: Raw Input is unavailable"
             return ("no SpaceMouse source — is spacenavd running? "
                     f"(looked for {SPNAV_SOCKET} and /dev/input)")
-        if self.source == "3DconnexionClient":
-            return f"listening via {self.source} (experimental)"
+        if self.source in DRIVER_SOURCES:
+            return "connected through the 3Dconnexion driver"
         if self.source == "Windows Raw Input":
             return f"listening via {self.source}"
         return f"connected via {self.source}"
@@ -452,7 +487,7 @@ class SpaceMouseNavigator(QObject):
         self._held_at = time.monotonic()
         if time.time() < self.diag_until:
             self._diag()
-        if any(navigation(self.held, self.cfg).values()):
+        if any(navigation(self.held, self.cfg, self.driver).values()):
             if not self._tick_timer.isActive():
                 self._last_tick = time.monotonic()
                 self._tick_timer.start()
@@ -485,10 +520,11 @@ class SpaceMouseNavigator(QObject):
 
     def move(self, dt: float):
         """Move the active view by the held deflection over dt seconds."""
-        nav = navigation(self.held, self.cfg)
+        nav = navigation(self.held, self.cfg, self.driver)
         if not any(nav.values()):
             return
-        sens = float(self.cfg.get("spacemouse", "sensitivity", default=1.0))
+        sens = 1.0 if self.driver else float(
+            self.cfg.get("spacemouse", "sensitivity", default=1.0))
         k = sens * dt
         vp = self.window.active_viewport
         if vp.space != "model":
@@ -519,6 +555,6 @@ class SpaceMouseNavigator(QObject):
         cmds = self.cfg.get("spacemouse", "buttons",
                             default={"0": "zoomextents",
                                      "1": "perspective"}) or {}
-        cmd = cmds.get(str(num))
+        cmd = num if isinstance(num, str) else cmds.get(str(num))
         if cmd and not self.window.processor.busy:
             self.window.run_command(cmd)
