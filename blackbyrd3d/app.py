@@ -69,6 +69,9 @@ def clamp_panel_width(width, window_width):
 
 
 APP_TITLE = "Blackbyrd3D"
+# Tool strip categories that start hidden even in a settings file saved
+# before they existed; ticking one on is kept under toolbar.shown.
+_HIDDEN_UNTIL_SHOWN = frozenset({"cam"})
 
 
 
@@ -1279,10 +1282,14 @@ class MainWindow(QMainWindow):
                                          ("Radius dimension", "dimradius")),
                                         ("Angle dimension", "dimangle"),
                                         ("Level mark", "level")]),
+            ("cam", "CAM", [("Draft angle", "draftangle"),
+                            ("Draft analysis", "draftanalysis")]),
         ]
         self._tool_categories = [(key, title) for key, title, _ in categories]
         self._tool_category_icons = [tools[0][1] for _, _, tools in categories]
         hidden = set(self.cfg.get("toolbar", "hidden", default=[]) or [])
+        shown = set(self.cfg.get("toolbar", "shown", default=[]) or [])
+        hidden |= _HIDDEN_UNTIL_SHOWN - shown
         # One widget rather than thirty-two actions: a toolbar hides the
         # actions it has no room for behind a chevron, where the palette
         # sizes the tools to the height it has and keeps them all in sight.
@@ -1309,7 +1316,11 @@ class MainWindow(QMainWindow):
         self._tool_strip.set_group_hidden(index, not shown)
         hidden = [k for i, (k, _) in enumerate(self._tool_categories)
                   if self._tool_strip.widget().group_hidden(i)]
-        self.cfg.set("toolbar", "hidden", hidden)
+        self.cfg.set("toolbar", "hidden",
+                     [k for k in hidden if k not in _HIDDEN_UNTIL_SHOWN])
+        self.cfg.set("toolbar", "shown",
+                     [k for k, _ in self._tool_categories
+                      if k in _HIDDEN_UNTIL_SHOWN and k not in hidden])
 
     def _show_toolbar_categories(self, at=None):
         from .ui.toolbar_categories import ToolbarCategories

@@ -1157,6 +1157,38 @@ def _level(p):
     p.drawLine(QPointF(11, 1.5), QPointF(11, 20.5))
 
 
+def _walls(p, outline, walls):
+    """A part seen from the side, its walls drawn thick in their colours."""
+    p.fillPath(outline, _FILL)
+    p.drawPath(outline)
+    for (a, b), color in walls:
+        p.save()
+        pen = QPen(p.pen())
+        pen.setColor(color)
+        pen.setWidthF(2.4)
+        p.setPen(pen)
+        p.drawLine(QPointF(*a), QPointF(*b))
+        p.restore()
+
+
+def _draftangle(p):
+    outline = QPainterPath(QPointF(2.5, 19))
+    for c in ((7.5, 5), (14.5, 5), (19.5, 19)):
+        outline.lineTo(*c)
+    outline.closeSubpath()
+    _walls(p, outline, ((((2.5, 19), (7.5, 5)), _ACCENT),
+                        (((19.5, 19), (14.5, 5)), _ACCENT)))
+
+
+def _draftanalysis(p):
+    outline = QPainterPath(QPointF(2.5, 19))
+    for c in ((7.5, 5), (19.5, 5), (14.5, 19)):
+        outline.lineTo(*c)
+    outline.closeSubpath()
+    _walls(p, outline, ((((2.5, 19), (7.5, 5)), QColor("#6cc36c")),
+                        (((14.5, 19), (19.5, 5)), QColor("#e0605a"))))
+
+
 _DRAWERS = {
     "point": _point, "points": _point, "line": _line, "polyline": _polyline, "curve": _curve, "circle": _circle, "ellipse": _ellipse,
     "arc": _arc, "rectangle": _rect, "text": _text, "extrude": _extrude, "revolve": _revolve,
@@ -1190,6 +1222,7 @@ _DRAWERS = {
     "corners": _curve_corners, "meshedges": _mesh_edges,
     "group": _group, "ungroup": _ungroup,
     "custompreview": _custom_preview,
+    "draftangle": _draftangle, "draftanalysis": _draftanalysis,
 }
 
 
