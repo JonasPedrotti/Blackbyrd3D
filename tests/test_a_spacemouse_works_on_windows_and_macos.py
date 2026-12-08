@@ -169,3 +169,126 @@ def test_the_driver_s_message_reaches_the_navigator():
 
 def test_the_process_name_is_a_pascal_string():
     assert mac.pascal_name("python3") == b"\x07python3"
+
+
+# -- the 3Dconnexion driver's SiApp events on Windows --------------------------
+
+def _si_event(kind, axes=(0,) * 6, current=0, key=0):
+    event = bytearray(win._SI_EVENT_SIZE)
+    struct.pack_into("<i", event, 0, kind)
+    if kind in (win.SI_BUTTON_PRESS_EVENT, win.SI_BUTTON_RELEASE_EVENT):
+        struct.pack_into("<I", event, win._SI_KEY_AT, key)
+    else:
+        struct.pack_into("<I", event, win._SI_CURRENT_AT, current)
+        struct.pack_into("<6i", event, win._SI_AXES_AT, *axes)
+    return bytes(event)
+
+
+def _si_axes(values):
+    """The HID axes as the driver hands them over: X right, Y up, Z
+    toward the user, the rotations about those."""
+    x, y, z, rx, ry, rz = values
+    return (x, -z, y, rx, -rz, ry)
+
+
+def test_a_driver_motion_moves_as_evdev_does():
+    motion, buttons = win.SiEvents().read(
+        _si_event(win.SI_MOTION_EVENT, _si_axes(AXES)))
+    assert motion == pytest.approx(_evdev_motion(AXES))
+    assert buttons == []
+
+
+def test_the_driver_s_zero_event_lets_the_view_rest():
+    motion, _ = win.SiEvents().read(_si_event(win.SI_ZERO_EVENT))
+    assert motion == [0.0] * 6
+
+
+def test_driver_buttons_count_from_one():
+    events = win.SiEvents()
+    _, buttons = events.read(_si_event(win.SI_BUTTON_EVENT, current=0b10))
+    assert buttons == [(0, True)]
+    _, buttons = events.read(_si_event(win.SI_BUTTON_EVENT, current=0))
+    assert buttons == [(0, False)]
+
+
+def test_a_driver_function_runs_its_command_once():
+    events = win.SiEvents()
+    _, buttons = events.read(_si_event(win.SI_BUTTON_PRESS_EVENT, key=2))
+    assert buttons == [("zoomextents", True)]
+    _, buttons = events.read(_si_event(win.SI_BUTTON_EVENT, current=0b10))
+    assert buttons == [], "the same press as a bitmask runs nothing more"
+    _, buttons = events.read(_si_event(win.SI_BUTTON_PRESS_EVENT, key=14))
+    assert buttons == [(1, True)], "Button 2 is spacemouse.buttons 1"
+
+
+class _SiLib:
+    def __init__(self, event):
+        self.event = event
+        self.asked = 0
+
+    def SiGetEventWinInit(self, *_):
+        pass
+
+    def SiGetEvent(self, _handle, _flags, _get, out):
+        self.asked += 1
+        if self.event is None:
+            return 1
+        ctypes.memmove(out, self.event, len(self.event))
+        return win.SI_IS_EVENT
+
+
+def _send(filt, hwnd, message=0xC123, time=1):
+    msg = win.MSG(hwnd, message, 0, 0, time)
+    return filt.nativeEventFilter(b"windows_generic_MSG",
+                                  ctypes.addressof(msg))
+
+
+def test_a_driver_event_reaches_the_navigator_once():
+    lib = _SiLib(_si_event(win.SI_MOTION_EVENT, _si_axes(AXES)))
+    filt = win._SiAppFilter(lib, 1, 0x500)
+    nav = _Navigator()
+    filt.listeners.add(nav)
+    assert _send(filt, 0x500) == (False, 0)
+    _send(filt, 0x500)                  # Qt hands the same message on twice
+    assert len(nav.applied) == 1
+    assert nav.applied[0][0] == pytest.approx(_evdev_motion(AXES))
+    _send(filt, 0x501)
+    assert lib.asked == 1, "only the main window's messages are asked about"
+
+
+def test_a_message_that_is_not_the_driver_s_moves_nothing():
+    filt = win._SiAppFilter(_SiLib(None), 1, 0x500)
+    nav = _Navigator()
+    filt.listeners.add(nav)
+    _send(filt, 0x500, message=0x000F)
+    assert nav.applied == []
+
+
+def test_without_the_driver_raw_input_takes_over(monkeypatch):
+    monkeypatch.setattr(win, "_filter", None)
+    monkeypatch.setattr(win, "_load_siapp", lambda: None)
+    monkeypatch.setattr(win, "_register_raw_input", lambda: True)
+    installed = []
+    monkeypatch.setattr(win, "QCoreApplication", type(
+        "App", (), {"instance": staticmethod(lambda: type(
+            "I", (), {"installNativeEventFilter":
+                      staticmethod(installed.append)})())}))
+    assert win.listen(_Navigator(), 0x500) == win.RAW_INPUT
+    assert isinstance(installed[0], win._RawInputFilter)
+
+
+def test_the_driver_s_settings_replace_the_program_s():
+    class Cfg:
+        values = {("spacemouse", "dominant"): True,
+                  ("spacemouse", "zoom_axis"): "lift",
+                  ("spacemouse", "axes", "pan_x"): {"on": False}}
+
+        def get(self, *keys, default=None):
+            return self.values.get(keys, default)
+
+    held = [sm._FULL, 0, sm._FULL / 2, 0, 0, 0]
+    own = sm.navigation(held, Cfg())
+    assert own["pan_x"] == 0.0
+    driven = sm.navigation(held, Cfg(), driver=True)
+    assert driven["pan_x"] == pytest.approx(1.0)
+    assert driven["zoom"] != 0.0, "no dominant, no lift swap with the driver"

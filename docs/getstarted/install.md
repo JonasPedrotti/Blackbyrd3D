@@ -55,16 +55,14 @@ On **Linux**, 3Dconnexion devices work out of the box when
 (`sudo apt install spacenavd`). Blackbyrd3D speaks the daemon's socket
 directly, on X11 and Wayland alike.
 
-On **Windows**, the device is read directly, with or without the
-3Dconnexion driver. If the view scrolls as well as moves, switch off the
-driver's mouse emulation for Blackbyrd3D in its settings. The driver's
-other settings (speed, invert, dominant) do not reach Blackbyrd3D; set
-them in *Settings → Mouse* instead.
+On **Windows** and **macOS**, Blackbyrd3D talks to the 3Dconnexion
+driver (3DxWare) like any CAD program, so the settings you make for it in
+the 3Dconnexion app apply: speed, axes, invert, dominant, zoom direction
+and the buttons. On Windows without the driver, the device is read
+directly and those settings live in *Settings → Mouse* instead; macOS
+needs the driver.
 
-On **macOS**, install the 3Dconnexion driver (3DxWare); Blackbyrd3D reads
-the device through it.
-
-macOS support is new and not yet tried on real hardware. If your device
+Driver support is new and not yet tried on real hardware. If your device
 moves the wrong way or not at all, please open an
 [Issue](https://github.com/JonasPedrotti/Blackbyrd3D/issues/new/choose)
 with the output of `spacemouse` > `Diag`.
@@ -73,9 +71,9 @@ Slide to pan, push/pull to zoom, tilt/twist to orbit; buttons default to
 Fit and Perspective. As in CAD programs, the model follows your hand:
 slide right and it moves right, push away and it gets smaller. If you
 would rather steer the camera, pick that under *The puck moves*.
-Overall speed and, per axis, on/off, speed and
-invert live in *Settings → Mouse*, along with Dominant and whether
-push/pull or lift zooms;
+Without a driver (Linux, Windows without 3DxWare), overall speed and,
+per axis, on/off, speed and invert live in *Settings → Mouse*, along with
+Dominant and whether push/pull or lift zooms;
 the `spacemouse` command shows status and a live axis readout (`Diag`).
 
 ## Configuration

@@ -273,6 +273,37 @@ class SettingsDialog(CardDialog):
             bool(self.cfg.get("spacemouse", "enabled", default=True)))
         self.cb_sm_enabled.toggled.connect(self._mouse_changed)
         layout.addWidget(self.cb_sm_enabled)
+        sm = getattr(self.window, "spacemouse", None)
+        driver = bool(sm and sm.driver)
+
+        row = QHBoxLayout()
+        row.addWidget(QLabel("The puck moves"))
+        self.cmb_sm_moves = QComboBox()
+        self.cmb_sm_moves.addItem("The model (as in CAD)", "object")
+        self.cmb_sm_moves.addItem("The camera", "camera")
+        self.cmb_sm_moves.setCurrentIndex(max(0, self.cmb_sm_moves.findData(
+            self.cfg.get("spacemouse", "moves", default="object"))))
+        self.cmb_sm_moves.currentIndexChanged.connect(self._mouse_changed)
+        row.addWidget(self.cmb_sm_moves)
+        row.addStretch(1)
+        layout.addLayout(row)
+
+        note = QLabel(
+            "Speed, axes, invert, dominant, zoom direction and the buttons "
+            "are set in the 3Dconnexion app, as for every other program."
+            if driver else
+            "Without the 3Dconnexion driver its settings do not reach "
+            "Blackbyrd3D; set the axes here instead.")
+        note.setWordWrap(True)
+        note.setStyleSheet("color: #85868a;")
+        layout.addWidget(note)
+
+        # only where no driver applies its own settings
+        self.sm_own = QWidget()
+        own = QVBoxLayout(self.sm_own)
+        own.setContentsMargins(0, 0, 0, 0)
+        self.sm_own.setVisible(not driver)
+        layout.addWidget(self.sm_own)
 
         row = QHBoxLayout()
         row.addWidget(QLabel("Sensitivity"))
@@ -287,25 +318,7 @@ class SettingsDialog(CardDialog):
         self.sl_sm.valueChanged.connect(
             lambda v, lbl=sm_val: lbl.setText(f"{v}%"))
         row.addWidget(sm_val)
-        layout.addLayout(row)
-
-        note = QLabel("The 3Dconnexion driver's own settings do not reach "
-                      "Blackbyrd3D; set the axes here instead.")
-        note.setWordWrap(True)
-        note.setStyleSheet("color: #85868a;")
-        layout.addWidget(note)
-
-        row = QHBoxLayout()
-        row.addWidget(QLabel("The puck moves"))
-        self.cmb_sm_moves = QComboBox()
-        self.cmb_sm_moves.addItem("The model (as in CAD)", "object")
-        self.cmb_sm_moves.addItem("The camera", "camera")
-        self.cmb_sm_moves.setCurrentIndex(max(0, self.cmb_sm_moves.findData(
-            self.cfg.get("spacemouse", "moves", default="object"))))
-        self.cmb_sm_moves.currentIndexChanged.connect(self._mouse_changed)
-        row.addWidget(self.cmb_sm_moves)
-        row.addStretch(1)
-        layout.addLayout(row)
+        own.addLayout(row)
 
         from .spacemouse import AXES, axis_settings
         grid = QGridLayout()
@@ -334,14 +347,14 @@ class SettingsDialog(CardDialog):
             grid.addWidget(inv, row, 3)
             self.sm_axes[name] = (on, speed, inv)
         grid.setColumnStretch(2, 1)
-        layout.addLayout(grid)
+        own.addLayout(grid)
 
         self.cb_sm_dominant = QCheckBox(
             "Dominant: only the strongest axis moves the view")
         self.cb_sm_dominant.setChecked(
             bool(self.cfg.get("spacemouse", "dominant", default=False)))
         self.cb_sm_dominant.toggled.connect(self._mouse_changed)
-        layout.addWidget(self.cb_sm_dominant)
+        own.addWidget(self.cb_sm_dominant)
 
         row = QHBoxLayout()
         row.addWidget(QLabel("Zoom with"))
@@ -353,8 +366,7 @@ class SettingsDialog(CardDialog):
         self.cmb_sm_zoom.currentIndexChanged.connect(self._mouse_changed)
         row.addWidget(self.cmb_sm_zoom)
         row.addStretch(1)
-        layout.addLayout(row)
-        sm = getattr(self.window, "spacemouse", None)
+        own.addLayout(row)
         layout.addWidget(QLabel(f"Status: {sm.status() if sm else 'n/a'}"))
 
         layout.addStretch(1)
