@@ -278,7 +278,7 @@ class SettingsDialog(CardDialog):
 
         note = QLabel(
             "Speed, directions and buttons are set in the 3Dconnexion "
-            "app, as for your other programs."
+            "app."
             if driver else
             "Blackbyrd3D reads the device directly, so its settings "
             "live here.")
