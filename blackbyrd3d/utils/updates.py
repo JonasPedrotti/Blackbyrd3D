@@ -62,13 +62,28 @@ def _arch_in(name: str) -> str | None:
     return None
 
 
+def _uploaded(asset: dict) -> bool:
+    # GitHub lists an asset while its upload is still running
+    return asset.get("state", "uploaded") == "uploaded"
+
+
+def still_building(assets: list, system: str) -> bool:
+    """No file for this OS is up yet: the release's builds are still
+    running. A release with files for this OS, only none for this machine,
+    is not waiting on anything."""
+    suffix = _SUFFIX.get(system)
+    return bool(suffix) and not any(
+        _uploaded(a) and str(a.get("name", "")).endswith(suffix)
+        for a in assets)
+
+
 def _pick_asset(assets: list, system: str,
                 machine: str | None = None) -> dict | None:
     suffix = _SUFFIX.get(system)
     if not suffix:
         return None
-    candidates = [a for a in assets
-                  if str(a.get("name", "")).endswith(suffix)]
+    candidates = [a for a in assets if _uploaded(a)
+                  and str(a.get("name", "")).endswith(suffix)]
     if machine is None:
         return candidates[0] if candidates else None
     want = _ARCH.get(machine.lower(), machine.lower())
@@ -135,15 +150,19 @@ def parse_release(data: dict, system: str,
 def check_for_update(current: str, system: str, machine: str | None = None,
                      *, fetch=None) -> dict | None:
     """Return {version, url, download} if a newer release exists, else None.
+    A release whose file for this OS is not uploaded yet is not offered.
     Never raises — any error returns None. `fetch` is a no-arg callable
     returning the raw JSON (str/bytes/dict); defaults to a live GET."""
     try:
         raw = (fetch or _fetch)()
         data = raw if isinstance(raw, dict) else json.loads(raw)
         rel = parse_release(data, system, machine)
-        if rel["version"] and is_newer(rel["version"], current):
-            return rel
-        return None
+        if not (rel["version"] and is_newer(rel["version"], current)):
+            return None
+        if not rel["download"] and still_building(data.get("assets", []),
+                                                  system):
+            return None
+        return rel
     except Exception:
         return None
 

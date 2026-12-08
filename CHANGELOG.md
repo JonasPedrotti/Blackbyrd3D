@@ -8,6 +8,9 @@
 - **Axis drags ignore object snaps.** Dragging a gumball arrow moves
   freely along the axis instead of jumping to points on other objects;
   grid snap still rounds the distance.
+- **Update notice waits for the download.** A new version is announced
+  only once its installer for your system is uploaded, so "Download now"
+  no longer lands on the release page while the builds are still running.
 
 ## 0.13.2
 
