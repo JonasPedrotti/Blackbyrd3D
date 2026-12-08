@@ -6,6 +6,10 @@
   talks to the 3Dconnexion driver like CAD programs do, so speed,
   directions and buttons set there for it apply; Settings > Mouse keeps
   only the on/off switch then.
+- **Draft angle for whole solids.** `draftangle` leans every side that is
+  too steep to the angle typed, as ArtCAM's Add Draft does, keeping the
+  foot or the top; it sits with `draftanalysis` in a new CAM toolbar
+  category, hidden until you tick it on.
 
 ## 0.13.1
 

@@ -56,6 +56,36 @@ def test_dimension_starts_hidden(windows):
     assert not _button(palette, "Line").isHidden()
 
 
+def test_the_draft_tools_have_icons():
+    assert command_icon("draftangle") is not None
+    assert command_icon("draftanalysis") is not None
+
+
+def test_cam_starts_hidden_even_with_older_settings(windows):
+    windows.config.write_text(json.dumps({"toolbar": {"hidden": []}}),
+                              encoding="utf-8")
+    window = windows()
+    _bar, palette = _palette(window)
+    assert _button(palette, "Draft angle").isHidden()
+    assert _button(palette, "Draft analysis").isHidden()
+    assert not _button(palette, "Dimension").isHidden()
+
+
+def test_cam_shown_once_stays_shown(windows, _qapp):
+    window = windows()
+    card = window._show_toolbar_categories()
+    _qapp.processEvents()
+    card.boxes["cam"].setChecked(True)
+    _qapp.processEvents()
+    card.close()
+    stored = json.loads(windows.config.read_text(encoding="utf-8"))
+    assert stored["toolbar"]["shown"] == ["cam"]
+    assert "cam" not in stored["toolbar"]["hidden"]
+    again = windows()
+    _bar, palette = _palette(again)
+    assert not _button(palette, "Draft angle").isHidden()
+
+
 def test_right_click_opens_the_categories_card(windows, _qapp):
     window = windows()
     bar, _palette_ = _palette(window)

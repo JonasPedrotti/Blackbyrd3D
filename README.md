@@ -142,7 +142,7 @@ help, they get fixed. Thanks in advance!
 | **2. Expanding the base** | `██████████░░░░░░░░░░` 50&nbsp;% |
 | **3. Wyrm**               | `████████░░░░░░░░░░░░` 40&nbsp;% |
 | **4. Laser**              | `██░░░░░░░░░░░░░░░░░░` 10&nbsp;% |
-| **5. CAM**                | `░░░░░░░░░░░░░░░░░░░░` 0&nbsp;%  |
+| **5. CAM**                | `█░░░░░░░░░░░░░░░░░░░` 5&nbsp;%  |
 
 The numbers are a very rough estimate. They can and will change.
 What each step means: [ROADMAP.md](ROADMAP.md).
