@@ -5,6 +5,9 @@
 - **Parts and whole objects together.** Shift picking a whole object keeps
   the faces, edges and corners held on other objects, and the gumball moves,
   turns and scales both at once.
+- **Axis drags ignore object snaps.** Dragging a gumball arrow moves
+  freely along the axis instead of jumping to points on other objects;
+  grid snap still rounds the distance.
 
 ## 0.13.2
 

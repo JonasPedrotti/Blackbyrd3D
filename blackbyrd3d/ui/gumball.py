@@ -2191,11 +2191,7 @@ class Gumball:
             value = t - d["ref"]
             if vp.grid_snap and vp.grid_snap_step > 0:
                 value = round(value / vp.grid_snap_step) * vp.grid_snap_step
-            at = (self._snapped(px, py, axes[i] * value) if kind == "move"
-                  else None)
-            if at is not None:
-                # along the arrow to where the snap stands across from it
-                value = float(np.dot(at - anchor, axes[i]))
+            vp._active_snap = None           # along an axis: no object snap
             if abs(value) > 1e-9:
                 d["drag_sign"] = 1.0 if value > 0 else -1.0
         elif kind == "rot":
