@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.2
 
 - **SpaceMouse follows the 3Dconnexion app.** On Windows Blackbyrd3D now
   talks to the 3Dconnexion driver like CAD programs do, so speed,
