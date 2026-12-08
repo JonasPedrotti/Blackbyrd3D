@@ -20,10 +20,26 @@ from PySide6.QtGui import QGuiApplication  # noqa: E402
 ICO_SIZES = (16, 24, 32, 48, 64, 128, 256)
 
 
+def _wyrm_on_tile(px: int):
+    """The Wyrm mark on the same tile as the app icon, so a .wyrm file
+    on the desktop looks like a .byrd one and not like a loose sticker."""
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QPainter
+    from blackbyrd3d.ui.brand import tile_pixmap
+    from blackbyrd3d.ui.icons import wyrm_icon
+    pixmap = tile_pixmap(px)
+    inset = round(px * 0.12)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    wyrm_icon().paint(painter, QRect(inset, inset, px - 2 * inset,
+                                     px - 2 * inset))
+    painter.end()
+    return pixmap
+
+
 def _image(px: int, mark: str = "app") -> Image.Image:
     from blackbyrd3d.ui.brand import icon_pixmap
-    from blackbyrd3d.ui.icons import wyrm_icon
-    pixmap = icon_pixmap(px) if mark == "app" else wyrm_icon().pixmap(px, px)
+    pixmap = icon_pixmap(px) if mark == "app" else _wyrm_on_tile(px)
     buf = QBuffer()
     buf.open(QBuffer.OpenModeFlag.WriteOnly)
     pixmap.save(buf, "PNG")
