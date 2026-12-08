@@ -280,6 +280,7 @@ def test_without_the_driver_raw_input_takes_over(monkeypatch):
 def test_the_driver_s_settings_replace_the_program_s():
     class Cfg:
         values = {("spacemouse", "dominant"): True,
+                  ("spacemouse", "moves"): "camera",
                   ("spacemouse", "zoom_axis"): "lift",
                   ("spacemouse", "axes", "pan_x"): {"on": False}}
 
@@ -292,3 +293,4 @@ def test_the_driver_s_settings_replace_the_program_s():
     driven = sm.navigation(held, Cfg(), driver=True)
     assert driven["pan_x"] == pytest.approx(1.0)
     assert driven["zoom"] != 0.0, "no dominant, no lift swap with the driver"
+    assert driven["pan_x"] > 0, "the model follows the hand with the driver"

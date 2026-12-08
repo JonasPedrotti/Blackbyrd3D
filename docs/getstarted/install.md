@@ -69,9 +69,9 @@ with the output of `spacemouse` > `Diag`.
 
 Slide to pan, push/pull to zoom, tilt/twist to orbit; buttons default to
 Fit and Perspective. As in CAD programs, the model follows your hand:
-slide right and it moves right, push away and it gets smaller. If you
-would rather steer the camera, pick that under *The puck moves*.
-Without a driver (Linux, Windows without 3DxWare), overall speed and,
+slide right and it moves right, push away and it gets smaller.
+Without a driver (Linux, Windows without 3DxWare), whether the puck
+moves the model or the camera, overall speed and,
 per axis, on/off, speed and invert live in *Settings → Mouse*, along with
 Dominant and whether push/pull or lift zooms;
 the `spacemouse` command shows status and a live axis readout (`Diag`).

@@ -276,24 +276,12 @@ class SettingsDialog(CardDialog):
         sm = getattr(self.window, "spacemouse", None)
         driver = bool(sm and sm.driver)
 
-        row = QHBoxLayout()
-        row.addWidget(QLabel("The puck moves"))
-        self.cmb_sm_moves = QComboBox()
-        self.cmb_sm_moves.addItem("The model (as in CAD)", "object")
-        self.cmb_sm_moves.addItem("The camera", "camera")
-        self.cmb_sm_moves.setCurrentIndex(max(0, self.cmb_sm_moves.findData(
-            self.cfg.get("spacemouse", "moves", default="object"))))
-        self.cmb_sm_moves.currentIndexChanged.connect(self._mouse_changed)
-        row.addWidget(self.cmb_sm_moves)
-        row.addStretch(1)
-        layout.addLayout(row)
-
         note = QLabel(
-            "Speed, axes, invert, dominant, zoom direction and the buttons "
-            "are set in the 3Dconnexion app, as for every other program."
+            "Speed, directions and buttons are set in the 3Dconnexion "
+            "app, as for your other programs."
             if driver else
-            "Without the 3Dconnexion driver its settings do not reach "
-            "Blackbyrd3D; set the axes here instead.")
+            "Blackbyrd3D reads the device directly, so its settings "
+            "live here.")
         note.setWordWrap(True)
         note.setStyleSheet("color: #85868a;")
         layout.addWidget(note)
@@ -304,6 +292,19 @@ class SettingsDialog(CardDialog):
         own.setContentsMargins(0, 0, 0, 0)
         self.sm_own.setVisible(not driver)
         layout.addWidget(self.sm_own)
+
+        row = QHBoxLayout()
+        row.addWidget(QLabel("The puck moves"))
+        self.cmb_sm_moves = QComboBox()
+        self.cmb_sm_moves.addItem("The model (as in CAD)", "object")
+        self.cmb_sm_moves.addItem("The camera", "camera")
+        self.cmb_sm_moves.setCurrentIndex(max(0, self.cmb_sm_moves.findData(
+            self.cfg.get("spacemouse", "moves", default="object"))))
+        self.cmb_sm_moves.currentIndexChanged.connect(self._mouse_changed)
+        row.addWidget(self.cmb_sm_moves)
+        row.addStretch(1)
+        own.addLayout(row)
+
 
         row = QHBoxLayout()
         row.addWidget(QLabel("Sensitivity"))
@@ -367,7 +368,10 @@ class SettingsDialog(CardDialog):
         row.addWidget(self.cmb_sm_zoom)
         row.addStretch(1)
         own.addLayout(row)
-        layout.addWidget(QLabel(f"Status: {sm.status() if sm else 'n/a'}"))
+        status = QLabel(f"Status: {sm.status() if sm else 'n/a'}")
+        status.setWordWrap(True)
+        status.setStyleSheet("color: #85868a;")
+        layout.addWidget(status)
 
         layout.addStretch(1)
         return w

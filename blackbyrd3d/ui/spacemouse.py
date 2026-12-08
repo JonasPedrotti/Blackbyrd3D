@@ -112,7 +112,9 @@ _DRIVER_AXIS = {"on": True, "speed": 1.0, "invert": False}
 def navigation(held, cfg, driver: bool = False) -> dict:
     """What the held deflection asks of the view, per axis, in -1..1
     times the axis's speed: deadzone, curve, zoom axis, dominant, on and
-    invert applied. With the driver those last four are its business."""
+    invert applied. With the driver those, and camera mode, are its
+    business: the model follows the hand as in CAD, and the driver's
+    invert turns any axis round."""
     v = [x / _FULL for x in held]
     if not driver and cfg.get("spacemouse", "zoom_axis",
                               default="push") == "lift":
@@ -124,7 +126,8 @@ def navigation(held, cfg, driver: bool = False) -> dict:
     if not driver and cfg.get("spacemouse", "dominant", default=False):
         top = max(out, key=lambda k: abs(out[k]))
         out = {k: (val if k == top else 0.0) for k, val in out.items()}
-    camera = cfg.get("spacemouse", "moves", default="object") == "camera"
+    camera = not driver and cfg.get("spacemouse", "moves",
+                                    default="object") == "camera"
     return {k: val * settings[k]["speed"]
             * (-1.0 if settings[k]["invert"] != camera else 1.0)
             for k, val in out.items()}
@@ -391,7 +394,7 @@ class SpaceMouseNavigator(QObject):
             return ("no SpaceMouse source — is spacenavd running? "
                     f"(looked for {SPNAV_SOCKET} and /dev/input)")
         if self.source in DRIVER_SOURCES:
-            return "listening via the 3Dconnexion driver (experimental)"
+            return "connected through the 3Dconnexion driver"
         if self.source == "Windows Raw Input":
             return f"listening via {self.source}"
         return f"connected via {self.source}"
