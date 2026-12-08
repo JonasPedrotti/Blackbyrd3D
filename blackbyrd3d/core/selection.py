@@ -74,12 +74,21 @@ class SelectionManager:
     def is_selected(self, obj_id: str) -> bool:
         return obj_id in self._index
 
-    def set(self, ids: list[str]):
+    def set(self, ids: list[str], keep_subobjects: bool = False):
+        """Pick exactly these objects. With `keep_subobjects` the parts
+        held on other objects stay held, for Shift and Ctrl clicks that
+        add or take away whole objects."""
         if self._ids:
             self.previous_ids = list(self._ids)
         self._assign(i for i in ids if i in self.scene.objects)
-        self.subobjects = []
-        self._cloud_points = {}
+        if keep_subobjects:
+            self.subobjects = [e for e in self.subobjects
+                               if e[0] not in self._index]
+            self._cloud_points = {k: v for k, v in self._cloud_points.items()
+                                  if k not in self._index}
+        else:
+            self.subobjects = []
+            self._cloud_points = {}
         self._notify()
 
     def set_held(self, held: bool):
