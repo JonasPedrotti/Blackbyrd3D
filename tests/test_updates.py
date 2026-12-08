@@ -175,6 +175,41 @@ def test_check_is_fail_silent_on_bad_json():
                               fetch=lambda: "not json {{{") is None
 
 
+def test_check_waits_while_no_file_is_up_yet():
+    release = dict(_release(), assets=[])
+    assert u.check_for_update("0.3.1", "Windows",
+                              fetch=lambda: json.dumps(release)) is None
+
+
+def test_check_waits_while_the_file_is_still_uploading():
+    exe = dict(_assets()[1], state="starter")
+    release = dict(_release(), assets=[exe])
+    assert u.check_for_update("0.3.1", "Windows", "AMD64",
+                              fetch=lambda: json.dumps(release)) is None
+
+
+def test_check_waits_only_for_this_os():
+    release = dict(_release(), assets=[_assets()[1]])
+    got = u.check_for_update("0.3.1", "Windows", "AMD64",
+                             fetch=lambda: json.dumps(release))
+    assert got["download"].endswith(".exe")
+    assert u.check_for_update("0.3.1", "Linux", "x86_64",
+                              fetch=lambda: json.dumps(release)) is None
+
+
+def test_a_machine_with_no_build_still_hears_of_the_release():
+    got = u.check_for_update("0.3.1", "Darwin", "x86_64",
+                             fetch=lambda: json.dumps(_release()))
+    assert got is not None and got["download"] is None
+    assert got["url"].endswith("/tag/v0.3.2")
+
+
+def test_an_os_without_builds_still_hears_of_the_release():
+    got = u.check_for_update("0.3.1", "Plan9",
+                             fetch=lambda: json.dumps(_release()))
+    assert got is not None and got["download"] is None
+
+
 def test_check_accepts_bytes_payload():
     got = u.check_for_update("0.3.1", "Linux",
                              fetch=lambda: json.dumps(_release()).encode())
