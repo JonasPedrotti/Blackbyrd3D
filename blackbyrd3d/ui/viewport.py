@@ -8401,16 +8401,16 @@ class Viewport(QOpenGLWidget):
     def _release_gumball(self, ev):
         """Letting go of a handle: end the drag, or keep it live to type in.
 
-        A click that never moved is someone asking to type an exact value, so
-        the handle stays armed and Enter commits it. A typed coordinate is
-        complete once its comma is in, so letting go commits it.
+        A value typed while the button was held is applied on letting go. A
+        click that never moved is someone asking to type an exact value, so
+        the handle stays armed and Enter commits it.
         """
         press = getattr(self, "_gumball_press", None)
         moved = (press is not None
                  and (ev.position() - press).manhattanLength() > 4)
         gb = self._live_gumball()
         d = gb.drag
-        if d["typed"].endswith(",") and gb.commit_typed():
+        if d["typed"] and gb.commit_typed():
             pass
         elif d["typed"] or (not moved and gb.accepts_typing()):
             gb.arm()
