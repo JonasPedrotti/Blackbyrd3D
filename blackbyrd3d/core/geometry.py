@@ -898,6 +898,112 @@ def _sides_lean(solid, pull, angle) -> bool:
     return True
 
 
+def _leans(face, pull) -> list:
+    """How far the face's outward normal points along `pull`, sampled over
+    the face: 0 on a vertical wall, 1 on a cap facing the pull."""
+    from OCP.BRepGProp import BRepGProp_Face
+    from OCP.BRepTools import BRepTools
+    from OCP.gp import gp_Pnt, gp_Vec
+    u0, u1, v0, v1 = BRepTools.UVBounds_s(face)
+    probe = BRepGProp_Face(face)
+    out = []
+    for s in (0.05, 0.25, 0.5, 0.75, 0.95):
+        for t in (0.05, 0.25, 0.5, 0.75, 0.95):
+            p, vec = gp_Pnt(), gp_Vec()
+            probe.Normal(u0 + s * (u1 - u0), v0 + t * (v1 - v0), p, vec)
+            size = vec.Magnitude()
+            if size > 1e-12:
+                out.append((vec.X() * pull[0] + vec.Y() * pull[1]
+                            + vec.Z() * pull[2]) / size)
+    return out
+
+
+def _span_along(shape, pull) -> tuple:
+    """(lowest, highest) of a shape along the unit direction `pull`, read
+    from the geometry turned upright rather than from a skewed box."""
+    tilt = math.degrees(math.acos(max(-1.0, min(1.0, pull[2]))))
+    upright = shape
+    if tilt > 1e-9:
+        axis = (pull[1], -pull[0], 0.0)
+        if math.hypot(axis[0], axis[1]) < 1e-12:
+            axis = (1.0, 0.0, 0.0)
+        upright = rotate(shape, (0.0, 0.0, 0.0), axis, tilt)
+    (_x0, _y0, lo), (_x1, _y1, hi) = bbox(upright)
+    return lo, hi
+
+
+def draft_solid(shape, pull: Point, angle_deg: float,
+                neutral: str = "Bottom") -> tuple:
+    """Every side of a solid that stands steeper than `angle_deg` to the
+    pull direction leant to exactly that angle in one go, so the whole part
+    comes out of a mould along `pull`. The neutral plane, where the sides
+    keep their size, runs through the solid's lowest point along the pull
+    ("Bottom": the top gets smaller) or its highest ("Top": the foot gets
+    bigger). Faces the kernel cannot lean, and undercuts, stay as they
+    were.
+
+    Returns (result, faces drafted, faces left as they were)."""
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.BRepOffsetAPI import BRepOffsetAPI_DraftAngle
+    from OCP.gp import gp_Pln
+    if not 0.0 < float(angle_deg) < 90.0:
+        raise GeometryError("The draft angle must lie between 0 and 90")
+    if shape_kind(shape) != "solid":
+        raise GeometryError("Only closed solids can be drafted")
+    size = math.sqrt(sum(float(v) * float(v) for v in pull))
+    if size < 1e-12:
+        raise GeometryError("The pull direction has no length")
+    pull = tuple(float(v) / size for v in pull)
+    angle = math.radians(float(angle_deg))
+    want = math.sin(angle)
+    lo, hi = _span_along(shape, pull)
+    level = lo if neutral == "Bottom" else hi
+    plane = gp_Pln(_pnt(tuple(level * u for u in pull)), _dir(pull))
+    steep = []
+    for face in faces_of(shape):
+        leans = _leans(face, pull)
+        if leans and max(abs(v) for v in leans) < want * (1 - 1e-6):
+            steep.append(face)
+    if not steep:
+        return shape, 0, 0
+    da = BRepOffsetAPI_DraftAngle(shape)
+    drafted, skipped = [], 0
+    for face in steep:
+        if any(face.IsSame(f) for f in drafted):
+            continue
+        try:
+            da.Add(face, _dir(pull), angle, plane)
+            ok = da.AddDone()
+        except Exception:                    # noqa: BLE001
+            ok = False
+        if ok:
+            drafted.append(face)
+        else:
+            da.Remove(face)
+            skipped += 1
+    if not drafted:
+        raise GeometryError("None of the sides can be leant by the kernel")
+    try:
+        da.Build()
+    except Exception as exc:                 # noqa: BLE001
+        raise GeometryError("Drafting that steeply breaks the solid") from exc
+    if not da.IsDone() or da.Shape().IsNull():
+        raise GeometryError("Drafting that steeply breaks the solid")
+    result = unwrap_compound(da.Shape())
+    if (abs(volume(result)) < tight()
+            or not BRepCheck_Analyzer(result).IsValid()):
+        raise GeometryError("Drafting that steeply breaks the solid")
+    # A cone drafted past its tip comes back valid but as an hourglass.
+    # The moved face is read as it sits in the result, which knows its
+    # outward side; ModifiedShape alone may hand it back reversed.
+    moved = [da.ModifiedShape(face) for face in drafted]
+    for face in faces_of(result):
+        if (any(face.IsSame(m) for m in moved if not m.IsNull())
+                and min(_leans(face, pull)) < 0.5 * want):
+            raise GeometryError("Drafting that steeply breaks the solid")
+    return result, len(drafted), skipped
+
+
 def extrude_tapered_upto(shapes: list, direction: Point, distance: float,
                          angle_deg: float) -> tuple[list, float]:
     """`extrude_tapered` as far as `distance` or, where the sides would run

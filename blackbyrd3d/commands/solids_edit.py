@@ -651,3 +651,89 @@ def cmd_pushpull(ctx):
     if done:
         ctx.echo(f"Push/pulled {done} face(s) by "
                  f"{ctx.scene.format_length(dist)}.")
+
+
+_DRAFT_STICKY = {"DraftAngle": "3", "Neutral": "Bottom"}
+
+
+def _draft_choices() -> dict:
+    """The options as they stand, the remembered value first."""
+    other = "Top" if _DRAFT_STICKY["Neutral"] == "Bottom" else "Bottom"
+    return {"DraftAngle": [_DRAFT_STICKY["DraftAngle"]],
+            "Neutral": [_DRAFT_STICKY["Neutral"], other]}
+
+
+@command("draftangle", aliases=("adddraft",))
+def cmd_draftangle(ctx):
+    """Give a whole solid a draft angle in one go, as ArtCAM's Add Draft
+    does: every side standing steeper than the angle to the CPlane's Z
+    leans to exactly that angle, holes widen the same way, so the part
+    comes out of a mould. DraftAngle is set while selecting, a number
+    typed there sets it, and Enter drafts at once. Neutral sets where the
+    sides keep their size: Bottom makes the top smaller, Top makes the foot
+    bigger. With solids selected beforehand the angle is asked instead.
+    Faces the kernel cannot lean, such as a sphere's, stay as they were."""
+    from .base import NumberReq
+    preselected = any(o.kind == "solid" for o in ctx.selection.objects())
+    objs = yield SelectReq("Select solids to draft", kinds=("solid",),
+                           choices=_draft_choices(),
+                           number_option="DraftAngle")
+    pull = tuple(float(v) for v in ctx.cplane.normal)
+
+    def _drafted(angle):
+        out = []
+        for o in objs:
+            try:
+                out.append((o, *g.draft_solid(
+                    o.shape, pull, angle,
+                    ctx.opt("Neutral", _DRAFT_STICKY["Neutral"]))))
+            except g.GeometryError as exc:
+                out.append((o, exc, 0, 0))
+        return out
+
+    def _preview(value):
+        try:
+            angle = float(value)
+        except (TypeError, ValueError):
+            return None
+        if not 0.0 < angle < 90.0:
+            return None
+        shapes = [r for _o, r, d, _s in _drafted(angle)
+                  if not isinstance(r, Exception) and d]
+        return g.make_compound(shapes) if shapes else None
+
+    if preselected:
+        while True:
+            angle = float((yield NumberReq(
+                "Draft angle in degrees",
+                default=float(_DRAFT_STICKY["DraftAngle"]),
+                choices={"Neutral": _draft_choices()["Neutral"]},
+                preview_fn=_preview)))
+            if 0.0 < angle < 90.0:
+                break
+            ctx.echo("The draft angle must lie between 0 and 90 degrees.")
+    else:
+        try:
+            angle = float(ctx.opt("DraftAngle", _DRAFT_STICKY["DraftAngle"]))
+        except ValueError:
+            angle = -1.0
+        if not 0.0 < angle < 90.0:
+            ctx.echo("The draft angle must lie between 0 and 90 degrees.")
+            return
+    _DRAFT_STICKY["DraftAngle"] = f"{angle:g}"
+    _DRAFT_STICKY["Neutral"] = ctx.opt("Neutral", _DRAFT_STICKY["Neutral"])
+    done = 0
+    for o, result, drafted, skipped in _drafted(angle):
+        if isinstance(result, Exception):
+            ctx.echo(f"{o.name}: {result}.")
+            continue
+        if not drafted:
+            ctx.echo(f"{o.name}: no side stands steeper than {angle:g}°.")
+            continue
+        ctx.scene.replace_shape(o.id, result)
+        done += 1
+        if skipped:
+            ctx.echo(f"{o.name}: {skipped} side(s) could not be leant "
+                     "and stay as they were.")
+    if done:
+        ctx.echo(f"Drafted {done} solid(s) by {angle:g}°.")
