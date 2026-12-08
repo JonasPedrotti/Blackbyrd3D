@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Typed values apply on release.** A number typed while dragging a
+  gumball handle is applied as soon as the mouse button is let go.
 - **Parts and whole objects together.** Shift picking a whole object keeps
   the faces, edges and corners held on other objects, and the gumball moves,
   turns and scales both at once.
