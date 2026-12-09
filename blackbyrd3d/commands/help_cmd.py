@@ -54,4 +54,4 @@ def cmd_help(ctx):
     for section, cmds in command_reference().items():
         ctx.echo(f"{section}: " + ", ".join(n for n, _, _ in cmds))
     ctx.echo("Type 'help <command>' for details; Tab completes names; "
-             "F1 opens the browsable reference.")
+             "Help > Command Reference opens the browsable reference.")

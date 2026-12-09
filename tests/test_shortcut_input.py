@@ -6,7 +6,8 @@ from PySide6.QtGui import QKeySequence, QTextCursor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLineEdit
 
-from tests.test_default_shortcuts import _lines, open_window  # noqa: F401
+from tests.test_default_shortcuts import (  # noqa: F401
+    _lines, bind_drawing_controls, open_window)
 
 
 def focus_press(field, sequence):
@@ -140,6 +141,7 @@ def test_python_editor_retains_navigation_clipboard_and_undo(
 def test_python_editor_unhandled_keys_do_not_toggle_the_model(
         open_window, sequence, attribute):
     window = open_window()
+    bind_drawing_controls(window)
     field = script_field(window)
     before = getattr(window.viewport, attribute)
     focus_press(field, sequence)
@@ -157,6 +159,7 @@ def test_drawing_control_keys_preserve_a_line_waiting_for_its_next_point(
     from blackbyrd3d.core import geometry as g
 
     window = open_window()
+    bind_drawing_controls(window)
     window.run_command("line")
     window.processor.provide_text("0,0,0")
     processor = window.processor

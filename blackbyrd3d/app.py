@@ -50,7 +50,8 @@ PANEL_SHARE = 0.3            # ... and the most a restored one may hold
 _SETTLE_MS = 200             # how long a window resize keeps rearranging
 # what a button may run in the middle of another command's pick
 _TRANSPARENT = ("ortho", "gridsnap", "gumball", "undoview", "redoview", "zoomextents",
-                "zoomselected")
+                "zoomselected", "wireframe", "ghosted", "shaded", "plaster",
+                "plastercolor")
 
 
 def clamp_panel_width(width, window_width):
@@ -1403,8 +1404,8 @@ class MainWindow(QMainWindow):
         self._action(m_view, "Right", "F3", lambda: self.run_command("right"))
         self._action(m_view, "Perspective", "F4",
                      lambda: self.run_command("perspective"))
-        self._action(m_view, "Isometric", "F5",
-                     lambda: self.run_command("isometric"))
+        self._action(m_view, "Isometric", None,
+                     lambda: self.run_command("isometric"), binding="isometric")
         m_view.addSeparator()
         self._action(m_view, "Zoom Extents", "Ctrl+E",
                      lambda: self.run_command("zoomextents"))
@@ -1414,17 +1415,17 @@ class MainWindow(QMainWindow):
             self._action(m_view, label, None,
                          lambda c=command: self.run_command(c), binding=command)
         m_view.addSeparator()
-        self._action(m_view, "Wireframe", None,
+        self._action(m_view, "Wireframe", "F5",
                      lambda: self.run_command("wireframe"))
-        self._action(m_view, "Shaded", None,
+        self._action(m_view, "Shaded", "F7",
                      lambda: self.run_command("shaded"))
-        self._action(m_view, "Ghosted", None,
+        self._action(m_view, "Ghosted", "F6",
                      lambda: self.run_command("ghosted"))
         self._action(m_view, "Rendered", None,
                      lambda: self.run_command("rendered"))
-        self._action(m_view, "Plaster", None,
+        self._action(m_view, "Plaster", "F8",
                      lambda: self.run_command("plaster"))
-        self._action(m_view, "Plaster Color", None,
+        self._action(m_view, "Plaster Color", "F9",
                      lambda: self.run_command("plastercolor"))
         self._action(m_view, "Technical", None,
                      lambda: self.run_command("technical"))
@@ -1452,8 +1453,8 @@ class MainWindow(QMainWindow):
         self._action(m_ports, "Floating Viewport", None,
                      lambda: self.run_command("floatviewport"))
         m_view.addSeparator()
-        self._action(m_view, "Toggle Grid", "F7",
-                     lambda: self.run_command("grid"))
+        self._action(m_view, "Toggle Grid", None,
+                     lambda: self.run_command("grid"), binding="grid")
 
         m_draft = mb.addMenu("&Drafting")
         self._action(m_draft, "New Layout...", None,
