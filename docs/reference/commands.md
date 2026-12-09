@@ -262,6 +262,10 @@ Commands that need a file open a filtered chooser by default. Append
 |---|---|
 | `invert` (`selinv`) | Invert the selection. |
 | `isolate` | Hide everything but the selected objects; 'unisolate' brings it back. |
+| `selbad` (`selbadobjects`) | Select all objects with invalid geometry. |
+| `selclosedcrv` (`selclosedcurves`) | Select all closed curves. |
+| `selclosedsolid` (`selclosedpolysrf`, `selclosedsolids`) | Select all closed solids and polysurfaces (no naked edges). |
+| `selcolor` (`selcolour`) | Select all objects with the same display colour as the picked (or preselected) objects. |
 | `selcrv` (`selcurves`) | Select all curves. |
 | `seldup` | Select later duplicates of identical, identically-placed objects. |
 | `selfilter` (`selectionfilter`) | Restrict viewport picking to one kind of object (Off = anything). 'selfiltertoggle' (F6-style) pauses/resumes without forgetting. |
@@ -270,7 +274,10 @@ Commands that need a file open a filtered chooser by default. Append
 | `sellast` | Select the most recently created object. |
 | `sellayer` | Select every object on a layer. |
 | `sellevel` (`sellevels`, `selkote`) | Select all level marks (Kote). |
+| `selmesh` (`selmeshes`) | Select all meshes. |
 | `selname` | Select objects whose name contains the given text. |
+| `selopencrv` (`selopencurves`) | Select all open curves. |
+| `selopensolid` (`selopenpolysrf`, `selopensolids`) | Select all open solids and polysurfaces (with naked edges). |
 | `selpointcloud` (`selpc`, `selpointclouds`) | Select all point clouds. |
 | `selprev` | Restore the previous selection. |
 | `selpt` (`selpoints`) | Select all point objects. |

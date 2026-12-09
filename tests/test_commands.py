@@ -357,6 +357,36 @@ def test_selection_filter_commands(env):
     assert sel.ids == [srf.id]
 
 
+def test_selection_by_state_commands(env):
+    import numpy as np
+    from blackbyrd3d.core.mesh import MeshShape
+    scene, sel, hist, ctx, proc = env
+    line = scene.add(g.make_line((0, 0, 0), (5, 0, 0)))
+    circle = scene.add(g.make_circle((0, 0, 0), 2))
+    box = scene.add(g.make_box((0, 0, 0), 1, 1, 1))
+    srf = scene.add(g.planar_face(g.make_circle((5, 5, 0), 2)))
+    mesh = scene.add(MeshShape(
+        np.array([(0, 0, 0), (1, 0, 0), (0, 1, 0)], float),
+        np.array([(0, 1, 2)])))
+    proc.run("selclosedcrv")
+    assert sel.ids == [circle.id]
+    proc.run("selopencrv")
+    assert sel.ids == [line.id]
+    proc.run("selmesh")
+    assert sel.ids == [mesh.id]
+    proc.run("selclosedsolid")
+    assert sel.ids == [box.id]
+    proc.run("selopensolid")
+    assert sel.ids == []
+    proc.run("selbad")
+    assert sel.ids == []
+    scene.update(srf.id, color=(1.0, 0.0, 0.0))
+    scene.update(line.id, color=(1.0, 0.0, 0.0))
+    sel.set([srf.id])
+    proc.run("selcolor")
+    assert sorted(sel.ids) == sorted([srf.id, line.id])
+
+
 def test_isolate_unisolate(env):
     scene, sel, hist, ctx, proc = env
     a = scene.add(g.make_box((0, 0, 0), 1, 1, 1))
