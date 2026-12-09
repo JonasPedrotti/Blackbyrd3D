@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.0
 
 - **Display modes on F5 to F9.** F5 Wireframe, F6 Ghosted, F7 Shaded, F8
   Plaster and F9 Plaster Color, also while a command runs; Isometric, Grid,

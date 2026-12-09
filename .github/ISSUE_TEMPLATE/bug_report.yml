@@ -45,9 +45,9 @@ body:
       description: Shown in Help → About, or `pip show blackbyrd3d`.
       options:
         # versions:start (the three latest releases, updated in each release commit)
+        - "0.14.0"
         - "0.13.2"
         - "0.13.1"
-        - "0.13.0"
         # versions:end
     validations:
       required: true
