@@ -16,6 +16,98 @@ def cmd_selcrv(ctx):
     yield from ()
 
 
+def _select_where(ctx, test, label: str):
+    ids = []
+    for o in ctx.scene.selectable_objects():
+        try:
+            if test(o):
+                ids.append(o.id)
+        except Exception:
+            pass
+    ctx.selection.set(ids)
+    ctx.echo(f"Selected {len(ids)} {label}.")
+
+
+@command("selclosedcrv", aliases=("selclosedcurves",), mutates=False)
+def cmd_selclosedcrv(ctx):
+    """Select all closed curves."""
+    from ..core import geometry as g
+    _select_where(ctx, lambda o: o.kind == "curve"
+                  and g.is_closed_curve(o.shape), "closed curve(s)")
+    yield from ()
+
+
+@command("selopencrv", aliases=("selopencurves",), mutates=False)
+def cmd_selopencrv(ctx):
+    """Select all open curves."""
+    from ..core import geometry as g
+    _select_where(ctx, lambda o: o.kind == "curve"
+                  and not g.is_closed_curve(o.shape), "open curve(s)")
+    yield from ()
+
+
+@command("selmesh", aliases=("selmeshes",), mutates=False)
+def cmd_selmesh(ctx):
+    """Select all meshes."""
+    _select_kind(ctx, "mesh", "mesh(es)")
+    yield from ()
+
+
+def _is_polysrf(o, g) -> bool:
+    return o.kind == "solid" or (o.kind == "surface"
+                                 and len(g.faces_of(o.shape)) > 1)
+
+
+@command("selclosedsolid", aliases=("selclosedpolysrf", "selclosedsolids"),
+         mutates=False)
+def cmd_selclosedsolid(ctx):
+    """Select all closed solids and polysurfaces (no naked edges)."""
+    from ..core import geometry as g
+    _select_where(ctx, lambda o: _is_polysrf(o, g)
+                  and not g.naked_edges(o.shape), "closed solid(s)")
+    yield from ()
+
+
+@command("selopensolid", aliases=("selopenpolysrf", "selopensolids"),
+         mutates=False)
+def cmd_selopensolid(ctx):
+    """Select all open solids and polysurfaces (with naked edges)."""
+    from ..core import geometry as g
+    _select_where(ctx, lambda o: _is_polysrf(o, g)
+                  and bool(g.naked_edges(o.shape)), "open solid(s)")
+    yield from ()
+
+
+@command("selcolor", aliases=("selcolour",), mutates=False)
+def cmd_selcolor(ctx):
+    """Select all objects with the same display colour as the picked
+    (or preselected) objects."""
+    objs = ctx.selection.objects()
+    if not objs:
+        objs = yield SelectReq("Select object with the colour to match",
+                               max_count=1)
+    colors = {tuple(ctx.scene.color_of(o)) for o in objs}
+    _select_where(ctx, lambda o: tuple(ctx.scene.color_of(o)) in colors,
+                  "object(s) of that colour")
+
+
+@command("selbad", aliases=("selbadobjects",), mutates=False)
+def cmd_selbad(ctx):
+    """Select all objects with invalid geometry."""
+    from ..core import geometry as g
+    from OCP.TopoDS import TopoDS_Shape
+
+    def _bad(o):
+        if not isinstance(o.shape, TopoDS_Shape):
+            return False
+        try:
+            return not g.is_valid(o.shape)
+        except Exception:
+            return True
+    _select_where(ctx, _bad, "bad object(s)")
+    yield from ()
+
+
 @command("selhatch", aliases=("selhatches",), mutates=False)
 def cmd_selhatch(ctx):
     """Select all hatches."""

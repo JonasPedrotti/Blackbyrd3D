@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **More selection commands.** SelClosedCrv, SelOpenCrv, SelColor, SelMesh,
+  SelClosedSolid, SelOpenSolid and SelBad select by curve state, colour,
+  open or closed polysurfaces and invalid geometry; the Rhino names work too.
 - **No black window after minimising.** Restoring the window from the
   taskbar draws it again in full; before, it could stay black until
   dragged.
