@@ -53,6 +53,10 @@ class PointReq(Req):
     # point -> a quick ghost (a DisplayMesh) shown while the cursor moves,
     # where preview_fn would be too slow to follow it
     draft_fn: object = None
+    # the ghost is drawn over everything, for one hidden inside a solid
+    ghost_on_top: bool = False
+    # a ghost shown before the cursor has moved
+    standing_ghost: object = None
     axis_lock: tuple | None = None        # (base, dir): pick along this axis
     number_from: object = None            # (base, dir) or point-fn: '10' ->
                                           # base+10*dir / number_from(10.0)
@@ -340,6 +344,9 @@ class SelectReq(Req):
     # Typed or clicked keywords that answer the prompt with their name in
     # place of the objects: Split's Points goes straight to picking points.
     extra_options: tuple = ()
+    # False keeps the gumball off what is picked, for picks that are only
+    # the start of the command
+    gumball: bool = True
 
 
 def _is_length(text: str, units: str) -> bool:

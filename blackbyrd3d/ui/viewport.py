@@ -2012,6 +2012,7 @@ class Viewport(QOpenGLWidget):
         self._preview_data = np.zeros((0, 3))
         self._ghost = None                     # DisplayMesh of pending result
         self._ghost_picture = None             # textured pending picture
+        self.ghost_on_top = False
         self._inline_text_editor = None
         self._inline_text_id = None
         self._marker_points: list = []
@@ -5741,7 +5742,8 @@ class Viewport(QOpenGLWidget):
         # the only thing that says what is on top — same reason the rubber
         # band stops testing depth
         flat = self.space != "model"
-        if flat:
+        on_top = flat or self.ghost_on_top
+        if on_top:
             GL.glDisable(GL.GL_DEPTH_TEST)
         if tris is not None:
             pts = rebased(tris, self._frame_anchor)
@@ -5762,7 +5764,7 @@ class Viewport(QOpenGLWidget):
                 dots = self._text_frame_dots(corners.astype(float), mvp)
                 if len(dots):
                     self._draw_thick_segments(dots, mvp, (*gold, 1.0), 2.0)
-        if flat:
+        if on_top:
             GL.glEnable(GL.GL_DEPTH_TEST)
 
     def _draw_ghost_points(self, mvp):

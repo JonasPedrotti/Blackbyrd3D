@@ -6759,6 +6759,63 @@ def close_holes(shape, edges=None) -> tuple:
     return d.Shape(), [w for _h, w in loops]
 
 
+def hole_loop(shape, edge_index: int) -> list:
+    """Indices of the edges of the hole loop that holds edge `edge_index`,
+    or just that edge when it is on no hole."""
+    edges = edges_of(shape)
+    edge = edges[edge_index]
+    for f in faces_of(shape):
+        for w in _inner_loops_holding(f, [edge]):
+            return [i for i, e in enumerate(edges)
+                    if any(e.IsSame(x) for x in edges_of(w))]
+    return [edge_index]
+
+
+def hole_feature(shape, edges) -> tuple:
+    """(closed shape, cut volume, added volume) of the holes, bosses or
+    pockets whose loops hold `edges`, for MoveHole and CopyHole.
+
+    The cut volume is what the hole takes out of the closed shape, the
+    added one what a boss puts on it; either is None when there is none."""
+    closed, _loops = close_holes(shape, edges)
+
+    def _part(a, b):
+        try:
+            part = boolean_difference(a, b)
+        except GeometryError:
+            return None
+        if volume(part) < 1e-9:
+            return None
+        return part
+
+    cut, added = _part(closed, shape), _part(shape, closed)
+    if cut is None and added is None:
+        raise GeometryError("The hole could not be told from the rest")
+    return closed, cut, added
+
+
+def place_hole(base, cut, added, offset: Point):
+    """`base` with a hole_feature's volumes put at `offset`, or None when
+    they do not reach it there."""
+    def _near(a, b):
+        (alo, ahi), (blo, bhi) = bbox(a), bbox(b)
+        return all(alo[i] <= bhi[i] + 1e-6 and blo[i] <= ahi[i] + 1e-6
+                   for i in range(3))
+
+    changed = False
+    if cut is not None:
+        moved = translate(cut, offset)
+        if _near(base, moved):
+            out = boolean_difference(base, moved)
+            if volume(base) - volume(out) > 1e-9:
+                base, changed = out, True
+    if added is not None:
+        moved = translate(added, offset)
+        if _near(base, moved) and shapes_touch(base, moved):
+            base, changed = boolean_union(base, moved), True
+    return unify_same_domain(base) if changed else None
+
+
 def _order_loop(curves: list) -> list:
     """Order and orient single-edge curves head-to-tail (greedy chaining)."""
     bs = [_edge_bspline(c) for c in curves]
