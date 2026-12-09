@@ -1571,6 +1571,7 @@ def selection_mark() -> QIcon:
 # out, so a glance down the column finds the hidden and the locked layers.
 
 _SWITCH_INK = {"on": QColor("#b8b9bd"), "off": QColor(150, 151, 156, 110),
+               "superposed": QColor("#8fb8de"),
                "locked": QColor("#e8e9ea"), "inherited": QColor("#7a7b80")}
 _switches: dict = {}
 
@@ -1586,6 +1587,23 @@ def _eye(p, open_: bool):
     p.restore()
     if not open_:
         p.drawLine(QPointF(3, 13.5), QPointF(13, 2.5))
+
+
+def _ghost_eye(p):
+    """A superposed layer: the eye's outline dashed, nothing in it to see,
+    and a cross where the pupil was, for the snaps it still offers."""
+    pen = p.pen()
+    p.save()
+    dashed = QPen(pen)
+    dashed.setDashPattern([2.0, 1.6])
+    p.setPen(dashed)
+    almond = QPainterPath(QPointF(2, 8))
+    almond.quadTo(QPointF(8, 0.3), QPointF(14, 8))
+    almond.quadTo(QPointF(8, 15.7), QPointF(2, 8))
+    p.drawPath(almond)
+    p.restore()
+    p.drawLine(QPointF(8, 5.5), QPointF(8, 10.5))
+    p.drawLine(QPointF(5.5, 8), QPointF(10.5, 8))
 
 
 def _padlock(p, shut: bool):
@@ -1611,11 +1629,15 @@ def _inked(drawer, ink: QColor):
 
 def switch_glyph(kind: str, state: str) -> QPixmap:
     """The glyph for a layer switch: `kind` "visible" or "locked", and
-    `state` "on" or "off", or "inherited" for a lock that is closed by a
-    parent rather than by the layer itself."""
+    `state` "on" or "off", "inherited" for a lock that is closed by a
+    parent rather than by the layer itself, or "superposed" for a layer
+    hidden but snapped to."""
     key = (kind, state)
     if key not in _switches:
-        if kind == "visible":
+        if kind == "visible" and state == "superposed":
+            ink = _SWITCH_INK["superposed"]
+            drawer = _ghost_eye
+        elif kind == "visible":
             ink = _SWITCH_INK["on" if state == "on" else "off"]
             drawer = lambda p: _eye(p, state == "on")  # noqa: E731
         else:

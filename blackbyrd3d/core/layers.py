@@ -171,6 +171,7 @@ class Layer:
     cut_line_width: float = DEFAULT_CUT_LINE_WIDTH  # mm round a cut; 0 = none
     cut_line_color: str = HATCH_INK  # "ink", "layer" or "#rrggbb"
     parent: str | None = None      # the layer this one sits under, if any
+    superposed: bool = False       # hidden but snapped to; visible is False
 
 
 class LayerManager:
@@ -178,7 +179,7 @@ class LayerManager:
         self._layers: dict[str, Layer] = {}
         self._order: list[str] = []
         self._counter = itertools.count(1)
-        self.current_id = DEFAULT_LAYER_ID
+        self._current_id = DEFAULT_LAYER_ID
         self._add(Layer(DEFAULT_LAYER_ID, "Default", _PALETTE[0]))
         # Called with a layer id when that layer is switched on, whoever
         # switched it. The scene sets it, to convert the geometry it read
@@ -270,6 +271,16 @@ class LayerManager:
         return (self._layers[layer_id].visible
                 and all(la.visible for la in self.ancestors(layer_id)))
 
+    def is_superposed(self, layer_id: str) -> bool:
+        """Whether the layer's objects are off screen but still snapped to:
+        it or a layer above it is superposed and none of them is hidden."""
+        chain = [self._layers[layer_id]] + self.ancestors(layer_id)
+        return (any(la.superposed for la in chain)
+                and all(la.visible or la.superposed for la in chain))
+
+    def any_superposed(self) -> bool:
+        return any(la.superposed for la in self._layers.values())
+
     def is_locked(self, layer_id: str) -> bool:
         """Whether the layer is really locked, its parents counted."""
         return (self._layers[layer_id].locked
@@ -278,6 +289,32 @@ class LayerManager:
     @property
     def current(self) -> Layer:
         return self._layers[self.current_id]
+
+    @property
+    def current_id(self) -> str:
+        return self._current_id
+
+    @current_id.setter
+    def current_id(self, layer_id: str):
+        """Make a layer the one drawn on, and switch it on and unlock it
+        with its parents: the active layer is never hidden or locked."""
+        self._current_id = layer_id
+        if layer_id not in self._layers:
+            return
+        for i in [la.id for la in self.ancestors(layer_id)] + [layer_id]:
+            if not self._layers[i].visible:
+                self.set_visible(i, True)
+            if self._layers[i].locked:
+                self.set_locked(i, False)
+
+    def guards_current(self, layer_id: str) -> bool:
+        """Whether hiding or locking this layer would hide or lock the
+        active one."""
+        if layer_id == self._current_id:
+            return True
+        return (self._current_id in self._layers
+                and any(la.id == layer_id
+                        for la in self.ancestors(self._current_id)))
 
     # -- mutations --
     def create(self, name: str | None = None,
@@ -299,18 +336,41 @@ class LayerManager:
     def rename(self, layer_id: str, name: str):
         self._layers[layer_id] = replace(self._layers[layer_id], name=name)
 
-    def set_visible(self, layer_id: str, visible: bool):
+    def set_visible(self, layer_id: str, visible: bool) -> bool:
+        """Switch a layer on or off. Says whether it was done: the active
+        layer and the layers above it stay on."""
+        if not visible and self.guards_current(layer_id):
+            return False
         branch = [layer_id] + [la.id for la in self.descendants(layer_id)]
         was = {i for i in branch if self.is_visible(i)}
-        self._layers[layer_id] = replace(self._layers[layer_id], visible=visible)
+        self._layers[layer_id] = replace(self._layers[layer_id],
+                                         visible=visible, superposed=False)
         if self.on_shown is None:
-            return
+            return True
         # Everything that came on, not only the layer that was clicked. A
         # child under a parent that was off has geometry nobody has
         # converted yet, and it is on screen now.
         for i in branch:
             if i not in was and self.is_visible(i):
                 self.on_shown(i)
+        return True
+
+    def set_superposed(self, layer_id: str) -> bool:
+        """Take a layer off screen but keep its objects to snap to. Says
+        whether it was done: the active layer and the layers above it
+        stay shown. Showing or hiding the layer ends it."""
+        if self.guards_current(layer_id):
+            return False
+        branch = [layer_id] + [la.id for la in self.descendants(layer_id)]
+        was = {i for i in branch if self.is_superposed(i)}
+        self._layers[layer_id] = replace(self._layers[layer_id],
+                                         visible=False, superposed=True)
+        if self.on_shown is not None:
+            # snapping needs the geometry a hidden layer put off converting
+            for i in branch:
+                if i not in was and self.is_superposed(i):
+                    self.on_shown(i)
+        return True
 
     def set_color(self, layer_id: str, color: tuple[float, float, float]):
         self._layers[layer_id] = replace(self._layers[layer_id], color=color)
@@ -495,8 +555,13 @@ class LayerManager:
         self._layers[layer_id] = replace(self._layers[layer_id],
                                          parent=parent_id)
 
-    def set_locked(self, layer_id: str, locked: bool):
+    def set_locked(self, layer_id: str, locked: bool) -> bool:
+        """Lock or unlock a layer. Says whether it was done: the active
+        layer and the layers above it stay unlocked."""
+        if locked and self.guards_current(layer_id):
+            return False
         self._layers[layer_id] = replace(self._layers[layer_id], locked=locked)
+        return True
 
     def remove(self, layer_id: str) -> list[str]:
         """Remove a layer and everything under it. Returns what went.
@@ -535,4 +600,4 @@ class LayerManager:
     def restore(self, snap: dict):
         self._layers = dict(snap["layers"])
         self._order = list(snap["order"])
-        self.current_id = snap["current"]
+        self._current_id = snap["current"]

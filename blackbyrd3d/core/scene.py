@@ -696,6 +696,22 @@ class Scene:
         self._visible_cache = (key, out)
         return list(out)
 
+    def snappable_objects(self) -> list[SceneObject]:
+        """What is snapped to: what is visible, and what sits on a
+        superposed layer, off screen but still there to snap to."""
+        out = self.visible_objects()
+        layers = self.layers
+        if not layers.any_superposed():
+            return out
+        ghost = {}
+        for o in self.all():
+            on = ghost.get(o.layer_id)
+            if on is None:
+                on = ghost[o.layer_id] = layers.is_superposed(o.layer_id)
+            if on and self._in_sight(o):
+                out.append(o)
+        return out
+
     def drawable_objects(self) -> list[SceneObject]:
         """Keep buffers for visible objects while a pick offers hidden ones.
 

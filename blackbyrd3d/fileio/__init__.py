@@ -297,6 +297,9 @@ def _import_file(scene, path: str, ext: str, report, replace: bool = False,
         made = _file_layers(scene, table, empty)
         n = _add_items(scene, items, report.part(0.95, 1.0), made,
                        hatches_in_colour=True)
+        # A layer the file hides but that stayed on as the current one
+        scene.realise_all([o.id for o in scene.visible_objects()
+                           if not o.shape_ready])
         _aim_details_at_model(scene, pages)
         _add_sheets(scene, pages, notes)
         if replace:
@@ -449,14 +452,31 @@ def _make_layer(scene, rung: dict, parent_id: str | None) -> str:
         if rung.get("color") is not None:
             scene.layers.set_color(existing.id, tuple(rung["color"]))
         if not rung.get("visible", True):
+            _hand_current_away(scene, existing.id)
             scene.layers.set_visible(existing.id, False)
         if rung.get("locked"):
+            _hand_current_away(scene, existing.id)
             scene.layers.set_locked(existing.id, True)
         if rung.get("print_width"):
             scene.layers.set_print_width(existing.id, rung["print_width"])
         if rung.get("print_color") is not None:
             scene.layers.set_print_color(existing.id, rung["print_color"])
     return existing.id
+
+
+def _hand_current_away(scene, layer_id: str):
+    """Make another shown, unlocked layer current when the file hides or
+    locks this one, which the current layer cannot be. With none to go to
+    it stays as it is."""
+    layers = scene.layers
+    if not layers.guards_current(layer_id):
+        return
+    branch = {layer_id} | {la.id for la in layers.descendants(layer_id)}
+    for layer in layers.all():
+        if (layer.id not in branch and layers.is_visible(layer.id)
+                and not layers.is_locked(layer.id)):
+            layers.current_id = layer.id
+            return
 
 
 class _Only:
