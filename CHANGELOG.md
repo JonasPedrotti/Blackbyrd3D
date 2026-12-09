@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Snaps beside a held direction.** With Tab held, a snap off the axis
+  gets a construction line to the axis, its label stays at the cursor, and
+  every snap is marked with a gold-rimmed point.
+
 ## 0.14.0
 
 - **Display modes on F5 to F9.** F5 Wireframe, F6 Ghosted, F7 Shaded, F8
