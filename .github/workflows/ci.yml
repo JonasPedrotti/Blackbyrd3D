@@ -64,8 +64,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: |
-          sudo apt-get update && sudo apt-get install -y libgl1 libegl1 \
-            libfontconfig1
+          pkgs="libgl1 libegl1 libfontconfig1"
+          sudo apt-get install -y --no-install-recommends $pkgs || {
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends $pkgs; }
       - uses: astral-sh/setup-uv@v7
         with:
           save-cache: false
