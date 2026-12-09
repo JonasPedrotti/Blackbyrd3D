@@ -5,8 +5,9 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
+from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import (
     QAbstractButton, QHBoxLayout, QLabel, QMenu, QMenuBar, QPushButton,
     QWidget,
@@ -289,8 +290,20 @@ class FramelessFrame(QObject):
                     and ev.type() == QEvent.Type.Show):
                 self._styled = True
                 _win32.add_frame_styles(int(self.window.winId()))
+            if (ev.type() == QEvent.Type.WindowStateChange
+                    and ev.oldState() & Qt.WindowState.WindowMinimized
+                    and not self.window.isMinimized()):
+                QTimer.singleShot(0, self, self._repaint_all)
             self._sync()
         return False
+
+    def _repaint_all(self):
+        """Windows drops the window's picture while it is minimised, and a
+        restore to the same size gives Qt no reason to draw it again: the
+        window stayed black until it was dragged."""
+        self.window.update()
+        for gl in self.window.findChildren(QOpenGLWidget):
+            gl.update()
 
     def _sync(self):
         w = self.window
