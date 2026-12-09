@@ -154,13 +154,13 @@ def test_a_click_in_the_middle_of_the_eye_hides_the_layer():
 def test_each_switch_says_what_it_is_and_what_a_click_does():
     scene, _h, panel, (a, _b, _c) = _panel()
 
-    assert _item(panel, a).toolTip(VISIBLE_COL) == "Visible: click to hide"
+    assert _item(panel, a).toolTip(VISIBLE_COL) ==         "Visible: click to hide, Ctrl+click to superpose"
     assert _item(panel, a).toolTip(LOCK_COL) == "Unlocked: click to lock"
 
     _click(panel, a, VISIBLE_COL)
     _click(panel, a, LOCK_COL)
 
-    assert _item(panel, a).toolTip(VISIBLE_COL) == "Hidden: click to show"
+    assert _item(panel, a).toolTip(VISIBLE_COL) ==         "Hidden: click to show, Ctrl+click to superpose"
     assert _item(panel, a).toolTip(LOCK_COL) == \
         "Locked: click to unlock. Its objects cannot be picked."
 

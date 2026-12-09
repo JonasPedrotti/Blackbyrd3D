@@ -36,6 +36,8 @@ _INHERITED_ROLE = Qt.ItemDataRole.UserRole + 1
 # code that reads it; the painter draws them apart from the name.
 _COUNT_ROLE = Qt.ItemDataRole.UserRole + 2
 _CURRENT_ROLE = Qt.ItemDataRole.UserRole + 3
+# on a visible cell: the layer is superposed, off screen but snapped to
+_SUPERPOSED_ROLE = Qt.ItemDataRole.UserRole + 4
 _MARK_W = 18          # the dot's column, before the name
 
 
@@ -129,6 +131,8 @@ class _SwitchDelegate(QStyledItemDelegate):
     def __init__(self, kind: str, parent=None):
         super().__init__(parent)
         self._kind = kind   # "visible" or "locked"
+        # the panel's, called with the cell a Ctrl+click on an eye landed on
+        self.on_ctrl_click = None
 
     def paint(self, painter, option, index):
         opt = QStyleOptionViewItem(option)
@@ -140,9 +144,12 @@ class _SwitchDelegate(QStyledItemDelegate):
             else QApplication.style()
         style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter,
                           opt.widget)
+        if _is_current(index):
+            return   # always shown and unlocked, so no switch to offer
         on = _checked(index.data(Qt.ItemDataRole.CheckStateRole))
-        state = ("on" if on else "inherited" if index.data(_INHERITED_ROLE)
-                 else "off")
+        state = ("on" if on else "superposed"
+                 if index.data(_SUPERPOSED_ROLE)
+                 else "inherited" if index.data(_INHERITED_ROLE) else "off")
         glyph = icons.switch_glyph(self._kind, state)
         size = glyph.deviceIndependentSize()
         rect = option.rect
@@ -153,10 +160,18 @@ class _SwitchDelegate(QStyledItemDelegate):
     def editorEvent(self, event, model, option, index):
         if not index.flags() & Qt.ItemFlag.ItemIsUserCheckable:
             return False
+        if _is_current(index):
+            return event.type() in (QEvent.Type.MouseButtonRelease,
+                                    QEvent.Type.MouseButtonDblClick)
         if event.type() == QEvent.Type.MouseButtonRelease:
             if (event.button() != Qt.MouseButton.LeftButton
                     or not option.rect.contains(event.position().toPoint())):
                 return False
+            if (event.modifiers() & Qt.KeyboardModifier.ControlModifier
+                    and self._kind == "visible"
+                    and self.on_ctrl_click is not None):
+                self.on_ctrl_click(index)
+                return True
             on = _checked(index.data(Qt.ItemDataRole.CheckStateRole))
             model.setData(index, Qt.CheckState.Unchecked if on
                           else Qt.CheckState.Checked,
@@ -200,6 +215,11 @@ def _checked(state) -> bool:
     """Whether a check state, as an enum or the int a model hands back, is
     on."""
     return state in (Qt.CheckState.Checked, Qt.CheckState.Checked.value)
+
+
+def _is_current(index) -> bool:
+    """Whether a cell is on the active layer's row."""
+    return bool(index.siblingAtColumn(_NAME_COL).data(_CURRENT_ROLE))
 
 
 def _id_of(item) -> str:
@@ -459,8 +479,9 @@ class LayersPanel(QWidget):
             QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tree.header().setStretchLastSection(False)
         self.tree.setItemDelegateForColumn(_NAME_COL, _NameDelegate(self.tree))
-        self.tree.setItemDelegateForColumn(
-            _VISIBLE_COL, _SwitchDelegate("visible", self.tree))
+        eye = _SwitchDelegate("visible", self.tree)
+        eye.on_ctrl_click = self._superpose_click
+        self.tree.setItemDelegateForColumn(_VISIBLE_COL, eye)
         self.tree.setItemDelegateForColumn(
             _LOCK_COL, _SwitchDelegate("locked", self.tree))
         self.tree.setItemDelegateForColumn(
@@ -576,8 +597,13 @@ class LayersPanel(QWidget):
         item.setCheckState(
             _VISIBLE_COL, Qt.CheckState.Checked if layer.visible
             else Qt.CheckState.Unchecked)
-        item.setToolTip(_VISIBLE_COL, "Visible: click to hide" if layer.visible
-                        else "Hidden: click to show")
+        item.setData(_VISIBLE_COL, _SUPERPOSED_ROLE, layer.superposed)
+        item.setToolTip(_VISIBLE_COL, (
+            "Visible: click to hide, Ctrl+click to superpose"
+            if layer.visible
+            else "Superposed: hidden but snapped to. Click to show"
+            if layer.superposed
+            else "Hidden: click to show, Ctrl+click to superpose"))
         # Likewise the lock: the layer's own, with a parent's lock drawn as
         # a dimmer padlock and said in the tooltip.
         layers = self.scene.layers
@@ -716,9 +742,12 @@ class LayersPanel(QWidget):
             in_sight = clipping.in_sight(self.scene) if hiding else set()
             self.history.checkpoint(label)
             with self.scene.batched():
-                for target in targets:
-                    setter(target, on)
+                kept = [t for t in targets if setter(t, on) is False]
                 self.scene.notify()
+            if kept:
+                self.said.emit("The current layer stays "
+                               + ("visible." if column == _VISIBLE_COL
+                                  else "unlocked."))
             note = clipping.still_cuts(
                 clipping.hidden_since(self.scene, in_sight))
             if note:
@@ -730,6 +759,31 @@ class LayersPanel(QWidget):
                 self.history.checkpoint("rename layer")
                 self.scene.layers.rename(layer_id, text)
             self.scene.notify()
+
+    def _superpose_click(self, index):
+        """Ctrl+click on an eye: superpose the layer, or the picked layers
+        when it is one of them, and show again those already superposed."""
+        item = self.tree.itemFromIndex(index)
+        if item is None:
+            return
+        layer_id = self._layer_id(item)
+        selected = self._selected_layer_ids()
+        targets = selected if layer_id in selected else {layer_id}
+        layers = self.scene.layers
+        # Qt is still inside the click, so the redraw waits a turn
+        self._in_item_change = True
+        try:
+            self.history.checkpoint("layer superposition")
+            with self.scene.batched():
+                kept = [t for t in targets
+                        if not (layers.set_visible(t, True)
+                                if layers.get(t).superposed
+                                else layers.set_superposed(t))]
+                self.scene.notify()
+        finally:
+            self._in_item_change = False
+        if kept:
+            self.said.emit("The current layer cannot be superposed.")
 
     def _edit_item(self, item, column):
         """A double-click on the name chooses the layer to draw on."""

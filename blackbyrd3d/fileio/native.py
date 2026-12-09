@@ -220,6 +220,7 @@ def _save_scene(scene, path, thumbnail, progress):
                 "name": layer.name,
                 "color": list(layer.color),
                 "visible": layer.visible,
+                "superposed": layer.superposed,
                 "locked": layer.locked,
                 "lineweight": layer.lineweight,
                 "linetype": layer.linetype,
@@ -594,6 +595,8 @@ def merge_scene(scene, path: str, notes: list | None = None,
             parent = target_layer(source.parent) if source.parent else None
             found = scene.layers.create(source.name, source.color, parent=parent)
             scene.layers.set_visible(found.id, source.visible)
+            if source.superposed:
+                scene.layers.set_superposed(found.id)
             scene.layers.set_locked(found.id, source.locked)
             scene.layers.set_linetype(found.id, source.linetype)
             scene.layers.set_print_width(found.id, source.print_width)
@@ -782,9 +785,7 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None):
             layers.set_color(layer_id, tuple(ld["color"]))
         else:
             layer_id = layers.create(ld["name"], tuple(ld["color"])).id
-        layers.set_visible(layer_id, ld.get("visible", True))
         layers.set_linetype(layer_id, ld.get("linetype", "Continuous"))
-        layers.set_locked(layer_id, ld.get("locked", False))
         _restore_widths(layers, layer_id, ld)
         layers.set_hatch(layer_id, ld.get("hatch", ""))
         _copy_hatch_look(layers, layer_id, ld)
@@ -806,6 +807,14 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None):
 
     current = doc.get("current_layer", "default")
     layers.current_id = id_map.get(current, "default")
+    # After the current layer is known, which stays on and unlocked
+    # whatever the file says
+    for ld in doc.get("layers", []):
+        if ld["id"] in id_map:
+            layers.set_visible(id_map[ld["id"]], ld.get("visible", True))
+            if ld.get("superposed"):
+                layers.set_superposed(id_map[ld["id"]])
+            layers.set_locked(id_map[ld["id"]], ld.get("locked", False))
     scene.named_views = dict(doc.get("named_views", {}))
     scene.view_settings = view_settings.from_json(doc.get("view_settings"),
                                                   blobs)

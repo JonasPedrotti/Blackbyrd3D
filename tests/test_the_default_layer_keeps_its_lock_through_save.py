@@ -23,6 +23,8 @@ def _round_trip(scene, tmp_path):
 def test_a_locked_default_layer_opens_locked(tmp_path):
     scene = Scene()
     scene.add(g.make_box((0, 0, 0), 1, 1, 1), layer_id=DEFAULT_LAYER_ID)
+    # the current layer cannot be locked
+    scene.layers.current_id = scene.layers.create("Work").id
     scene.layers.set_locked(DEFAULT_LAYER_ID, True)
     out = _round_trip(scene, tmp_path)
     assert out.layers.get(DEFAULT_LAYER_ID).locked

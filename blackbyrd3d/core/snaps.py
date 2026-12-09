@@ -708,6 +708,11 @@ def _crossings_on_screen(segs, camera, touching: bool) -> list[tuple]:
 
 
 class SnapIndex:
+    def _snappable(self):
+        # a sheet's paper has no layers to superpose
+        own = getattr(self.scene, "snappable_objects", None)
+        return own() if own is not None else self.scene.visible_objects()
+
     def __init__(self, scene, config=None):
         self.scene = scene
         self._cache: dict[str, tuple[int, list]] = {}
@@ -783,7 +788,7 @@ class SnapIndex:
         start = time.perf_counter()
         if self._warm_queue is None:
             self._warm_queue = collections.deque(
-                obj.id for obj in self.scene.visible_objects()
+                obj.id for obj in self._snappable()
                 if not isinstance(obj.shape, PointCloudShape))
         queue = self._warm_queue
         while queue:
@@ -1061,7 +1066,7 @@ class SnapIndex:
         crosses the edges near the cursor counts as an intersection too."""
         if not self.enabled:
             return None
-        objects = self.scene.visible_objects()
+        objects = self._snappable()
         if exclude_ids:
             objects = [obj for obj in objects if obj.id not in exclude_ids]
         visible_ids = {obj.id for obj in objects}

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Current layer always shown and unlocked.** Making a layer current shows
+  and unlocks it, and the current layer has no eye or padlock to switch.
+- **Superposed layers.** Ctrl+click on a layer's eye hides its objects but
+  keeps them to snap to; files saved with it open fine in older versions,
+  where the layer is simply hidden.
 - **More selection commands.** SelClosedCrv, SelOpenCrv, SelColor, SelMesh,
   SelClosedSolid, SelOpenSolid and SelBad select by curve state, colour,
   open or closed polysurfaces and invalid geometry; the Rhino names work too.

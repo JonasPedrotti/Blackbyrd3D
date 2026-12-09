@@ -1254,9 +1254,12 @@ def cmd_layer(ctx):
             ctx.echo(f"No layer named '{name}'.")
         else:
             in_sight = clipping.in_sight(ctx.scene)
-            layers.set_visible(layer.id, action == "Show")
-            ctx.echo(f"Layer '{layer.name}' "
-                     f"{'shown' if action == 'Show' else 'hidden'}.")
+            if layers.set_visible(layer.id, action == "Show"):
+                ctx.echo(f"Layer '{layer.name}' "
+                         f"{'shown' if action == 'Show' else 'hidden'}.")
+            else:
+                ctx.echo(f"Layer '{layer.name}' is current and stays "
+                         f"visible.")
             note = clipping.still_cuts(
                 clipping.hidden_since(ctx.scene, in_sight))
             if note:
