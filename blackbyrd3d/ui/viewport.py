@@ -16,7 +16,7 @@ import numpy as np
 import shiboken6
 from OpenGL import GL
 from PySide6.QtCore import QObject, QPoint, QTimer, Qt, Signal
-from PySide6.QtGui import QCursor, QOpenGLContext
+from PySide6.QtGui import QColor, QCursor, QImage, QOpenGLContext, QPixmap
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -693,6 +693,60 @@ def _gl_version():
         return GL.glGetString(GL.GL_VERSION)
     except Exception:                                         # noqa: BLE001
         return None
+
+
+_ARROWHEAD_CURSORS: dict[tuple[int, float], QCursor] = {}
+
+
+def _system_cursor_px(dpr: float) -> int:
+    if sys.platform == "win32":
+        n = ctypes.windll.user32.GetSystemMetrics(14)       # SM_CYCURSOR
+        if n > 0:
+            return n
+    return round(32 * dpr)
+
+
+# the system arrow's head at 32 px, its outline and back slants unchanged
+_ARROWHEAD = (
+    "##",
+    "###",
+    "#o##",
+    "#oo##",
+    "#ooo##",
+    "#oooo##",
+    "#ooooo##",
+    "#oooooo##",
+    "#ooooooo##",
+    "#oooooooo##",
+    "#ooooooooo##",
+    "#oooooooooo#",
+    "#oooo#######",
+    "#ooo#",
+    "#oo#",
+    "#o##",
+    "###",
+)
+
+
+def _arrowhead_cursor(dpr: float) -> QCursor:
+    """The arrow without its tail: a command is running, but wants no point."""
+    n = _system_cursor_px(dpr)
+    cur = _ARROWHEAD_CURSORS.get((n, dpr))
+    if cur is not None:
+        return cur
+    img = QImage(32, 32, QImage.Format.Format_ARGB32)
+    img.fill(Qt.GlobalColor.transparent)
+    for y, row in enumerate(_ARROWHEAD):
+        for x, c in enumerate(row):
+            img.setPixelColor(x, y, QColor(0, 0, 0) if c == "#"
+                              else QColor(255, 255, 255))
+    pix = QPixmap.fromImage(img)
+    if n != 32:
+        pix = pix.scaled(n, n, Qt.AspectRatioMode.IgnoreAspectRatio,
+                         Qt.TransformationMode.FastTransformation)
+    pix.setDevicePixelRatio(dpr)
+    cur = _ARROWHEAD_CURSORS[(n, dpr)] = QCursor(pix, 0, 0)
+    return cur
 
 
 class ShaderError(RuntimeError):
@@ -1892,6 +1946,7 @@ class Viewport(QOpenGLWidget):
         from ..core.view_settings import Background
         self.background = Background()
         self.point_mode = False             # command wants a point click
+        self.command_active = False         # a command runs, whatever it asks
         self.showing_for_pick = False       # lit only to be seen, not held
         from ..core.cplane import CPlane
         self.cplane = CPlane()
@@ -5990,12 +6045,15 @@ class Viewport(QOpenGLWidget):
         goes over everything, and is placed by its own rounding and scaling
         rather than by the projection the point is drawn with."""
         if not self.point_mode:
-            shape = "arrow"
+            shape = "busy" if self.command_active else "arrow"
         else:
             shape = "drawn" if self.space == "model" else "cross"
         if shape == getattr(self, "_cursor_shape", None):
             return
         self._cursor_shape = shape
+        if shape == "busy":
+            self.setCursor(_arrowhead_cursor(self.devicePixelRatioF()))
+            return
         self.setCursor(QCursor({
             "drawn": Qt.CursorShape.BlankCursor,
             "cross": Qt.CursorShape.CrossCursor,
@@ -6011,6 +6069,10 @@ class Viewport(QOpenGLWidget):
         if on != self._readout_wanted:
             self._readout_wanted = on
             self._update_draw_readout()
+
+    def set_command_active(self, on: bool):
+        self.command_active = bool(on)
+        self._update_cursor()
 
     def set_point_mode(self, on: bool):
         self.point_mode = on

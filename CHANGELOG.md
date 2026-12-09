@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Command cursor.** While a command runs but wants no point, the
+  viewport shows the arrowhead without its tail.
 - **MoveHole and CopyHole.** Move or copy holes, pockets and bosses of a
   solid, on the same solid or onto others, with the hole's edges shown
   through the material while placing it.
