@@ -55,8 +55,9 @@ def _trsf(matrix):
 
 # The geometry definitions share out, by kernel identity: what moves it
 # keeps sharing it (geometry._apply_trsf asks), so a moved or turned chair
-# is still one of the three.
-_SHARED: set = set()
+# is still one of the three. Each entry holds its geometry, so the address
+# its identity hashes cannot be freed and handed to an unrelated shape.
+_SHARED: dict = {}
 
 
 def place(base, matrix):
@@ -65,7 +66,7 @@ def place(base, matrix):
     geometry."""
     if not shareable(base) or not rigid(matrix):
         return None
-    _SHARED.add(_identity(base))
+    _SHARED[_identity(base)] = base
     return moved(base, _trsf(matrix))
 
 

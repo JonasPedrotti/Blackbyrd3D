@@ -155,3 +155,14 @@ def test_blocks_count_instances_not_pieces(scene):
                   if bd["name"] == "widget")
     # widget 1, widget 2, the squashed one and the one inside the assembly
     assert counts[widget] == 4
+
+
+def test_a_new_shape_is_never_taken_for_freed_block_geometry():
+    import gc
+    matrix = np.eye(4)
+    matrix[0, 3] = 5
+    for _ in range(200):
+        blocks.place(g.make_box((0, 0, 0), 1, 1, 1), matrix)
+    gc.collect()
+    fresh = [g.make_box((0, 0, 0), 2, 2, 2) for _ in range(200)]
+    assert not any(blocks.is_shared(shape) for shape in fresh)

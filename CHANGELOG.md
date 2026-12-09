@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Copies stay independent.** A copied or moved object no longer stays
+  linked to its original after a block was deleted.
 - **Command cursor.** While a command runs but wants no point, the
   viewport shows the arrowhead without its tail.
 - **MoveHole and CopyHole.** Move or copy holes, pockets and bosses of a
