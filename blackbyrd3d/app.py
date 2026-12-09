@@ -1780,6 +1780,8 @@ class MainWindow(QMainWindow):
         # Only guess at command names at the "Command" prompt; mid-command the
         # words belong to the command, not to the registry.
         self.command_line.awaiting_command = not busy
+        for vp in self.all_viewports():
+            vp.set_command_active(busy)
         if isinstance(req, PointReq):
             base = req.rubber_from
             if base is None and req.rubber_pts:
