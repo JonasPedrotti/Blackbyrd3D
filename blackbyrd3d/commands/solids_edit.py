@@ -653,6 +653,136 @@ def cmd_pushpull(ctx):
                  f"{ctx.scene.format_length(dist)}.")
 
 
+def _pick_holes(ctx, verb):
+    """{obj_id: (closed, cut, added)} for the holes whose edges are
+    picked."""
+    if not _subobject_edge_map(ctx):
+        picked = []
+        while True:
+            prompt = (f"Select an edge of the hole to {verb}" if not picked
+                      else f"Select another hole to {verb}, Enter when done")
+            yield SelectReq(prompt, kinds=("solid",), want_edge=True,
+                            allow_preselected=False, gumball=False,
+                            min_count=1 if not picked else 0)
+            clicked = [s for s in ctx.selection.subobjects
+                       if s[1] == "edge" and s not in picked]
+            if not clicked:
+                break
+            for obj_id, _kind, idx in clicked:
+                obj = ctx.scene.get(obj_id)
+                picked += [(obj_id, "edge", i)
+                           for i in g.hole_loop(obj.shape, idx)
+                           if (obj_id, "edge", i) not in picked]
+            ctx.selection.set_subobjects(picked)
+        ctx.selection.set_subobjects(picked)
+    holes = {}
+    for obj_id, edges in _subobject_edge_map(ctx).items():
+        obj = ctx.scene.get(obj_id)
+        if obj is None or obj.kind != "solid":
+            continue
+        try:
+            holes[obj_id] = g.hole_feature(obj.shape, edges)
+        except g.GeometryError as exc:
+            ctx.echo(f"{obj.name}: {exc}")
+    ctx.selection.set_subobjects([])
+    if not holes:
+        ctx.echo("Click an edge of a hole, boss or pocket in a solid.")
+    return holes
+
+
+def _hole_edges(holes):
+    """The edges of the picked holes, meshed once: what their ghost is."""
+    from ..core.tessellate import tessellate
+    return tessellate(g.make_compound(
+        [e for _closed, cut, added in holes.values()
+         for v in (cut, added) if v is not None for e in g.edges_of(v)]))
+
+
+def _hole_base(prompt, mesh):
+    from .base import PointReq
+    return PointReq(prompt, preview_fn=lambda _p: mesh, standing_ghost=mesh,
+                    ghost_on_top=True)
+
+
+def _hole_target(prompt, p1, mesh, allow_empty=False):
+    """The point to put the holes at, their edges ghosted there and seen
+    through the solid they are in."""
+    from .base import PointReq
+
+    def _ghost(p):
+        return mesh.shifted(tuple(b - a for a, b in zip(p1, p)))
+
+    return PointReq(prompt, rubber_from=p1, preview_fn=_ghost,
+                    standing_ghost=mesh, allow_empty=allow_empty,
+                    ghost_on_top=True)
+
+
+def _put_holes(ctx, holes, offset, move):
+    """Put the holes at `offset` into every solid they reach there; a
+    moved hole leaves its own solid closed. The number of solids changed."""
+    done = 0
+    for o in ctx.scene.selectable_objects():
+        if o.kind != "solid":
+            continue
+        source = move and o.id in holes
+        shape = holes[o.id][0] if source else o.shape
+        changed = source
+        try:
+            for _closed, cut, added in holes.values():
+                out = g.place_hole(shape, cut, added, offset)
+                if out is not None:
+                    shape, changed = out, True
+        except g.GeometryError as exc:
+            ctx.echo(f"{o.name}: {exc}")
+            continue
+        if changed:
+            ctx.scene.replace_shape(o.id, shape)
+            done += 1
+    return done
+
+
+@command("movehole")
+def cmd_movehole(ctx):
+    """Move holes, bosses or pockets of a solid: click an edge of each,
+    Enter, then the point to move from and the point to move to, on the
+    same solid or another. The place they leave is closed."""
+    holes = yield from _pick_holes(ctx, "move")
+    if not holes:
+        return
+    mesh = _hole_edges(holes)
+    p1 = yield _hole_base("Point to move the hole from", mesh)
+    p2 = yield _hole_target("Point to move the hole to", p1, mesh)
+    offset = tuple(b - a for a, b in zip(p1, p2))
+    done = _put_holes(ctx, holes, offset, move=True)
+    if done:
+        ctx.echo(f"Moved the holes, {done} solid(s) changed.")
+
+
+@command("copyhole")
+def cmd_copyhole(ctx):
+    """Copy holes, bosses or pockets of a solid: click an edge of each,
+    Enter, then the point to copy from and as many points to copy to as
+    wanted, on the same solid or others, Enter when done."""
+    holes = yield from _pick_holes(ctx, "copy")
+    if not holes:
+        return
+    mesh = _hole_edges(holes)
+    p1 = yield _hole_base("Point to copy the hole from", mesh)
+    count = 0
+    while True:
+        p2 = yield _hole_target("Point to copy the hole to (Enter to "
+                                "finish)", p1, mesh,
+                                allow_empty=count > 0)
+        if p2 is None:
+            break
+        offset = tuple(b - a for a, b in zip(p1, p2))
+        if not _put_holes(ctx, holes, offset, move=False):
+            ctx.echo("The hole reaches no solid there.")
+            continue
+        count += 1
+    ctx.echo(f"Copied the holes {count} time(s).")
+
+
 _DRAFT_STICKY = {"DraftAngle": "3", "Neutral": "Bottom"}
 
 

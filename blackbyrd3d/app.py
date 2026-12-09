@@ -1706,6 +1706,8 @@ class MainWindow(QMainWindow):
         req = self.processor.request
         if isinstance(req, OptionReq) and req.preview_fn is not None:
             return self.processor.preview_for(req.default)
+        if isinstance(req, PointReq):
+            return req.standing_ghost
         return None
 
     def _live_preview(self, text: str, *, use_cursor=False):
@@ -1759,7 +1761,9 @@ class MainWindow(QMainWindow):
         # every pane, because a ghost is set on every pane: clearing one of
         # them leaves a preview on the others that no command owns any more
         ghost = self._standing_ghost()
+        on_top = bool(getattr(req, "ghost_on_top", False))
         for vp in self.all_viewports():
+            vp.ghost_on_top = on_top
             vp.set_ghost(ghost)
         # Let a new request show its first pointer preview immediately.
         self._ghost_timer = None
@@ -1767,7 +1771,8 @@ class MainWindow(QMainWindow):
         self.command_line.point_pending = isinstance(req, PointReq)
         # what a pick prompt keeps lit is there to be seen, not dragged:
         # a gumball on Trim's cutter would catch the click on the part
-        showing = bool(getattr(req, "shown", ()))
+        showing = (bool(getattr(req, "shown", ()))
+                   or not getattr(req, "gumball", True))
         for vp in self.all_viewports():
             vp.showing_for_pick = showing
         # Space submits like Enter everywhere but a free-text prompt

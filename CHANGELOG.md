@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **MoveHole and CopyHole.** Move or copy holes, pockets and bosses of a
+  solid, on the same solid or onto others, with the hole's edges shown
+  through the material while placing it.
 - **Current layer always shown and unlocked.** Making a layer current shows
   and unlocks it, and the current layer has no eye or padlock to switch.
 - **Superposed layers.** Ctrl+click on a layer's eye hides its objects but
