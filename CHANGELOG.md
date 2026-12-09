@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Display modes on F5 to F9.** F5 Wireframe, F6 Ghosted, F7 Shaded, F8
+  Plaster and F9 Plaster Color, also while a command runs; Isometric, Grid,
+  Ortho and Grid Snap keep their menu entries and can get a key in the
+  settings.
 - **Copies stay independent.** A copied or moved object no longer stays
   linked to its original after a block was deleted.
 - **Command cursor.** While a command runs but wants no point, the

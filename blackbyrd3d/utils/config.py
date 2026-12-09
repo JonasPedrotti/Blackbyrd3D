@@ -52,11 +52,14 @@ DEFAULT_SHORTCUTS = {
     "F2": "front",
     "F3": "right",
     "F4": "perspective",
-    "F5": "isometric",
+    "F5": "wireframe",
+    "F6": "ghosted",
+    "F7": "shaded",
+    "F8": "plaster",
+    "F9": "plastercolor",
     "Ctrl+E": "zoomextents",
     "Ctrl+Shift+A": "assistant",
     "Ctrl+M": "maximizeviewport",
-    "F7": "grid",
     "Ctrl+P": "printsheets",
     "Ctrl+Shift+P": "commandpalette",
     "Ctrl+`": "scripteditor",
@@ -69,14 +72,14 @@ DEFAULT_SHORTCUTS = {
     "Ctrl+Shift+L": "unlockall",
     "Ctrl+T": "trim",
     "Ctrl+J": "join",
-    "F8": "ortho",
-    "F9": "gridsnap",
     "Ctrl+W": "zoomwindow",
     "Home": "undoview",
     "End": "redoview",
     "Ctrl+Shift+E": "zoomextents",
 }
-SHORTCUT_DEFAULTS_VERSION = 2
+SHORTCUT_DEFAULTS_VERSION = 3
+_FKEYS_BEFORE_V3 = {"F5": "isometric", "F7": "grid",
+                    "F8": "ortho", "F9": "gridsnap"}
 
 DEFAULTS = {
     "mouse": {
@@ -187,6 +190,12 @@ class Config:
             # Ctrl+P opens the print dialog since version 2; a key bound
             # to anything else was the user's choice and stays
             self.data["shortcuts"]["Ctrl+P"] = "printsheets"
+        if stored.get("shortcut_defaults_version", 0) < 3:
+            # F5 to F9 switch display modes since version 3; keys the user
+            # bound to something else stay theirs
+            for key, old in _FKEYS_BEFORE_V3.items():
+                if self.data["shortcuts"].get(key) == old:
+                    self.data["shortcuts"][key] = DEFAULT_SHORTCUTS[key]
         if isinstance(self.data.get("spacemouse"), dict):
             from ..ui.spacemouse import upgrade_settings
             upgrade_settings(self.data["spacemouse"])

@@ -15,17 +15,18 @@ remappable in *Settings → Shortcuts* and *Settings → Mouse*.
 | **Alt + right-drag** | Turn to face the nearest axis (see below) |
 | **Scroll wheel** | Zoom (anchors on the cursor) |
 | ++f1++ / ++f2++ / ++f3++ / ++f4++ | Top / Front / Right / Perspective |
+| ++f5++ / ++f6++ / ++f7++ | Wireframe / Ghosted / Shaded display |
+| ++f8++ / ++f9++ | Plaster / Plaster Color display |
 | ++ctrl+e++ / ++ctrl+shift+e++ | Zoom to fit (extents) |
 | ++ctrl+w++ | Zoom into a window picked with two corners |
 | ++home++ / ++end++ | Undo / redo camera changes, without undoing model edits |
-| ++f7++ | Toggle grid |
-| ++f8++ | Toggle Ortho (constrain picked points to construction-plane axes) |
 | Hold ++shift++ while picking | Ortho while held, or free if Ortho is on: points keep to an axis, and a rectangle's second corner makes a square |
-| ++f9++ | Toggle grid snap |
 
-F8 and F9 can change drawing constraints while a command is waiting for a
-point; the unfinished drawing continues. Home and End navigate view history
-when the command prompt is empty. When editing text, they move the caret.
+F5 to F9 switch the display while a command is waiting for a point; the
+unfinished drawing continues. So do the Ortho and Grid Snap buttons, which
+have no key of their own but can get one in *Settings → Shortcuts*. Home
+and End navigate view history when the command prompt is empty. When
+editing text, they move the caret.
 
 These are Rhino's chords. Orbit can be moved to the **middle** mouse button
 in *Settings → Mouse*; whichever button orbits is the one that takes the

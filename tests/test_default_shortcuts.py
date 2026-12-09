@@ -18,8 +18,11 @@ PRESETS = {
     "Ctrl+Shift+L": "unlockall",
     "Ctrl+T": "trim",
     "Ctrl+J": "join",
-    "F8": "ortho",
-    "F9": "gridsnap",
+    "F5": "wireframe",
+    "F6": "ghosted",
+    "F7": "shaded",
+    "F8": "plaster",
+    "F9": "plastercolor",
     "Ctrl+W": "zoomwindow",
     "Home": "undoview",
     "End": "redoview",
@@ -99,7 +102,7 @@ def test_custom_equivalent_key_spellings_take_precedence_over_presets(
     for sequence, command in [
         ("Ctrl+G", "line"), ("Ctrl+Shift+G", "circle"),
         ("F8", "grid"), ("Ctrl+E", "top"),
-        ("F9", "gridsnap"), ("Ctrl+H", "hide"),
+        ("F9", "plastercolor"), ("Ctrl+H", "hide"),
     ]:
         fired.clear()
         window.command_line.input.clear()
@@ -114,12 +117,20 @@ def test_existing_shortcuts_remain_usable(open_window, monkeypatch):
     for sequence, command in [
         ("Ctrl+E", "zoomextents"), ("Ctrl+A", "selall"),
         ("Ctrl+Z", "undo"), ("Ctrl+Y", "redo"),
-        ("F2", "front"), ("F7", "grid"),
+        ("F2", "front"), ("F7", "shaded"),
         ("F10", "pointson"), ("F11", "pointsoff"),
     ]:
         fired.clear()
         press(window, sequence)
         assert fired == [command], (sequence, fired)
+
+
+def bind_drawing_controls(window):
+    """Ortho and grid snap have no factory key; tests give them F8 and F9."""
+    shortcuts = dict(window.cfg.get("shortcuts") or {})
+    shortcuts.update({"F8": "ortho", "F9": "gridsnap"})
+    window.cfg.set("shortcuts", shortcuts)
+    window.apply_user_shortcuts()
 
 
 def _lines(window):
@@ -171,6 +182,7 @@ def test_lock_and_unlock_all_keys_release_unselected_objects(open_window):
 def test_drawing_control_keys_toggle_once_per_press(
         open_window, sequence, attribute):
     window = open_window()
+    bind_drawing_controls(window)
     before = getattr(window.viewport, attribute)
     press(window, sequence)
     assert getattr(window.viewport, attribute) is not before
@@ -242,3 +254,42 @@ def test_old_settings_get_ctrl_p_on_the_dialog_unless_it_was_rebound(
                                 "shortcuts": {"Ctrl+P": bound}}),
                     encoding="utf-8")
     assert Config(str(path)).get("shortcuts", "Ctrl+P") == becomes
+
+
+@pytest.mark.parametrize("key, old, new", [
+    ("F5", "isometric", "wireframe"), ("F7", "grid", "shaded"),
+    ("F8", "ortho", "plaster"), ("F9", "gridsnap", "plastercolor"),
+])
+def test_old_settings_get_display_modes_on_f5_to_f9(tmp_path, key, old, new):
+    from blackbyrd3d.utils.config import Config
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"shortcut_defaults_version": 2,
+                                "shortcuts": {key: old}}),
+                    encoding="utf-8")
+    cfg = Config(str(path))
+    assert cfg.get("shortcuts", key) == new
+    assert cfg.get("shortcuts", "F6") == "ghosted"
+
+
+def test_old_settings_keep_their_own_f_key_choices(tmp_path):
+    from blackbyrd3d.utils.config import Config
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"shortcut_defaults_version": 2,
+                                "shortcuts": {"F8": "line", "F6": "circle"}}),
+                    encoding="utf-8")
+    cfg = Config(str(path))
+    assert cfg.get("shortcuts", "F8") == "line"
+    assert cfg.get("shortcuts", "F6") == "circle"
+
+
+def test_display_key_keeps_a_line_waiting_for_its_next_point(open_window):
+    window = open_window()
+    window.run_command("line")
+    processor = window.processor
+    processor.provide_text("0,0,0")
+    active = processor.active
+    press(window, "F7")
+    assert window.viewport.display_mode == "shaded"
+    assert processor.busy and processor.active is active
+    processor.provide_text("10,0,0")
+    assert len(window.scene.all()) == 1
