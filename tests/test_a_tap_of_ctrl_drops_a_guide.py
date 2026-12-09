@@ -97,8 +97,9 @@ def test_guides_and_the_rail_in_use_are_drawn(monkeypatch):
     monkeypatch.setattr(module, "GL", MagicMock())
     monkeypatch.setattr(vp, "_preview", Buffer())
     monkeypatch.setattr(vp, "_draw_lines", lambda *a, **k: None)
+    monkeypatch.setattr(vp, "_draw_markers_in", lambda *a, **k: None)
     vp._draw_preview(None)
-    assert drawn == [2, 4]                  # rail, guide; the snap is a label
+    assert drawn == [2, 4, 1]               # rail, guide, snap marker
 
 
 # -- lining up --
