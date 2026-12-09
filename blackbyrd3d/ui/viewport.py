@@ -2790,8 +2790,12 @@ class Viewport(QOpenGLWidget):
             cx, cy = anchor
             text = " × ".join(self._readout_length(v) for v in lengths)
         else:
-            # before the first point there is no leg, only the snap's name
-            anchor = self._readout_anchor(span[1] if length else snap[0])
+            # before the first point there is no leg, only the snap's name;
+            # a snap off a held axis keeps its label by the cursor
+            off = self._snap_off_axis() if snap is not None else None
+            anchor = self._readout_anchor(
+                off[0] if off is not None
+                else span[1] if length else snap[0])
             if anchor is None:              # cursor point behind the camera
                 self._draw_readout.setVisible(False)
                 return
@@ -5112,6 +5116,23 @@ class Viewport(QOpenGLWidget):
             return self._active_snap
         return None
 
+    def _snap_off_axis(self):
+        """With a direction held, the snap that set the distance and the
+        point it puts on the axis, when the two lie apart."""
+        if self.space != "model" or not self.point_mode:
+            return None
+        snap = self._active_snap
+        locked = self._locked_axis() or self.point_axis
+        if snap is None or locked is None:
+            return None
+        base, axis = (np.asarray(v, float) for v in locked)
+        unit = normalize(axis)
+        at = np.asarray(snap[0], float)
+        on = base + float(np.dot(at - base, unit)) * unit
+        if np.linalg.norm(at - on) <= self._world_per_pixel(at):
+            return None
+        return at, on
+
     def _marked_snap(self):
         snap = self._snap_to_draw()
         # a gumball being dragged lands where a pick would too
@@ -5137,6 +5158,7 @@ class Viewport(QOpenGLWidget):
         if (len(pts) == 0 and not markers and snap is None and held is None
                 and not guides):
             return
+        off = self._snap_off_axis()
         segs = [pts] if len(pts) else []
         if self.space != "model":
             # screen-scaled crosses at picked points, as paper points are
@@ -5156,6 +5178,12 @@ class Viewport(QOpenGLWidget):
                 self._frame_anchor))
             self._draw_lines(self._preview, mvp,
                              (*theme.SELECTION_COLOR, 0.35), 1.0)
+        if off is not None:
+            # from the snap across to where it puts the point on the axis
+            self._preview.update(rebased(
+                np.asarray(off, np.float32), self._frame_anchor))
+            self._draw_lines(self._preview, mvp,
+                             (*theme.SELECTION_COLOR, 0.8), 1.2)
         if guides:
             if self._guide_rails:
                 # a line between two guides is a whole line, run out of view
@@ -5215,6 +5243,10 @@ class Viewport(QOpenGLWidget):
             # the picked points as the points they are, over their legs
             self._draw_point_markers(mvp, markers,
                                      (*theme.SELECTION_COLOR, 0.85), False,
+                                     anchor=self._frame_anchor)
+        if snap is not None and self.space == "model":
+            self._draw_point_markers(mvp, [snap[0]],
+                                     (*theme.SELECTION_COLOR, 1.0), False,
                                      anchor=self._frame_anchor)
         GL.glEnable(GL.GL_DEPTH_TEST)
 
