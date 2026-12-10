@@ -6,10 +6,11 @@ import contextlib
 import os
 import signal
 import sys
+import time
 
 import numpy as np
 from PySide6.QtCore import (
-    QEvent, QObject, QPoint, QProcess, Qt, QTimer, Signal,
+    QEvent, QEventLoop, QObject, QPoint, QProcess, Qt, QTimer, Signal,
 )
 from PySide6.QtGui import QAction, QCursor, QIcon, QKeySequence
 from PySide6.QtWidgets import (
@@ -96,6 +97,7 @@ class MainWindow(QMainWindow):
         self.resize(1440, 900)
         self.setAcceptDrops(True)
         self._importing_file = False
+        self._held_card = None      # an open's card, until its view is drawn
         self._pending_import_paths = []
         self._in_drop = False
 
@@ -2816,7 +2818,11 @@ class MainWindow(QMainWindow):
                                           progress=fileio.throttled(report),
                                           replace=replace, notes=notes)
         finally:
-            dlg.finish()
+            if self._held_card is not None and not self._held_card:
+                # the open is not over until its view is drawn
+                self._held_card.append(dlg)
+            else:
+                dlg.finish()
 
     def _export_showing_progress(self, path: str, **kwargs):
         """export_file behind the same card an import shows: a .3dm of a
@@ -2855,36 +2861,37 @@ class MainWindow(QMainWindow):
             return
         cleared = False
         try:
-            self.history.checkpoint("open")
-            notes = []
-            if _opens_as_new(path):
-                # A Rhino file opens as the document it is, as Rhino opens
-                # it, and so in its own units; Import is there to add one.
-                self.scene.clear()
-                self.ctx.current_path = None
-                cleared = True
-            self._import_showing_progress(path, replace=True, notes=notes)
-            if self.journal is not None:
-                self.journal.note_load(path)
-            from .examples import is_example
-            example = is_example(path)
-            self._opened_path = None if example else path
-            if path.endswith(".byrd") and not example:
-                self.ctx.current_path = path
-            elif example:
-                # a copy to work on: Save asks where, the shipped file stays
-                self.ctx.current_path = None
-            elif path.lower().endswith(".serp"):
-                # a Serpentine3D file is read, never written back: Save asks
-                self.ctx.current_path = None
-            self.command_line.echo(
-                f"Opened {path}: {len(self.scene.all())} object(s)"
-                + "".join(f", {note}" for note in notes) + ".")
-            if not self.apply_view_settings():
-                self.viewport.zoom_extents()
-            self.mark_saved()
-            if not example:
-                self.add_recent(path)
+            with self._views_held():
+                self.history.checkpoint("open")
+                notes = []
+                if _opens_as_new(path):
+                    # A Rhino file opens as the document it is, as Rhino opens
+                    # it, and so in its own units; Import is there to add one.
+                    self.scene.clear()
+                    self.ctx.current_path = None
+                    cleared = True
+                self._import_showing_progress(path, replace=True, notes=notes)
+                if self.journal is not None:
+                    self.journal.note_load(path)
+                from .examples import is_example
+                example = is_example(path)
+                self._opened_path = None if example else path
+                if path.endswith(".byrd") and not example:
+                    self.ctx.current_path = path
+                elif example:
+                    # a copy to work on: Save asks where, the shipped file stays
+                    self.ctx.current_path = None
+                elif path.lower().endswith(".serp"):
+                    # a Serpentine3D file is read, never written back: Save asks
+                    self.ctx.current_path = None
+                self.command_line.echo(
+                    f"Opened {path}: {len(self.scene.all())} object(s)"
+                    + "".join(f", {note}" for note in notes) + ".")
+                if not self.apply_view_settings():
+                    self.viewport.zoom_extents()
+                self.mark_saved()
+                if not example:
+                    self.add_recent(path)
         except fileio.Cancelled:
             # the user's own decision, not a failure — no alert. Cancel
             # leaves the scene as it was: untouched, or put back.
@@ -2893,6 +2900,58 @@ class MainWindow(QMainWindow):
         except Exception as exc:                              # noqa: BLE001
             self._abandon_open(cleared)
             QMessageBox.warning(self, "Open failed", str(exc))
+
+    @contextlib.contextmanager
+    def _views_held(self):
+        """Panes draw only their background while a drawing comes in, so
+        the view it was saved with is the first one you see, not a glimpse
+        of the origin before it. Nothing the panes did meanwhile is a step
+        for undoview to go back to."""
+        panes = list(self.all_viewports())
+        for vp in panes:
+            vp.paint_held = True
+        self._held_card = []
+        try:
+            yield
+        finally:
+            cards, self._held_card = self._held_card, None
+            for card in cards:
+                card.setLabelText("Drawing the view…")
+                card.setValue(100)
+            shown = [vp for vp in panes if vp.isVisible()] if cards else []
+            self._prepare_held_panes(shown)
+            for vp in panes:
+                vp.paint_held = False
+                vp.start_view_history()
+                vp.update()
+            self._wait_for_frames(shown, lambda vp: False)
+            for card in cards:
+                card.finish()
+
+    def _prepare_held_panes(self, panes, limit: float = 60.0):
+        """Build what the panes will draw while they still show only their
+        background: big objects are meshed in the background and drawn as
+        their boxes until then, and the drawing came up in two steps around
+        the card."""
+        for vp in panes:
+            vp.prepare_held = True
+            vp.update()
+        try:
+            self._wait_for_frames(panes, lambda vp: vp.meshing(), limit)
+        finally:
+            for vp in panes:
+                vp.prepare_held = False
+
+    def _wait_for_frames(self, panes, busy, limit: float = 60.0):
+        """Run the event loop until each pane has drawn a frame and is no
+        longer `busy`."""
+        before = {vp: vp.frames_drawn for vp in panes}
+        until = time.monotonic() + limit
+        while time.monotonic() < until and any(
+                vp.frames_drawn == before[vp] or busy(vp) for vp in panes):
+            QApplication.processEvents(
+                QEventLoop.ProcessEventsFlag.AllEvents, 50)
+            time.sleep(0.005)
 
     def _abandon_open(self, cleared: bool):
         """Drop an open that did not finish: what it cleared comes back."""
@@ -3515,11 +3574,12 @@ class MainWindow(QMainWindow):
     def _restore_file(self, path: str):
         """Read recovered work in as an open does: behind a progress card,
         and into the journal as one event rather than every object in it."""
-        self._import_showing_progress(path, replace=True)
-        if self.journal is not None:
-            self.journal.note_load(path)
-        if not self.apply_view_settings():
-            self.viewport.zoom_extents()
+        with self._views_held():
+            self._import_showing_progress(path, replace=True)
+            if self.journal is not None:
+                self.journal.note_load(path)
+            if not self.apply_view_settings():
+                self.viewport.zoom_extents()
         self._update_status()
 
     def offer_handoff(self):

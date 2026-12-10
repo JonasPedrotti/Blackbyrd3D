@@ -18,6 +18,9 @@
 - **Sheet transforms like the model.** Move, copy, rotate, scale, scale1d
   and mirror on a sheet show the live preview and pick along the axis as
   in the model; cursor, snap and corner points look as in the viewport.
+- **Opening shows the saved view at once.** No glimpse of the origin and
+  no half drawn model: the loading card stays until the view is complete,
+  and undoview no longer leads back to the origin.
 
 ## 0.15.0
 
