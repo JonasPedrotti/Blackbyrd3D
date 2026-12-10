@@ -294,8 +294,6 @@ class PaperGumball:
                 obj.__dict__.update(copy.deepcopy(state))
             if not still:
                 transform_sheet_item(kind, obj, matrix, size, self.vp.scene)
-            if kind == "detail":
-                self.lv._hlr_cache.pop(obj.id, None)
         self.vp.scene.notify("layouts")
 
     def _rotate_items_to(self, angle: float):
@@ -323,8 +321,6 @@ class PaperGumball:
         dy = offset[1] - d["offset"][1]
         for kind, obj in d["picks"]:
             move_sheet_item(kind, obj, dx, dy)
-            if kind == "detail":
-                self.lv._hlr_cache.pop(obj.id, None)
         d["offset"] = (offset[0], offset[1])
         self.vp.scene.notify("layouts")
 

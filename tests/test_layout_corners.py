@@ -77,7 +77,8 @@ def test_a_frame_cannot_be_pinched_away_to_nothing():
 def sheet():
     w = MainWindow()
     w.resize(1200, 800)
-    lay = Layout(name="Sheet1")
+    # no margin: a margin is snapped to, and A sits right on the default one
+    lay = Layout(name="Sheet1", margin=0.0)
     lay.details.append(DetailView(**A))
     lay.details.append(DetailView(**B))
     w.scene.layouts.append(lay)

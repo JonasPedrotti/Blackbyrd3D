@@ -55,6 +55,8 @@ class ViewSettings:
     background: Background = field(default_factory=Background)
     # view key -> {"camera": state, "background": Background, "look": PaneLook}
     panes: dict = field(default_factory=dict)
+    # what the window showed when it was saved: "model" or a sheet's id
+    space: str = "model"
 
     def pane(self, key: str) -> dict:
         return self.panes.setdefault(key, {})
@@ -115,7 +117,7 @@ def to_json(settings: ViewSettings, blobs: dict) -> dict:
         panes[key] = entry
     return {"for_all": settings.for_all,
             "background": background_to_json(settings.background, blobs),
-            "panes": panes}
+            "panes": panes, "space": settings.space}
 
 
 def from_json(data, blobs=None) -> ViewSettings:
@@ -123,6 +125,7 @@ def from_json(data, blobs=None) -> ViewSettings:
     if not isinstance(data, dict):
         return settings
     settings.for_all = bool(data.get("for_all", False))
+    settings.space = str(data.get("space") or "model")
     settings.background = background_from_json(data.get("background"), blobs)
     names = {f.name for f in fields(PaneLook)}
     for key, entry in (data.get("panes") or {}).items():

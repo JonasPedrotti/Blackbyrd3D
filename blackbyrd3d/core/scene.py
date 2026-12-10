@@ -243,6 +243,9 @@ class Scene:
         self._batch_depth = 0           # see batched()
         self._batched_kinds: set[str] = set()
         self.revision = 0               # bumped on every change notification
+        # bumped on every one but a sheet's or the view's: what a detail
+        # sees of the model does not change when a frame is zoomed or moved
+        self.model_revision = 0
         self.named_views: dict = {}     # name -> camera params
         from .view_settings import ViewSettings
         # How each model pane looks and where it looks from, kept in the
@@ -356,6 +359,8 @@ class Scene:
 
     def notify(self, kind: str = "all"):
         self.revision += 1
+        if kind not in ("layouts", "view"):
+            self.model_revision += 1
         if self._batch_depth:
             self._batched_kinds.add(kind)
             return

@@ -349,29 +349,48 @@ def dash_segments(polyline: np.ndarray, dash: float = 2.0,
     Works in absolute arc length with integer dash indices, so it cannot
     loop regardless of floating-point round-off.
     """
-    pts = polyline.astype(float)
-    segs = []
+    return dash_polylines([polyline], dash, gap)
+
+
+def dash_polylines(polylines, dash: float = 2.0,
+                   gap: float = 1.2) -> np.ndarray:
+    """`dash_segments` for many polylines at once, as one (K,2,C) array;
+    each polyline starts its pattern afresh."""
+    width = np.asarray(polylines[0]).shape[-1] if len(polylines) else 3
+    none = np.zeros((0, 2, width), np.float32)
+    polys = [np.asarray(p, float) for p in polylines if len(p) >= 2]
+    if not polys:
+        return none
+    a = np.concatenate([p[:-1] for p in polys])
+    b = np.concatenate([p[1:] for p in polys])
+    length = np.linalg.norm(b - a, axis=1)
+    owner = np.repeat(np.arange(len(polys)), [len(p) - 1 for p in polys])
+    keep = length >= 1e-12
+    a, b, length, owner = a[keep], b[keep], length[keep], owner[keep]
+    if not len(a):
+        return none
+    # arc length at each segment's start, counted along its own polyline
+    end = np.cumsum(length)
+    starts = np.r_[True, owner[1:] != owner[:-1]]
+    base = np.maximum.accumulate(np.where(starts, end - length, 0.0))
+    s0 = end - length - base
+    s1 = s0 + length
     period = dash + gap
-    s0 = 0.0
-    for a, b in zip(pts[:-1], pts[1:]):
-        seg_len = float(np.linalg.norm(b - a))
-        if seg_len < 1e-12:
-            continue
-        direction = (b - a) / seg_len
-        s1 = s0 + seg_len
-        first = int(s0 // period)
-        last = int(s1 // period)
-        for k in range(first, last + 1):
-            dash_start = k * period
-            cs = max(dash_start, s0)
-            ce = min(dash_start + dash, s1)
-            if ce - cs > 1e-9:
-                segs.append((a + direction * (cs - s0),
-                             a + direction * (ce - s0)))
-        s0 = s1
-    if not segs:
-        return np.zeros((0, 2, pts.shape[1]), np.float32)
-    return np.asarray(segs, np.float32)
+    first = np.floor(s0 / period).astype(np.int64)
+    count = np.floor(s1 / period).astype(np.int64) - first + 1
+    seg = np.repeat(np.arange(len(a)), count)
+    k = first[seg] + np.arange(len(seg)) - np.repeat(np.cumsum(count) - count,
+                                                    count)
+    cs = np.maximum(k * period, s0[seg])
+    ce = np.minimum(k * period + dash, s1[seg])
+    on = ce - cs > 1e-9
+    seg, cs, ce = seg[on], cs[on], ce[on]
+    if not len(seg):
+        return none
+    direction = (b - a) / length[:, None]
+    head = a[seg] + direction[seg] * (cs - s0[seg])[:, None]
+    tail = a[seg] + direction[seg] * (ce - s0[seg])[:, None]
+    return np.stack([head, tail], axis=1).astype(np.float32)
 
 
 if __name__ == "__main__":

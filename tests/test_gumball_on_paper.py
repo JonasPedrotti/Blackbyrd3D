@@ -956,7 +956,6 @@ def test_shift_on_the_pad_scales_a_mixed_pick_live(sheet):
     offset = dim.offset
     spacing, angle = hatch.spacing, hatch.angle
     corners = [list(p) for p in hatch.points]
-    lv._hlr_cache[det.id] = "stale picture"
 
     gb, label = _shift_pad(lv, 2.0)
 
@@ -966,7 +965,6 @@ def test_shift_on_the_pad_scales_a_mixed_pick_live(sheet):
     assert (det.w, det.h) == pytest.approx((frame_size[0] * 2,
                                             frame_size[1] * 2))
     assert det.scale_denom == drawing_scale
-    assert det.id not in lv._hlr_cache
     np.testing.assert_allclose(_middle("note", note),
                                _grown(note_middle, centre, 2.0), atol=1e-6)
     assert note.height == pytest.approx(height * 2)

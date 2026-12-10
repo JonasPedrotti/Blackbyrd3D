@@ -48,6 +48,58 @@ def _sheet_ghost(ctx, picks, matrix, size: float = 1.0):
     return g.make_compound(shapes) if shapes else None
 
 
+class _Sheet:
+    """What is picked on a sheet, standing in for the objects a transform
+    command is given, so a sheet goes through the same prompts, previews
+    and locks as the model. Each transform is read off as the map it makes
+    of the paper's plane (see `_paper_map`)."""
+
+    def __init__(self, lv):
+        self.lv = lv
+        self.picks = list(lv.selected)
+
+
+def _paper_map(fn) -> tuple:
+    """(3x3 matrix, size): `fn`, a transform written for shapes, as the
+    affine map it makes of the paper, and what an item's own lengths are
+    worth after it (a uniform scale's factor, otherwise 1)."""
+    import numpy as np
+    o, x, y = (np.asarray(p, float) for p in
+               g.transform_points([(0, 0, 0), (1, 0, 0), (0, 1, 0)], fn))
+    matrix = np.eye(3)
+    matrix[:2, 0] = (x - o)[:2]
+    matrix[:2, 1] = (y - o)[:2]
+    matrix[:2, 2] = o[:2]
+    linear = matrix[:2, :2]
+    square = linear.T @ linear
+    uniform = np.allclose(square, np.eye(2) * square[0, 0], atol=1e-9)
+    return matrix, (float(np.sqrt(square[0, 0])) if uniform else 1.0)
+
+
+def _do_on_sheet(ctx, sheet, fn, verb, tail="", copy=False) -> int:
+    from ..core.layout import copy_sheet_item, transform_sheet_item
+    matrix, size = _paper_map(fn)
+    done = 0
+    for kind, obj in sheet.picks:
+        if copy:
+            obj = copy_sheet_item(sheet.lv.layout, kind, obj)
+            if obj is None:
+                continue
+        transform_sheet_item(kind, obj, matrix, size, ctx.scene)
+        done += 1
+    ctx.scene.notify("layouts")
+    if verb:
+        ctx.echo(f"{verb} {done} sheet item(s){tail}.")
+    return done
+
+
+def _normal(ctx) -> tuple:
+    """The plane a transform works in: the CPlane, or on a sheet the paper."""
+    if ctx.sheet_view() is not None:
+        return (0.0, 0.0, 1.0)
+    return tuple(float(c) for c in ctx.cplane.normal)
+
+
 def _what_to_transform(ctx, prompt, **kw):
     """(held parts, objects) — whichever of the two is being used.
 
@@ -58,6 +110,13 @@ def _what_to_transform(ctx, prompt, **kw):
     That is what used to happen to everything except control points, and it
     left the whole object transformed instead of the part (#29).
     """
+    lv = ctx.sheet_view()
+    if lv is not None:
+        if not lv.selected:
+            ctx.echo("Nothing picked on the sheet: click geometry, a detail "
+                     "frame or an annotation first.")
+            return {}, None
+        return {}, _Sheet(lv)
     held = ctx.held_parts()
     objs = [] if held else (yield SelectReq(prompt, keep=True, **kw))
     return held, objs
@@ -198,6 +257,8 @@ def _preview_of(ctx, held, objs, fn, action=None):
     a parent are combined in the same order as completion, and a refused
     parent is quietly left out of the ghost.
     """
+    if isinstance(objs, _Sheet):
+        return _sheet_ghost(ctx, objs.picks, *_paper_map(fn))
     if held and _DRAFTING:
         maker, read = _DRAFTING[-1]
         return maker(read(fn))
@@ -372,6 +433,9 @@ def _do(ctx, held, objs, fn, verb, tail="", action=None):
     Without one they are left alone and said so, which beats transforming
     the whole solid behind your back.
     """
+    if isinstance(objs, _Sheet):
+        _do_on_sheet(ctx, objs, fn, verb, tail)
+        return
     if held:
         _do_to_parts(ctx, held, fn, verb, tail, action)
         return
@@ -555,25 +619,15 @@ def _face_by_action(shape, index, action):
         "a face of a solid cannot be changed by this command")
 
 
-def _move_on_paper(ctx, lv):
-    """Move what is picked on a sheet, in paper millimetres.
-
-    A corner takes the two edges that meet at it, so `move` reshapes a frame
-    from typed coordinates exactly as dragging its grip does. With no corner
-    picked, whole sheet items travel instead. The model is untouched either
-    way — nothing here is model space.
-    """
-    if not lv.corners and not lv.selected:
-        ctx.echo("Nothing is picked on this sheet — click the geometry, a "
-                 "detail frame, an annotation or a corner grip first.")
-        return
-    what = "corner" if lv.corners else "sheet item"
-    p1 = yield PointReq(f"Point to move the {what} from")
+def _move_corners_on_paper(ctx, lv):
+    """Move the corner grips picked on a sheet, in paper millimetres. A
+    corner takes the two edges that meet at it, so `move` reshapes a frame
+    from typed coordinates exactly as dragging its grip does."""
+    p1 = yield PointReq("Point to move the corner from")
     p2 = yield PointReq("Point to move to", rubber_from=p1)
     dx, dy = p2[0] - p1[0], p2[1] - p1[1]
-    moved = lv.move_corners(dx, dy) if lv.corners else \
-        lv.move_selected(dx, dy)
-    ctx.echo(f"Moved {moved} {what}(s) by {dx:g}, {dy:g} mm on the sheet.")
+    moved = lv.move_corners(dx, dy)
+    ctx.echo(f"Moved {moved} corner(s) by {dx:g}, {dy:g} mm on the sheet.")
 
 
 @command("move", aliases=("m",), space="any")
@@ -581,16 +635,18 @@ def cmd_move(ctx):
     """Move objects or held parts from one point to another; Vertical moves
     along the CPlane normal only."""
     lv = ctx.sheet_view()
-    if lv is not None:
-        yield from _move_on_paper(ctx, lv)
+    if lv is not None and lv.corners:
+        yield from _move_corners_on_paper(ctx, lv)
         return
-    choices = {"Vertical": ["No", "Yes"]}
+    choices = {"Vertical": ["No", "Yes"]} if lv is None else None
     held, objs = yield from _what_to_transform(
         ctx, "Select objects to move", choices=choices)
+    if objs is None:
+        return
     p1 = yield PointReq("Point to move from", choices=choices)
     # Keep the plane of the base point even if the target is picked in a
     # different pane, or Vertical is enabled after the base was chosen.
-    normal = tuple(float(c) for c in ctx.cplane.normal)
+    normal = _normal(ctx)
 
     def _offset(p):
         off = tuple(b - a for a, b in zip(p1, p))
@@ -620,42 +676,17 @@ def cmd_move(ctx):
         action=("move", offset))
 
 
-def _copy_on_paper(ctx, lv):
-    """Copy what is picked on a sheet, in paper millimetres.
-
-    Whole items only, unlike `move`: a corner grip is a way of reshaping the
-    frame it belongs to, and a corner on its own is not something there can be
-    two of. The originals stay picked, so every repeat is measured from the
-    same thing rather than from the copy before it.
-    """
-    if not lv.selected:
-        ctx.echo("Nothing is picked on this sheet — click the geometry, a "
-                 "detail frame or an annotation first.")
-        return
-    items = len(lv.selected)
-    p1 = yield PointReq("Point to copy the sheet item from")
-    count = 0
-    while True:
-        p2 = yield PointReq("Point to copy to (Enter to finish)",
-                            rubber_from=p1, allow_empty=count > 0)
-        if p2 is None:
-            break
-        lv.copy_selected(p2[0] - p1[0], p2[1] - p1[1])
-        count += 1
-    ctx.echo(f"Copied {items} sheet item(s) {count} time(s).")
-
-
 @command("copy", aliases=("co", "cp"), space="any")
 def cmd_copy(ctx):
     """Copy objects or held parts from one point to others; Vertical copies
     along the CPlane normal only."""
-    lv = ctx.sheet_view()
-    if lv is not None:
-        yield from _copy_on_paper(ctx, lv)
-        return
-    choices = {"Vertical": ["No", "Yes"]}
+    choices = ({"Vertical": ["No", "Yes"]} if ctx.sheet_view() is None
+               else None)
     held, objs = yield from _what_to_transform(
         ctx, "Select objects to copy", choices=choices)
+    if objs is None:
+        return
+    sheet = objs if isinstance(objs, _Sheet) else None
     if held:
         # a copy of part of an object is an object of its own
         pieces = _detached_parts(ctx, held)
@@ -663,7 +694,7 @@ def cmd_copy(ctx):
             ctx.echo("Nothing held can be copied.")
             return
     p1 = yield PointReq("Point to copy from", choices=choices)
-    normal = tuple(float(c) for c in ctx.cplane.normal)
+    normal = _normal(ctx)
 
     def _offset(p):
         off = tuple(b - a for a, b in zip(p1, p))
@@ -676,7 +707,8 @@ def cmd_copy(ctx):
         if held:
             return _ghost_of([_transform_piece(shape, lambda s: g.translate(
                 s, _offset(p))) for shape, _src in pieces])
-        return _ghost(objs, lambda s: g.translate(s, _offset(p)))
+        return _preview_of(ctx, held, objs,
+                           lambda s: g.translate(s, _offset(p)))
 
     def _constraints():
         axis = (p1, normal) if ctx.opt("Vertical", "No") == "Yes" else None
@@ -695,13 +727,21 @@ def cmd_copy(ctx):
         if p2 is None:
             break
         offset = _offset(p2)
-        if held:
+        if sheet is not None:
+            # the copies move and the originals stay picked, so every copy
+            # is measured from the same place
+            _do_on_sheet(ctx, sheet, lambda s, d=offset: g.translate(s, d),
+                         "", copy=True)
+        elif held:
             made += _add_pieces(ctx, pieces,
                                 lambda s, d=offset: g.translate(s, d))
         else:
             for o in objs:
                 ctx.scene.add_from(g.translate(o.shape, offset), o)
         count += 1
+    if sheet is not None:
+        ctx.echo(f"Copied {len(sheet.picks)} sheet item(s) {count} time(s).")
+        return
     if held:
         # what was held stays held, as a whole object copied stays picked
         ctx.result_subobjects = list(ctx.result_subobjects) + _held_entries(held)
@@ -719,21 +759,11 @@ def cmd_rotate(ctx):
     import math
 
     import numpy as np
-    lv = ctx.sheet_view()
-    if lv is not None:
-        # everything picked turns (#36); paper geometry and pictures are
-        # the ones a preview can show while the angle is being dragged
-        picks = list(lv.selected)
-        if not picks:
-            ctx.echo("Nothing picked on the sheet: click geometry, a detail "
-                     "frame or an annotation first.")
-            return
-        objs = [obj for kind, obj in picks if kind == "object"]
-        held = []
-    else:
-        held, objs = yield from _what_to_transform(ctx, "Select objects to rotate")
+    held, objs = yield from _what_to_transform(ctx, "Select objects to rotate")
+    if objs is None:
+        return
     center = yield PointReq("Center of rotation")
-    axis = (0.0, 0.0, 1.0) if lv is not None else tuple(ctx.cplane.normal)
+    axis = _normal(ctx)
     def _typed_turn(a):
         if not isinstance(a, float):
             return None                 # a reference point turns nothing yet
@@ -769,89 +799,9 @@ def cmd_rotate(ctx):
                             preview_fn=_preview,
                             draft_fn=_drafted(ctx, held, _preview))
         angle = p2 if isinstance(p2, float) else _angle(p2)
-    if lv is not None:
-        from ..core.layout import transform_sheet_item
-        a = math.radians(angle)
-        turn = np.array([[math.cos(a), -math.sin(a)],
-                         [math.sin(a), math.cos(a)]])
-        pivot = np.array([float(center[0]), float(center[1])])
-        matrix = np.eye(3)
-        matrix[:2, :2] = turn
-        matrix[:2, 2] = pivot - turn @ pivot
-        for kind, obj in picks:
-            transform_sheet_item(kind, obj, matrix, 1.0, ctx.scene)
-        ctx.scene.notify("layouts")
-        ctx.echo(f"Rotated {len(picks)} sheet item(s) by {angle:g} degrees.")
-    else:
-        _do(ctx, held, objs, lambda s: g.rotate(s, center, axis, angle),
-            "Rotated", f" by {angle:g} degrees",
-            action=("rotate", center, axis, angle))
-
-
-def _scale_on_paper(ctx, lv, one_way: bool):
-    """Scale what is picked on a sheet, in paper millimetres (#36).
-
-    `scale` and `scale2d` are the same thing on paper, the sheet being a
-    plane: a uniform scale, text and offsets growing with it. `scale1d`
-    stretches along one direction and leaves text and dimensions their
-    size. A detail's frame scales and its drawing scale stays, locked or
-    not.
-    """
-    import math
-
-    import numpy as np
-    from ..core.layout import transform_sheet_item
-    picks = list(lv.selected)
-    if not picks:
-        ctx.echo("Nothing picked on the sheet: click geometry, a detail "
-                 "frame or an annotation first.")
-        return
-    base = yield PointReq("Base point")
-    ref = yield PointReq("Scale factor, or first reference point",
-                         rubber_from=base, allow_number=True)
-    bx, by = float(base[0]), float(base[1])
-    if isinstance(ref, float):
-        factor = ref
-        aim = ctx.aim_direction() if one_way else None
-        axis = (aim[1][0], aim[1][1]) if aim is not None else (1.0, 0.0)
-    else:
-        axis = (float(ref[0]) - bx, float(ref[1]) - by)
-        d0 = math.hypot(*axis)
-        if d0 < 1e-12:
-            ctx.echo("Reference point is on the base point — cancelled.")
-            return
-        p2 = yield PointReq(
-            "Second reference point (drag, or type new length)",
-            rubber_from=base, allow_number=True,
-            number_from=(tuple(base), tuple(
-                ([axis[0] / d0, axis[1] / d0] + [0.0] * len(base))[:len(base)])))
-        if isinstance(p2, float):
-            factor = p2 / d0
-        elif one_way:
-            # how far along the axis the pick lands, against the reference
-            factor = ((float(p2[0]) - bx) * axis[0]
-                      + (float(p2[1]) - by) * axis[1]) / (d0 * d0)
-        else:
-            factor = math.hypot(float(p2[0]) - bx, float(p2[1]) - by) / d0
-    if abs(factor) < 1e-9:
-        ctx.echo("Zero scale factor — cancelled.")
-        return
-    if one_way:
-        a = np.asarray(axis, float)
-        a /= np.linalg.norm(a) or 1.0
-        linear = np.eye(2) + (factor - 1.0) * np.outer(a, a)
-        size = 1.0
-    else:
-        linear = np.eye(2) * factor
-        size = factor
-    matrix = np.eye(3)
-    matrix[:2, :2] = linear
-    matrix[:2, 2] = np.array([bx, by]) - linear @ np.array([bx, by])
-    for kind, obj in picks:
-        transform_sheet_item(kind, obj, matrix, size, ctx.scene)
-    ctx.scene.notify("layouts")
-    how = " along one direction" if one_way else ""
-    ctx.echo(f"Scaled {len(picks)} sheet item(s) by {factor:g}{how}.")
+    _do(ctx, held, objs, lambda s: g.rotate(s, center, axis, angle),
+        "Rotated", f" by {angle:g} degrees",
+        action=("rotate", center, axis, angle))
 
 
 @command("scale", space="any")
@@ -860,11 +810,9 @@ def cmd_scale(ctx):
     point and drag it to its new position or type the new length it
     should have (live preview)."""
     import math
-    lv = ctx.sheet_view()
-    if lv is not None:
-        yield from _scale_on_paper(ctx, lv, one_way=False)
-        return
     held, objs = yield from _what_to_transform(ctx, "Select objects to scale")
+    if objs is None:
+        return
     center = yield PointReq("Base point")
 
     def _typed_preview(p):
@@ -967,76 +915,24 @@ def cmd_scale_nu(ctx):
 _COPY = {"Copy": ["No", "Yes"]}
 
 
-def _mirror_on_paper(ctx, lv):
-    """Mirror what is picked on a sheet across a line on the paper (#36).
-
-    Kept or not, as in the model. A kept original stays exactly where it
-    was and the mirror is a copy.
-    """
-    import math
-
-    import numpy as np
-    from ..core.layout import copy_sheet_item, transform_sheet_item
-    picks = list(lv.selected)
-    if not picks:
-        ctx.echo("Nothing picked on the sheet: click geometry, a detail "
-                 "frame or an annotation first.")
-        return
-    p1 = yield PointReq("Start of mirror line", choices=_COPY)
-    a = np.array([float(p1[0]), float(p1[1])])
-
-    def _reflection(p):
-        """The paper map mirroring across p1-p, or None for no line."""
-        d = np.array([float(p[0]), float(p[1])]) - a
-        if math.hypot(*d) < 1e-9:
-            return None
-        d /= np.linalg.norm(d)
-        reflect = 2.0 * np.outer(d, d) - np.eye(2)
-        matrix = np.eye(3)
-        matrix[:2, :2] = reflect
-        matrix[:2, 2] = a - reflect @ a
-        return matrix
-
-    def _preview(p):
-        matrix = _reflection(p)
-        return None if matrix is None else _sheet_ghost(ctx, picks, matrix)
-
-    p2 = yield PointReq("End of mirror line", rubber_from=p1,
-                        preview_fn=_preview, choices=_COPY)
-    matrix = _reflection(p2)
-    if matrix is None:
-        ctx.echo("The mirror line has no length — cancelled.")
-        return
-    lay = lv.layout
-    done = 0
-    for kind, obj in picks:
-        if ctx.opt("Copy", "No") == "Yes":
-            obj = copy_sheet_item(lay, kind, obj)
-            if obj is None:
-                continue
-        transform_sheet_item(kind, obj, matrix, 1.0, ctx.scene)
-        done += 1
-    ctx.scene.notify("layouts")
-    ctx.echo(f"Mirrored {done} sheet item(s).")
-
-
 @command("mirror", aliases=("mi",), space="any")
 def cmd_mirror(ctx):
     """Mirror objects across a line picked in the CPlane; Copy keeps the
     original."""
-    lv = ctx.sheet_view()
-    if lv is not None:
-        yield from _mirror_on_paper(ctx, lv)
-        return
+    import math
     held, objs = yield from _what_to_transform(ctx, "Select objects to mirror")
+    if objs is None:
+        return
     p1 = yield PointReq("Start of mirror line", choices=_COPY)
 
     def _mirror_normal(p):
         import numpy as np
         line = np.subtract(p, p1)
-        normal = np.cross(ctx.cplane.normal, line)
+        normal = np.cross(_normal(ctx), line)
         if np.linalg.norm(normal) < 1e-12:
-            normal = np.asarray(ctx.cplane.xdir)
+            normal = (np.asarray((1.0, 0.0, 0.0))
+                      if isinstance(objs, _Sheet)
+                      else np.asarray(ctx.cplane.xdir))
         return tuple(float(c) for c in normal)
 
     pieces = _detached_parts(ctx, held) if held else []
@@ -1053,7 +949,14 @@ def cmd_mirror(ctx):
                         draft_fn=_drafted(ctx, held, _preview))
     # mirror across the plane through the picked line, perpendicular to
     # the construction plane
+    if isinstance(objs, _Sheet) and math.dist(p1, p2) < 1e-9:
+        ctx.echo("The mirror line has no length — cancelled.")
+        return
     normal = _mirror_normal(p2)
+    if isinstance(objs, _Sheet):
+        _do_on_sheet(ctx, objs, lambda s: g.mirror(s, p1, normal), "Mirrored",
+                     copy=ctx.opt("Copy", "No") == "Yes")
+        return
     if held:
         if ctx.opt("Copy", "No") == "Yes":
             # a copy of part of an object is an object of its own
@@ -1700,12 +1603,10 @@ def cmd_scale1d(ctx):
     and drag that to where it should end up, or type the new length the
     reference should have."""
     import math
-    lv = ctx.sheet_view()
-    if lv is not None:
-        yield from _scale_on_paper(ctx, lv, one_way=True)
-        return
     held, objs = yield from _what_to_transform(
         ctx, "Select objects to scale in one direction")
+    if objs is None:
+        return
     base = yield PointReq("Base point")
 
     def _stretch(axis, factor):
@@ -1718,7 +1619,10 @@ def cmd_scale1d(ctx):
         # saying which way all along, and where there is no cursor to ask
         # — a batch, or the bridge — the CPlane's own x direction does.
         aim = ctx.aim_direction()
-        return aim[1] if aim is not None else tuple(ctx.cplane.xdir)
+        if aim is not None:
+            return aim[1]
+        return ((1.0, 0.0, 0.0) if isinstance(objs, _Sheet)
+                else tuple(ctx.cplane.xdir))
 
     def _typed_preview(p):
         if not isinstance(p, float) or abs(p) < 1e-9:
@@ -1779,14 +1683,12 @@ def cmd_scale2d(ctx):
     kept): type a factor, or grab a reference point and drag it or type
     the new length it should have."""
     import math
-    lv = ctx.sheet_view()
-    if lv is not None:
-        yield from _scale_on_paper(ctx, lv, one_way=False)
-        return
     held, objs = yield from _what_to_transform(
         ctx, "Select objects to scale in the CPlane")
+    if objs is None:
+        return
     base = yield PointReq("Base point")
-    normal = tuple(ctx.cplane.normal)
+    normal = _normal(ctx)
 
     def _apply(s, f):
         return g.scale_along_axis(g.scale(s, base, f), base, normal, 1.0 / f)

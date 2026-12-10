@@ -17,7 +17,8 @@ from PySide6.QtWidgets import QComboBox
 from blackbyrd3d.app import MainWindow
 from blackbyrd3d.core.layout import DetailView, Layout
 
-PRESETS = ["1:1", "1:2", "1:5", "1:10", "1:20", "1:50", "1:100", "1:200"]
+PRESETS = ["1:1", "1:2", "1:5", "1:10", "1:20", "1:50", "1:100", "1:200",
+           "1:500", "1:1000"]
 
 FIRST = {"x": 20.0, "y": 30.0, "w": 160.0, "h": 120.0,
          "scale_denom": 2.0, "target": [400.0, 250.0, 0.0]}

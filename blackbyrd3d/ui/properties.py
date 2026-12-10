@@ -42,7 +42,7 @@ from ..core.level import LevelShape
 from ..core.text import TextShape
 from ..core.linetype import LINETYPES
 from ..utils.units import (TO_MM, format_paper_length, format_paper_size,
-                           paper_units)
+                           paper_units, parse_length)
 from . import icons, theme
 from .dock_title import DockTitleBar
 from .layout_view import LINE_VISIBLE
@@ -528,6 +528,9 @@ class _HatchLook:
             self._revert()
             return
         self._offer("cut_line_width", min(width, MAX_CUT_LINE_WIDTH))
+
+
+SHEET_CUSTOM = "Custom"
 
 
 def _paper_and_turn(layout) -> tuple:
@@ -1378,6 +1381,33 @@ class PropertiesPanel(QWidget):
         self.section_look.add_rows(form)
         form.addRow("Linetype", self.linetype_combo)
         form.addRow("Lineweight", self.lineweight_edit)
+        # the open sheet itself, with nothing on it picked: a standard
+        # paper, or Custom, then its size and its margin
+        self.sheet_paper_combo = QComboBox()
+        self.sheet_paper_combo.setObjectName("sheet_paper")
+        self.sheet_paper_combo.addItems([SHEET_CUSTOM, *PAPER_SIZES])
+        self.sheet_paper_combo.activated.connect(
+            lambda _i: self._change_sheet_paper(
+                self.sheet_paper_combo.currentText()))
+        form.addRow("Paper", self.sheet_paper_combo)
+        self.sheet_size_edits = {}
+        for field_name in ("paper_w", "paper_h", "margin"):
+            edit = QLineEdit()
+            edit.setObjectName(f"sheet_{field_name}")
+            edit.editingFinished.connect(
+                lambda f=field_name: self._change_sheet_size(f))
+            self.sheet_size_edits[field_name] = edit
+        self.sheet_size_row = QWidget()
+        size_line = QHBoxLayout(self.sheet_size_row)
+        size_line.setContentsMargins(0, 0, 0, 0)
+        size_line.setSpacing(4)
+        size_line.addWidget(self.sheet_size_edits["paper_w"], 1)
+        size_line.addWidget(QLabel("x"))
+        size_line.addWidget(self.sheet_size_edits["paper_h"], 1)
+        self.sheet_size_unit = QLabel("mm")
+        size_line.addWidget(self.sheet_size_unit)
+        form.addRow("Size", self.sheet_size_row)
+        form.addRow("Margin", self.sheet_size_edits["margin"])
         form.addRow("View", self.detail_view_combo)
         form.addRow("Scale", self.scale_combo)
         # a detail only: its lock, which keeps the view and the scale while
@@ -1389,6 +1419,12 @@ class PropertiesPanel(QWidget):
             "is. Its frame still moves and resizes.")
         self.detail_locked.clicked.connect(self._change_detail_lock)
         form.addRow("Lock", self.detail_locked)
+        # a line drawing's dashed hidden edges, on or off (Hidden/Technical)
+        self.detail_hidden_lines = QCheckBox("Show hidden lines dashed")
+        self.detail_hidden_lines.setObjectName("detail_hidden_lines")
+        self.detail_hidden_lines.clicked.connect(
+            self._change_detail_hidden_lines)
+        form.addRow("Hidden lines", self.detail_hidden_lines)
         # a detail only: the layers it leaves out (#38)
         self.detail_layers = _DetailLayers(self._set_detail_layers)
         form.addRow("Hidden here", self.detail_layers)
@@ -1786,6 +1822,70 @@ class PropertiesPanel(QWidget):
         return [o for k, o in vp.layout_view.selected
                 if k == kind and any(x is o for x in on_sheet)]
 
+    def _bare_sheet(self):
+        """The sheet open in the pane when nothing on it or in the model is
+        picked and no detail is entered, or None."""
+        src = self._viewport_source
+        vp = src() if src is not None else None
+        if vp is None or getattr(vp, "space", "model") == "model":
+            return None
+        view = vp.layout_view
+        if view.layout is None or view.selected or view.entered_detail                 or self._selected() is not None:
+            return None
+        return view.layout
+
+    def _show_sheet_size(self, sheet):
+        name, _turn = _paper_and_turn(sheet)
+        with QSignalBlocker(self.sheet_paper_combo):
+            self.sheet_paper_combo.setCurrentText(name or SHEET_CUSTOM)
+        self.sheet_size_unit.setText(paper_units(self.scene.units))
+        for field_name, edit in self.sheet_size_edits.items():
+            with QSignalBlocker(edit):
+                edit.setText(format_paper_length(getattr(sheet, field_name),
+                                                 self.scene.units))
+                edit.setCursorPosition(0)
+
+    def _change_sheet_paper(self, name: str):
+        """A standard paper, turned the way the sheet is turned now."""
+        sheet = self._bare_sheet()
+        if self._updating or sheet is None or name not in PAPER_SIZES:
+            return
+        w, h = PAPER_SIZES[name]
+        if _paper_and_turn(sheet)[1] == "Portrait":
+            w, h = h, w
+        if (sheet.paper_w, sheet.paper_h) == (w, h):
+            return
+        if not sheet.margin < min(w, h) / 2:
+            self._show_sheet_size(sheet)
+            return
+        self.history.checkpoint("sheet paper")
+        sheet.paper_w, sheet.paper_h = float(w), float(h)
+        self.scene.notify("layouts")
+
+    def _change_sheet_size(self, field_name: str):
+        """A width, height or margin typed in the sheet's units; one that
+        does not read as a length, or leaves no paper inside the margin,
+        puts back what was there."""
+        sheet = self._bare_sheet()
+        if self._updating or sheet is None:
+            return
+        unit = paper_units(self.scene.units)
+        value = parse_length(self.sheet_size_edits[field_name].text(), unit)
+        mm = None if value is None else value * TO_MM[unit]
+        sizes = {"paper_w": sheet.paper_w, "paper_h": sheet.paper_h,
+                 "margin": sheet.margin}
+        if mm is not None:
+            sizes[field_name] = mm
+        if mm is None or min(sizes["paper_w"], sizes["paper_h"]) <= 0                 or not 0 <= sizes["margin"]                 < min(sizes["paper_w"], sizes["paper_h"]) / 2:
+            self._show_sheet_size(sheet)
+            return
+        if abs(getattr(sheet, field_name) - mm) < 1e-9:
+            self._show_sheet_size(sheet)
+            return
+        self.history.checkpoint("sheet size")
+        setattr(sheet, field_name, mm)
+        self.scene.notify("layouts")
+
     def _paper_picks(self) -> list:
         """The paper geometry picked on the sheet."""
         return self._sheet_picks("object")
@@ -1831,6 +1931,20 @@ class PropertiesPanel(QWidget):
         detail = self._detail_pick()
         notes = self._sheet_picks("note")
         self._show_rows(paper=bool(papers), detail=detail is not None)
+        # a detail has neither: it shows the model, in the model's colours
+        only_details = detail is not None or (
+            bool(self._sheet_picks("detail")) and not papers and not notes)
+        sheet = self._bare_sheet()
+        self.form.setRowVisible(self.name_edit,
+                                not (only_details or sheet))
+        self.form.setRowVisible(self.color_widget,
+                                not (only_details or sheet))
+        for row in (self.sheet_paper_combo, self.sheet_size_row,
+                    self.sheet_size_edits["margin"]):
+            self.form.setRowVisible(row, sheet is not None)
+        if sheet is not None:
+            self.form.setRowVisible(self.layer_combo, False)
+            self._show_sheet_size(sheet)
         if notes:
             self._blank_editors()
             self.form.setRowVisible(self.layer_combo, False)
@@ -1846,6 +1960,7 @@ class PropertiesPanel(QWidget):
             self._show_scale(detail)
             self._show_detail_view(detail)
             self._show_detail_lock(detail)
+            self._show_detail_hidden_lines(detail)
             self._show_detail_layers(detail)
             self._show_detail_clips(detail)
         self._show_hatch()
@@ -2916,6 +3031,7 @@ class PropertiesPanel(QWidget):
         self.form.setRowVisible(self.scale_combo, detail)
         self.form.setRowVisible(self.detail_view_combo, detail)
         self.form.setRowVisible(self.detail_locked, detail)
+        self.form.setRowVisible(self.detail_hidden_lines, detail)
         # one detail's own; refresh shows it again for a single detail
         self.form.setRowVisible(self.detail_layers, False)
         self.form.setRowVisible(self.detail_clips, False)
@@ -3170,6 +3286,27 @@ class PropertiesPanel(QWidget):
             self.detail_locked.setChecked(detail.locked)
         self.detail_view_combo.setEnabled(not detail.locked)
         self.scale_combo.setEnabled(not detail.locked)
+
+    def _show_detail_hidden_lines(self, detail: DetailView):
+        """Offered for a detail drawn as lines; a shaded or wireframe one
+        draws its model in 3D and has no hidden lines to show."""
+        lines = detail.display_mode in ("hidden", "technical")
+        with QSignalBlocker(self.detail_hidden_lines):
+            self.detail_hidden_lines.setChecked(
+                detail.display_mode == "hidden")
+        self.detail_hidden_lines.setEnabled(lines)
+        self.detail_hidden_lines.setToolTip(
+            "Draws the edges behind the model's faces as dashed lines."
+            if lines else "Only a detail drawn as Hidden or Technical "
+            "has hidden lines. Run detailmode to change it.")
+
+    def _change_detail_hidden_lines(self, on: bool):
+        detail = self._detail_pick()
+        if self._updating or detail is None                 or detail.display_mode not in ("hidden", "technical"):
+            return
+        mode = "hidden" if on else "technical"
+        if detail.display_mode != mode:
+            self._paper_edit("detail hidden lines", detail, display_mode=mode)
 
     def _change_detail_lock(self, on: bool):
         detail = self._detail_pick()
@@ -3596,7 +3733,8 @@ class PropertiesPanel(QWidget):
         for row in self._level_rows():
             self.form.setRowVisible(row, bool(objs))
         # a mark's length or area says nothing; its height is its figure
-        self.form.setRowVisible(self.measure_label, not objs)
+        self.form.setRowVisible(self.measure_label,
+                                not objs and self._bare_sheet() is None)
         if not objs:
             return
         level = objs[0].shape

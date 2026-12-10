@@ -10,7 +10,7 @@ import math
 
 import numpy as np
 from OpenGL import GL
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (QColor, QFont, QPainter, QPainterPath, QPen,
                            QPolygonF)
 
@@ -22,7 +22,6 @@ from . import section_caps as _caps
 from . import theme
 
 PAPER_COLOR = (0.94, 0.94, 0.92, 1.0)
-PAPER_SHADOW = (0.05, 0.05, 0.06, 0.5)
 BORDER_COLOR = (0.25, 0.28, 0.32, 1.0)
 BORDER_ACTIVE = (0.85, 0.64, 0.25, 1.0)
 LINE_VISIBLE = (0.10, 0.10, 0.12, 1.0)
@@ -42,6 +41,7 @@ DRAG_SLOP_PX = 4
 # The modes that draw the model itself rather than a hidden-line pass over
 # it. Named, because anything that wants what the hidden-line pass worked
 # out has to skip the same details, or it makes the pass happen anyway.
+MARGIN_COLOR = (0.62, 0.64, 0.68, 1.0)
 MODES_3D = ("wireframe", "shaded", "ghosted", "plaster", "plastercolor")
 
 
@@ -301,6 +301,7 @@ class LayoutView:
         self._drag_checkpoint: str | None = None
         self._fitted_for: str | None = None
         self._hlr_cache: dict = {}
+        self._lines_cache: dict = {}    # detail id -> see _detail_lines
         from .paper_gumball import PaperGumball
         # A sheet's own handles. The model window's gumball holds model
         # objects, including the ones seen through a detail; this one holds
@@ -521,7 +522,6 @@ class LayoutView:
         grow = max(abs(x1 - x0) / det.w, abs(y1 - y0) / det.h)
         if grow > 1e-9:            # a point has no size to fill a frame with
             det.scale_denom = max(det.scale_denom * grow * ZOOM_PAD, 1e-6)
-        self._hlr_cache.pop(det.id, None)
         self.vp.scene.notify("layouts")
         self.vp.update()
         return True
@@ -553,9 +553,14 @@ class LayoutView:
         vp = self.vp
         mvp = self._paper_mvp()
 
-        # paper sheet + shadow
-        self._fill_rect(mvp, 3, -3, lay.paper_w, lay.paper_h, PAPER_SHADOW)
+        # the paper
         self._fill_rect(mvp, 0, 0, lay.paper_w, lay.paper_h, PAPER_COLOR)
+        m = lay.margin
+        if 0 < m < min(lay.paper_w, lay.paper_h) / 2:
+            # a guide to draw to, never printed or picked; snaps take it
+            self._stroke_rect(mvp, m, m, lay.paper_w - 2 * m,
+                              lay.paper_h - 2 * m, MARGIN_COLOR, dashed=True,
+                              width=1.0)
 
         for detail in lay.details:
             self._paint_detail(lay, detail, mvp)
@@ -649,6 +654,7 @@ class LayoutView:
             lay = self.layout
             if lay is None or not any(d is old for d in lay.details):
                 self._hlr_cache.pop(old.id, None)
+                self._lines_cache.pop(old.id, None)
         self.ghost_detail = detail
         self.vp.update()
 
@@ -734,19 +740,54 @@ class LayoutView:
         GL.glViewport(0, 0, int(vp.width() * ratio),
                       int(vp.height() * ratio))
 
-    def _detail_hlr(self, detail) -> dict:
+    def _hlr_cached(self, detail):
+        """The key a detail's hidden lines are kept under, and what is kept
+        under it: (key, data, the target they were worked out at), or None.
+
+        Neither the frame nor the scale is in the key, and of an
+        orthographic view's target only its depth: slid across its own
+        plane, such a view sees the same lines, only moved.
+        """
         vp = self.vp
         # The clipping planes that cut this detail, which a layer's
         # visibility can change without the scene's revision moving.
         clips = tuple(f for f in vp._clip_frames(detail.id) if f[2])
-        key = (vp.scene.revision, round(detail.azimuth, 6),
-               round(detail.elevation, 6), tuple(detail.target),
+        if detail.perspective:
+            where = tuple(detail.target)
+        else:
+            d, _right, _up = detail_direction(detail)
+            where = round(float(np.asarray(detail.target, float) @ d), 6)
+        key = (vp.scene.model_revision, round(detail.azimuth, 6),
+               round(detail.elevation, 6), where,
                detail.perspective, detail.section_offset,
                tuple(detail.hidden_layers), tuple(detail.hidden_objects),
                vp.scene.showing_only, clips)
         cached = self._hlr_cache.get(detail.id)
-        if cached is not None and cached[0] == key:
+        return key, (cached if cached is not None and cached[0] == key
+                     else None)
+
+    def _detail_hlr(self, detail) -> dict:
+        key, cached = self._hlr_cached(detail)
+        if cached is not None and cached[2] == tuple(detail.target):
             return cached[1]
+        return self._work_out_hlr(detail, key)
+
+    def _slid_hlr(self, detail) -> tuple:
+        """(data, du, dv): a detail's hidden lines, and how far its view has
+        been panned across its own plane since they were worked out, in
+        model units, for painting them moved rather than working them out
+        again on every step of a pan."""
+        key, cached = self._hlr_cached(detail)
+        if cached is None:
+            return self._work_out_hlr(detail, key), 0.0, 0.0
+        _d, right, up = detail_direction(detail)
+        moved = (np.asarray(detail.target, float)
+                 - np.asarray(cached[2], float))
+        return cached[1], float(moved @ right), float(moved @ up)
+
+    def _work_out_hlr(self, detail, key) -> dict:
+        vp = self.vp
+        clips = key[-1]
         d, right, up = detail_direction(detail)
         from ..core.mesh import MeshShape
         from ..core.pointcloud import PointCloudShape
@@ -823,7 +864,7 @@ class LayoutView:
                     "cut_by_obj": cut_by_obj, "hatches": hatches,
                     "texts": texts, "text_frames": text_frames,
                     "visible_lt": [], "visible_by_obj": [], "visible_groups": []}
-            self._hlr_cache[detail.id] = (key, data)
+            self._hlr_cache[detail.id] = (key, data, tuple(detail.target))
             return data
 
         # One HLR pass over everything (correct occlusion), visible edges split
@@ -864,14 +905,69 @@ class LayoutView:
                 "visible_lt": [(n, p) for n, p in lt_groups.items()],
                 "visible_by_obj": by_obj,
                 "visible_groups": merge_line_groups(entries)}
-        self._hlr_cache[detail.id] = (key, data)
+        self._hlr_cache[detail.id] = (key, data, tuple(detail.target))
         return data
 
+    def _detail_lines(self, detail, data, s) -> tuple:
+        """(hidden, [(print mm, ink, segments)]): a detail's lines as
+        segments in paper mm about its view's centre, dashed and inked.
+
+        Kept until the lines, the scale or what is picked among them
+        changes: dashing thousands of hidden edges on every frame made
+        zooming the sheet crawl.
+        """
+        selection = self.vp.selection
+        picked = selection.is_selected
+        by_obj = data.get("visible_by_obj", [])
+        key = (s, detail.display_mode, bool(selection.held),
+               tuple(oid for oid, _n, _p in by_obj
+                     if oid is not None and picked(oid)))
+        kept = self._lines_cache.get(detail.id)
+        if kept is not None and kept[0] is data and kept[1] == key:
+            return kept[2]
+
+        def to_paper(poly2d):
+            out = np.zeros((len(poly2d), 3), np.float32)
+            out[:, :2] = poly2d[:, :2] * s
+            return out
+
+        hidden = np.zeros((0, 2, 3), np.float32)
+        if detail.display_mode == "hidden" and data["hidden"]:
+            hidden = hlr.dash_polylines(
+                [to_paper(poly) for poly in data["hidden"]], dash=1.6,
+                gap=1.0)
+        # Visible edges, in the inks they take: a hidden-line detail has no
+        # faces to tint, so ink is the only way it can show what is picked.
+        held = (*theme.HELD_SELECTION_COLOR, 1.0) if selection.held else None
+        # each at its print width, as the plot draws it: thick walls and
+        # thin furniture read apart on the sheet before it is printed
+        scene = self.vp.scene
+        by_width: dict = {}
+        for entry in by_obj:
+            obj = scene.get(entry[0]) if entry[0] is not None else None
+            mm = scene.print_width_of(obj) if obj is not None else 0.0
+            by_width.setdefault(mm, []).append(entry)
+
+        def print_ink(oid):
+            # a sheet shows what it prints; black stays the near-black
+            # the sheet has always drawn
+            obj = scene.get(oid)
+            if obj is None:
+                return LINE_VISIBLE
+            rgb = tuple(scene.print_color_of(obj))
+            return LINE_VISIBLE if rgb == (0.0, 0.0, 0.0) else (*rgb, 1.0)
+
+        visible = [(mm, ink, segs) for mm, entries in by_width.items()
+                   for ink, segs in hlr_visible_segments(
+                       entries, to_paper, picked, held, print_ink)]
+        self._lines_cache[detail.id] = (data, key, (hidden, visible))
+        return hidden, visible
+
     def _paint_detail_hlr(self, detail, paper_mvp):
-        data = self._detail_hlr(detail)
-        cx = detail.x + detail.w / 2
-        cy = detail.y + detail.h / 2
+        data, du, dv = self._slid_hlr(detail)
         s = 1.0 / detail.scale_denom
+        cx = detail.x + detail.w / 2 - du * s
+        cy = detail.y + detail.h / 2 - dv * s
 
         # clip to the detail rectangle
         vp = self.vp
@@ -887,53 +983,21 @@ class LayoutView:
         self._fill_rect(paper_mvp, detail.x, detail.y, detail.w, detail.h,
                         (0.985, 0.985, 0.975, 1.0))
 
-        def to_paper(poly2d):
-            out = np.zeros((len(poly2d), 3), np.float32)
-            out[:, 0] = cx + poly2d[:, 0] * s
-            out[:, 1] = cy + poly2d[:, 1] * s
-            return out
-
         # hatches first, fill and all, so every other line lies over them
         self._paint_detail_hatches(paper_mvp, data, cx, cy, s)
+        hidden, visible = self._detail_lines(detail, data, s)
+        # the lines are kept about the view's centre, moved there by the
+        # matrix, so a pan of the sheet or of the view leaves them as they are
+        moved = np.eye(4)
+        moved[0, 3], moved[1, 3] = cx, cy
+        line_mvp = paper_mvp @ moved
         # hidden lines first so coincident visible edges draw over them
-        if detail.display_mode == "hidden":
-            segs_h = []
-            for poly in data["hidden"]:
-                p = to_paper(poly[:, :2])
-                segs_h.append(hlr.dash_segments(p, dash=1.6, gap=1.0))
-            segs_h = [s for s in segs_h if len(s)]
-            if segs_h:
-                allh = np.concatenate(segs_h)
-                self._draw_segs(paper_mvp, allh, LINE_HIDDEN,
-                                PLOT_HIDDEN_MM * self.px_per_mm)
-        # Visible edges, in the inks they take: a hidden-line detail has no
-        # faces to tint, so ink is the only way it can show what is picked.
-        picked = self.vp.selection.is_selected
-        held = (*theme.HELD_SELECTION_COLOR, 1.0) \
-            if self.vp.selection.held else None
-        # each at its print width, as the plot draws it: thick walls and
-        # thin furniture read apart on the sheet before it is printed
-        scene = self.vp.scene
-        by_width: dict = {}
-        for entry in data.get("visible_by_obj", []):
-            obj = scene.get(entry[0]) if entry[0] is not None else None
-            mm = scene.print_width_of(obj) if obj is not None else 0.0
-            by_width.setdefault(mm, []).append(entry)
-        def print_ink(oid):
-            # a sheet shows what it prints; black stays the near-black
-            # the sheet has always drawn
-            obj = scene.get(oid)
-            if obj is None:
-                return LINE_VISIBLE
-            rgb = tuple(scene.print_color_of(obj))
-            return LINE_VISIBLE if rgb == (0.0, 0.0, 0.0) else (*rgb, 1.0)
-
-        for mm, entries in by_width.items():
-            for ink, segs in hlr_visible_segments(entries, to_paper, picked,
-                                                  held, print_ink):
-                self._draw_segs(paper_mvp, segs, ink,
-                                sheet_line_px(mm, PLOT_LINE_MM,
-                                              self.px_per_mm))
+        if len(hidden):
+            self._draw_segs(line_mvp, hidden, LINE_HIDDEN,
+                            PLOT_HIDDEN_MM * self.px_per_mm)
+        for mm, ink, segs in visible:
+            self._draw_segs(line_mvp, segs, ink,
+                            sheet_line_px(mm, PLOT_LINE_MM, self.px_per_mm))
         # section-cut faces: each hatched and outlined the way whatever it
         # was cut from says
         regions = data.get("cut") or []
@@ -1050,17 +1114,19 @@ class LayoutView:
             # clipping plane (#94), so it is what it cut that decides.
             if detail.display_mode in MODES_3D or detail.perspective:
                 continue
-            data = self._detail_hlr(detail)
+            data, du, dv = self._slid_hlr(detail)
             if not data.get("cut"):
                 continue
+            s = 1.0 / detail.scale_denom
+            cx = detail.x + detail.w / 2 - du * s
+            cy = detail.y + detail.h / 2 - dv * s
             fills = self._region_fills(data)
             if not any(f.pattern == "solid" or f.background is not None
                        or getattr(f.definition, "solid", False)
                        or _has_dots(f.definition) for f in fills):
                 continue
             lines, outlines, floods = section_drawing(
-                data.get("cut") or [], detail.x + detail.w / 2,
-                detail.y + detail.h / 2, 1.0 / detail.scale_denom, fills,
+                data.get("cut") or [], cx, cy, s, fills,
                 min_dot=self._min_dot(), snap=self._snap_dot)
             x0, y0 = self.paper_to_screen(detail.x, detail.y + detail.h)
             x1, y1 = self.paper_to_screen(detail.x + detail.w, detail.y)
@@ -1088,9 +1154,7 @@ class LayoutView:
                 painter.setPen(QPen(QColor.fromRgbF(*_cut_ink(color)[:3]),
                                     width_mm * self.px_per_mm))
                 painter.drawPath(path)
-            picked = self._picked_cuts(
-                data, detail.x + detail.w / 2, detail.y + detail.h / 2,
-                1.0 / detail.scale_denom)
+            picked = self._picked_cuts(data, cx, cy, s)
             if picked:
                 path = QPainterPath()
                 for ring in picked:
@@ -1289,17 +1353,20 @@ class LayoutView:
         if len(self.selected) == 1 and self.selected[0][0] == "detail":
             det = self.selected[0][1]
             picked = {i for d, i in self.corners if d is det}
-            painter.setPen(QPen(gold, 1))
+            # drawn as the model's control points are, a held one gold and
+            # larger, so a corner reads as the same kind of handle
+            from .viewport import CV_HELD_PX, CV_MARK_PX
+            painter.setPen(QPen(QColor.fromRgbF(*theme.CONTROL_POINT_EDGE[:3]),
+                                1.5))
             for i, (gx, gy) in enumerate(self._corners(det)):
                 sx, sy = self.paper_to_screen(gx, gy)
-                # A chosen corner has to read as chosen beside three that are
-                # merely available, so it fills dark and grows.
-                if i in picked:
-                    painter.setBrush(QColor(50, 62, 84))
-                    painter.drawRect(int(sx) - 5, int(sy) - 5, 11, 11)
-                else:
-                    painter.setBrush(gold)
-                    painter.drawRect(int(sx) - 4, int(sy) - 4, 8, 8)
+                held = i in picked
+                half = CV_HELD_PX if held else CV_MARK_PX
+                painter.setBrush(QColor.fromRgbF(*(
+                    theme.SELECTION_COLOR if held
+                    else theme.CONTROL_POINT)[:3]))
+                painter.drawRect(QRectF(sx - half, sy - half, 2 * half,
+                                        2 * half))
             painter.setBrush(QColor(0, 0, 0, 0))
 
     def _paint_box(self, painter: QPainter):
@@ -1403,7 +1470,6 @@ class LayoutView:
                          * detail.scale_denom)
                 detail.target = [float(c) for c in
                                  (np.asarray(detail.target) + shift)]
-            self._hlr_cache.pop(detail.id, None)
             self.vp.scene.notify("layouts")
             return True
         self.pan -= np.array([dx, -dy]) / self.px_per_mm
@@ -1600,8 +1666,6 @@ class LayoutView:
                 nudge_detail_corners(obj, corners, dx, dy)
             else:
                 move_sheet_item(kind, obj, dx, dy)
-            if kind == "detail":
-                self._hlr_cache.pop(obj.id, None)
         self._drag_moved = True
         self._drag_last = (px, py)
         self.vp.scene.notify("layouts")
@@ -1717,56 +1781,6 @@ class LayoutView:
         self._hlr_cache.pop(det.id, None)
         self.vp.scene.notify("layouts")
         return len(self.corners)
-
-    def move_selected(self, dx: float, dy: float) -> int:
-        """Shift every picked sheet item by paper millimetres."""
-        self._prune()
-        from ..core.layout import move_annotation, move_paper_object
-        moved = 0
-        for kind, obj in self.selected:
-            if kind == "detail":
-                obj.x += dx
-                obj.y += dy
-                self._hlr_cache.pop(obj.id, None)
-            elif kind == "object":
-                move_paper_object(obj, dx, dy)
-            else:
-                move_annotation(kind, obj, dx, dy)
-            moved += 1
-        if moved:
-            self.vp.scene.notify("layouts")
-        return moved
-
-    def copy_selected(self, dx: float, dy: float) -> int:
-        """Duplicate every picked sheet item, the copy offset by millimetres.
-
-        It is the copy that moves and the original that is left alone. It
-        also leaves the picked items still picked, so a second copy is
-        measured from the same place as the first instead of walking away
-        from it.
-        """
-        lay = self.layout
-        self._prune()
-        if lay is None or not self.selected:
-            return 0
-        from ..core.layout import (copy_sheet_item, move_annotation,
-                                   move_paper_object)
-        made = 0
-        for kind, obj in list(self.selected):
-            dup = copy_sheet_item(lay, kind, obj)
-            if dup is None:
-                continue
-            if kind == "detail":
-                dup.x += dx
-                dup.y += dy
-            elif kind == "object":
-                move_paper_object(dup, dx, dy)
-            else:
-                move_annotation(kind, dup, dx, dy)
-            made += 1
-        if made:
-            self.vp.scene.notify("layouts")
-        return made
 
     def delete_selected(self) -> bool:
         lay = self.layout

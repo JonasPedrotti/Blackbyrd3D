@@ -235,9 +235,11 @@ def test_dragging_a_selected_object_moves_it(sheet):
 
 
 def test_typed_coordinates_move_it_the_same_way(sheet):
-    _w, lv, _lay, obj = sheet
+    w, lv, _lay, obj = sheet
     lv.selected = [("object", obj)]
-    assert lv.move_selected(10.0, -5.0) == 1
+    w.run_command("move")
+    w.processor.provide_text("0,0,0")
+    w.processor.provide_text("10,-5,0")
     assert paper_object_bounds(obj) == pytest.approx((30.0, 15.0, 130.0, 75.0),
                                                      abs=1e-6)
 

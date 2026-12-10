@@ -5278,15 +5278,8 @@ class Viewport(QOpenGLWidget):
             return
         off = self._snap_off_axis()
         segs = [pts] if len(pts) else []
-        if self.space != "model":
-            # screen-scaled crosses at picked points, as paper points are
-            size = 5.0 / max(self.layout_view.px_per_mm, 1e-6)
-            for m in markers:
-                m = np.asarray(m, float)
-                for axis in np.eye(3) * size:
-                    segs.append(np.stack([m - axis, m + axis]))
-        else:
-            size = self.camera.distance * 0.008
+        size = (5.0 / max(self.layout_view.px_per_mm, 1e-6)
+                if self.space != "model" else self.camera.distance * 0.008)
         GL.glDisable(GL.GL_DEPTH_TEST)
         if held is not None:
             # under everything else, and faint: it is the rule being drawn
@@ -5357,13 +5350,13 @@ class Viewport(QOpenGLWidget):
             self._preview.update(rebased(segs, self._frame_anchor))
             self._draw_lines(self._preview, mvp,
                              _snap_marker_color(self.space), 2.0)
-        if markers and self.space == "model":
+        if markers:
             # the picked points as the points they are, over their legs
             self._draw_point_markers(mvp, markers,
                                      (*theme.SELECTION_COLOR, 0.85), False,
                                      anchor=self._frame_anchor)
-        if snap is not None and self.space == "model":
-            self._draw_point_markers(mvp, [snap[0]],
+        if snap is not None:
+            self._draw_point_markers(mvp, [self._as_drawn(snap[0])],
                                      (*theme.SELECTION_COLOR, 1.0), False,
                                      anchor=self._frame_anchor)
         GL.glEnable(GL.GL_DEPTH_TEST)
@@ -6030,8 +6023,16 @@ class Viewport(QOpenGLWidget):
                 and not (g.has_faces and len(g.triangles))
                 and not len(g.edge_segments)):
             return
-        self._draw_point_markers(mvp, [at], (*theme.SELECTION_COLOR, 0.85),
+        self._draw_point_markers(mvp, [self._as_drawn(at)],
+                                 (*theme.SELECTION_COLOR, 0.85),
                                  False, anchor=self._frame_anchor)
+
+    def _as_drawn(self, point):
+        """Where a picked point is drawn: inside a detail a model point is
+        brought out onto the paper it is seen through."""
+        if self.space != "model" and self._drawing_through() is not None:
+            return self._on_paper([point])[0]
+        return np.asarray(point, float)
 
     def _draw_crosshair(self):
         """The crosshair a point ghost is placed with (see _update_cursor):
@@ -6050,9 +6051,13 @@ class Viewport(QOpenGLWidget):
         self._preview.update(ndc)
         GL.glDisable(GL.GL_DEPTH_TEST)
         # two pixels, so that a line centred on the cursor, which lies on a
-        # pixel boundary as the point does, fills both of them in full
+        # pixel boundary as the point does, fills both of them in full; over
+        # a dark edge, so it reads on pale paper as on a dark model view
+        ratio = self.devicePixelRatioF()
         self._draw_lines(self._preview, np.eye(4, dtype=np.float32),
-                         (1.0, 1.0, 1.0, 1.0), 2.0 * self.devicePixelRatioF())
+                         (0.0, 0.0, 0.0, 0.55), 4.0 * ratio)
+        self._draw_lines(self._preview, np.eye(4, dtype=np.float32),
+                         (1.0, 1.0, 1.0, 1.0), 2.0 * ratio)
         GL.glEnable(GL.GL_DEPTH_TEST)
 
     def _draw_script_preview(self, mvp):
@@ -6204,17 +6209,15 @@ class Viewport(QOpenGLWidget):
         if not self.point_mode:
             shape = "busy" if self.command_active else "arrow"
         else:
-            shape = "drawn" if self.space == "model" else "cross"
+            shape = "drawn"
         if shape == getattr(self, "_cursor_shape", None):
             return
         self._cursor_shape = shape
         if shape == "busy":
             self.setCursor(_arrowhead_cursor(self.devicePixelRatioF()))
             return
-        self.setCursor(QCursor({
-            "drawn": Qt.CursorShape.BlankCursor,
-            "cross": Qt.CursorShape.CrossCursor,
-        }.get(shape, Qt.CursorShape.ArrowCursor)))
+        self.setCursor(QCursor(Qt.CursorShape.BlankCursor if shape == "drawn"
+                               else Qt.CursorShape.ArrowCursor))
 
     def set_readout_visible(self, on: bool):
         """Whether this pane writes the number, as against drawing the band.
@@ -8047,6 +8050,7 @@ class Viewport(QOpenGLWidget):
                 self.update()
             elif self.point_mode:
                 pt = self.world_point_at(pos.x(), pos.y())
+                self._hover_world = pt
                 if pt is not None:
                     self.mouseWorldMoved.emit(pt)
             self._last_mouse = pos
