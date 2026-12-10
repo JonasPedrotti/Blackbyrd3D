@@ -71,6 +71,13 @@ class PaperSnaps(SnapIndex):
                 poly(f"__page_edge:{i}", [a, corners[(i + 1) % 4]],
                      extra=[((lay.paper_w/2, lay.paper_h/2, 0.), "center")]
                      if i == 0 else ())
+            m = lay.margin
+            if 0 < m < min(lay.paper_w, lay.paper_h) / 2:
+                inner = [(m, m), (lay.paper_w - m, m),
+                         (lay.paper_w - m, lay.paper_h - m),
+                         (m, lay.paper_h - m)]
+                for i, a in enumerate(inner):
+                    poly(f"__margin_edge:{i}", [a, inner[(i + 1) % 4]])
             for obj in lay.objects:
                 # Keep the real curves: tessellation vertices are not End snaps.
                 include(obj.id, id(obj.shape), lambda obj=obj: obj.shape)

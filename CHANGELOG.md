@@ -5,6 +5,19 @@
 - **Byrdie's tips, reordered.** F1 to F9 shown as keys (with a cube to try
   the display modes on), plus tips for the view strip, the units and where
   to report a problem; Got it on the last tip turns them off.
+- **Fast details.** Zooming and panning a sheet, inside a detail or with
+  the gumball no longer works out the hidden lines again on every step.
+- **Hidden lines switch.** A detail's properties turn its dashed hidden
+  lines on and off; Name and Colour are no longer offered for a detail.
+- **Scales 1:500 and 1:1000** are on the metric list.
+- **Sheet size in Properties.** With nothing picked on a sheet: the paper
+  format, width x height and margin; the margin is a dashed guide that
+  snaps, and the sheet has no drop shadow any more.
+- **Opens where it was saved.** A drawing saved on a sheet opens on that
+  sheet; older versions open it in model space as before.
+- **Sheet transforms like the model.** Move, copy, rotate, scale, scale1d
+  and mirror on a sheet show the live preview and pick along the axis as
+  in the model; cursor, snap and corner points look as in the viewport.
 
 ## 0.15.0
 

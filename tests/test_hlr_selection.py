@@ -141,7 +141,8 @@ def test_the_detail_draws_what_the_grouping_gives_it():
     import inspect
 
     from blackbyrd3d.ui.layout_view import LayoutView
-    src = inspect.getsource(LayoutView._paint_detail_hlr)
+    src = (inspect.getsource(LayoutView._paint_detail_hlr)
+           + inspect.getsource(LayoutView._detail_lines))
     assert "hlr_visible_segments" in src
     assert "visible_by_obj" in src
     # the old two-pass drawing of `visible` then `visible_lt` is gone

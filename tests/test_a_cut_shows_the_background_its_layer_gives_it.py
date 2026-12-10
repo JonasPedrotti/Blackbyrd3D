@@ -252,8 +252,9 @@ def test_a_detail_cut_by_a_clipping_plane_shows_the_background(
         view = w.viewport.layout_view
         view.layout_id = lay.id
         monkeypatch.setattr(type(view), "layout", property(lambda s: lay))
-        monkeypatch.setattr(view, "_detail_hlr", lambda d: {
-            "cut": [[SQUARE]], "cut_by_obj": [(box.id, "lines", [SQUARE])]})
+        monkeypatch.setattr(view, "_slid_hlr", lambda d: ({
+            "cut": [[SQUARE]], "cut_by_obj": [(box.id, "lines", [SQUARE])]},
+            0.0, 0.0))
         flooded = []
         monkeypatch.setattr(annot_paint, "fill_cut_solid",
                             lambda p, f, regions, color=None:

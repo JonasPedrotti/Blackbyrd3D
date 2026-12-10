@@ -721,6 +721,7 @@ class MainWindow(QMainWindow):
         settings = self.scene.view_settings
         for vp in self._model_panes():
             settings.panes[vp.view_key] = vp.pane_settings()
+        settings.space = self.space
 
     def apply_view_settings(self) -> bool:
         """Every pane as the drawing kept it. True when the primary pane's
@@ -730,6 +731,14 @@ class MainWindow(QMainWindow):
             kept = self._apply_kept_settings(vp)
             placed = placed or (kept and vp is self.viewport)
         self.properties.refresh_view_page()
+        # a drawing saved on a sheet opens on that sheet, its model framed
+        # behind it for when you go back
+        space = self.scene.view_settings.space
+        if space != self.space and self._space_exists(space):
+            if not placed:
+                self.viewport.zoom_extents()
+            self.switch_space(space)
+            return True
         return placed
 
     def show_ai_panel(self):
