@@ -7,8 +7,8 @@ only for now. Help > Tips brings the card back on demand.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QByteArray, QEvent, QObject, QPoint, QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QRegion
+from PySide6.QtCore import QByteArray, QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QApplication, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel,
@@ -77,36 +77,99 @@ def _view_title(window):
     return r, QPoint(r.left(), r.bottom() + 16)
 
 
-def _tools_menu_entry(label):
+def _view_strip(window):
+    strip = getattr(window, "view_strip", None)
+    if strip is None or not strip.isVisible():
+        return None
+    r = _rect_of(window, strip).adjusted(3, 1, -3, -1)
+    # as far right as the window lets the card go, under the strip
+    return r, QPoint(window.width(), r.bottom() + 16)
+
+
+def _units_button(window):
+    status = getattr(window, "_status_line", None)
+    button = getattr(status, "units_button", None)
+    if button is None or not button.isVisible():
+        return None
+    r = _rect_of(window, button)
+    # right-aligned, just above the button
+    return r, QPoint(window.width(), r.top() - 20 - (_Byrd.H + 22))
+
+
+def _menu_entries(title, first, last=None):
+    """The menu `title` pictured open, glowing from `first` to `last`."""
+    def label(action):
+        return action.text().replace("&", "").removesuffix("...")
+
     def where(window):
         menus = getattr(window, "_menus", ())
         menu = next((m for m in menus
-                     if m.title().replace("&", "") == "Tools"), None)
+                     if m.title().replace("&", "") == title), None)
         if menu is None:
             return None
-        action = next((a for a in menu.actions()
-                       if a.text().replace("&", "").startswith(label)), None)
-        if action is None:
+        names = [label(a) for a in menu.actions()]
+        if first not in names or (last or first) not in names:
             return None
         bar = window.menuBar()
         at = bar.actionGeometry(menu.menuAction()).bottomLeft()
         origin = bar.mapTo(window, at)
-        entry = menu.actionGeometry(action).translated(origin)
+        actions = menu.actions()
+        entry = menu.actionGeometry(actions[names.index(first)]).united(
+            menu.actionGeometry(actions[names.index(last or first)]))
+        entry = entry.translated(origin)
         y = entry.center().y() - int(_Byrd.H * _Byrd.BEAK[1]) - 21
         return entry, QPoint(origin.x() + menu.sizeHint().width() + 14, y), \
             (menu, origin)
     return where
 
 
+def _keys(*keys, cube=False):
+    """Keycaps on the card itself, which sits at the top middle of the
+    viewports. With `cube`, an empty drawing gets a cube to look at."""
+    def where(window):
+        area = getattr(window, "viewport_area", None)
+        if area is None or not area.isVisible():
+            return None
+        r = _rect_of(window, area)
+        return None, QPoint(r.center().x(), r.top() + 24)
+    where.keys = keys
+    where.cube = cube
+    return where
+
+
+def _middle(window):
+    area = getattr(window, "viewport_area", None)
+    if area is None or not area.isVisible():
+        return None
+    r = _rect_of(window, area)
+    return None, QPoint(r.center().x(), r.center().y() - 120)
+
+
+ISSUES = "https://github.com/JonasPedrotti/Blackbyrd3D/issues"
+
 TIPS = [
+    ("<b>F1 to F4</b> switch the view.",
+     _keys(("F1", "Top"), ("F2", "Front"), ("F3", "Right"),
+           ("F4", "Perspective"))),
     ("<b>Right-click here</b> to show or hide tools.", _toolbar),
-    ("<b>Right-click a tool</b> to run its variant.", _tool_variant),
+    ("<b>Right-click a tool</b> to run its variant. "
+     "<b>Hover</b> to see what it is.", _tool_variant),
     ("<b>Right-click the view title</b> to change view or display.",
      _view_title),
+    ("<b>F5 to F9</b> switch how the model is shown.",
+     _keys(("F5", "Wireframe"), ("F6", "Ghosted"), ("F7", "Shaded"),
+           ("F8", "Plaster"), ("F9", "Plaster Color"), cube=True)),
+    ("<b>Up here</b>: view, zoom, hide and lock. "
+     "<b>Right-click</b> for show and unlock.", _view_strip),
+    ("<b>Click here</b> to change the units of the drawing.",
+     _units_button),
     ("<b>Shortcuts</b>: give any command your own key.",
-     _tools_menu_entry("Shortcuts")),
+     _menu_entries("Tools", "Shortcuts")),
     ("<b>Aliases</b>: Set a short name for any command.",
-     _tools_menu_entry("Aliases")),
+     _menu_entries("Tools", "Aliases")),
+    ("<b>Good luck on your flight!</b> Something not working? "
+     f"<a href=\"{ISSUES}\" style=\"color:{GOLD}\">Open an issue</a>.",
+     _middle),
 ]
 
 
@@ -145,6 +208,7 @@ class _Speech(QWidget):
         lay.setContentsMargins(self.TAIL + self.PAD, 10, self.PAD, 10)
         self.label = QLabel(self)
         self.label.setStyleSheet("color:#e8e8ea; font-size:14px;")
+        self.label.setOpenExternalLinks(True)
         lay.addWidget(self.label)
 
     def paintEvent(self, ev):
@@ -198,14 +262,86 @@ class _MenuPicture(QLabel):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
     def show_menu(self, menu, origin: QPoint, entry: QRect):
+        from .popups import RADIUS, SHADOW
         menu.ensurePolished()
         menu.adjustSize()
+        # Only the menu's box: around it is the margin its shadow is drawn
+        # in, which comes out solid in a picture.
         shot = menu.grab()
-        p = QPainter(shot)
-        _paint_glow(p, QRectF(entry.translated(-origin)).adjusted(1, 1, -1, -1))
+        dpr = shot.devicePixelRatio()
+        box = QRect(QPoint(0, 0), menu.size()).adjusted(
+            SHADOW, SHADOW, -SHADOW, -SHADOW)
+        picture = QPixmap(box.size() * dpr)
+        picture.setDevicePixelRatio(dpr)
+        picture.fill(Qt.GlobalColor.transparent)
+        p = QPainter(picture)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(0, 0, box.width(), box.height()),
+                            RADIUS, RADIUS)
+        p.setClipPath(clip)
+        p.drawPixmap(-SHADOW, -SHADOW, shot)
+        p.setClipping(False)
+        _paint_glow(p, QRectF(entry.translated(-origin - box.topLeft()))
+                    .adjusted(1, 1, -1, -1))
         p.end()
-        self.setPixmap(shot)
-        self.setGeometry(QRect(origin, shot.deviceIndependentSize().toSize()))
+        self.setPixmap(picture)
+        # where the real menu's box would open: popups.py moves the menu
+        # up and left by its margin, less the shadow's drop
+        self.setGeometry(QRect(origin + QPoint(0, 2), box.size()))
+
+
+class _KeysPicture(QWidget):
+    """A row of keycaps, each with what it does underneath."""
+    CELL = 112
+    KEY = QSize(76, 64)
+    PAD = 0
+    LABEL = 22
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.keys = ()
+
+    def show_keys(self, keys):
+        self.keys = keys
+        self.setFixedSize(len(keys) * self.CELL,
+                          self.KEY.height() + 6 + self.LABEL)
+        self.update()
+
+    def paintEvent(self, ev):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        key_font = QFont(self.font())
+        key_font.setPixelSize(20)
+        key_font.setBold(True)
+        label_font = QFont(self.font())
+        label_font.setPixelSize(13)
+        kw, kh = self.KEY.width(), self.KEY.height()
+        for i, (key, label) in enumerate(self.keys):
+            x = self.PAD + i * self.CELL + (self.CELL - kw) / 2
+            y = self.PAD
+            # the cap: a dark base, a lighter face set in from its top
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#1b1c1f"))
+            p.drawRoundedRect(QRectF(x, y + 4, kw, kh - 4), 9, 9)
+            p.setBrush(QColor("#4a4b52"))
+            p.drawRoundedRect(QRectF(x, y, kw, kh - 6), 9, 9)
+            face = QRectF(x + 6, y + 4, kw - 12, kh - 18)
+            p.setBrush(QColor("#5a5b63"))
+            p.drawRoundedRect(face, 6, 6)
+            p.setPen(QPen(QColor(GOLD), 1.5))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(QRectF(x, y, kw, kh), 9, 9)
+            p.setFont(key_font)
+            p.setPen(QColor("#f2f2f4"))
+            p.drawText(face, Qt.AlignmentFlag.AlignCenter, key)
+            p.setFont(label_font)
+            p.setPen(QColor("#c9cad0"))
+            p.drawText(QRectF(self.PAD + i * self.CELL, y + kh + 6,
+                              self.CELL, self.LABEL),
+                       Qt.AlignmentFlag.AlignHCenter
+                       | Qt.AlignmentFlag.AlignTop, label)
 
 
 # ----------------------------------------------------------------- card
@@ -227,10 +363,14 @@ class TipCard(QFrame):
         self.menu_picture = _MenuPicture(window)
         self.glow.hide()
         self.menu_picture.hide()
+        self._cube = None
 
         self.byrd = _Byrd(self)
         col = QVBoxLayout(self)
         col.setSpacing(16)
+        self.keys_picture = _KeysPicture(self)
+        self.keys_picture.hide()
+        col.addWidget(self.keys_picture, 0, Qt.AlignmentFlag.AlignLeft)
         self.speech = _Speech(self)
         col.addWidget(self.speech, 0, Qt.AlignmentFlag.AlignLeft)
 
@@ -266,8 +406,19 @@ class TipCard(QFrame):
         self.index = index % len(TIPS)
         text, where = TIPS[self.index]
         self.speech.label.setText(text)
+        keys = getattr(where, "keys", None)
+        self.keys_picture.setVisible(bool(keys))
+        if keys:
+            self.keys_picture.show_keys(keys)
+        if getattr(where, "cube", False):
+            self._add_cube()
+        else:
+            self._remove_cube()
         self.counter.setText(f"{self.index + 1}/{len(TIPS)}")
         self.btn_next.setText("Got it" if self._last() else "Next tip")
+        # the farewell closes with Got it alone
+        self.btn_off.setVisible(not self._last())
+        self.btn_close.setVisible(not self._last())
         cfg = getattr(self.window_, "cfg", None)
         if cfg is not None:
             cfg.set("tips", "next", (self.index + 1) % len(TIPS))
@@ -280,14 +431,45 @@ class TipCard(QFrame):
 
     def next_tip(self):
         if self._last():
-            self.dismiss()
+            self.no_more()     # seen them all: Help > Tips still has them
         else:
             self.show_tip(self.index + 1)
 
     def dismiss(self):
         self.glow.hide()
         self.menu_picture.hide()
+        self._remove_cube()
         self.hide()
+
+    def _add_cube(self):
+        """Something to see the display modes on, in an empty drawing: a
+        cube, and under it a plane on a layer of its own colour, which
+        Plaster Color tells apart and Plaster does not."""
+        scene = getattr(self.window_, "scene", None)
+        if scene is None or scene.all() or self._cube is not None:
+            return
+        from ..core import geometry
+        cube = scene.add(geometry.make_box((-5, -5, 0), 10, 10, 10),
+                         name="Byrdie's cube")
+        layer = scene.layers.create("Byrdie's plane", (0.40, 0.70, 0.95))
+        plane = scene.add(geometry.planar_face(geometry.make_rectangle(
+            (-20, -20, 0), (20, 20, 0))), name="Byrdie's plane",
+            layer_id=layer.id)
+        scene.notify("layers")
+        self._cube = ([cube.id, plane.id], layer.id)
+
+    def _remove_cube(self):
+        if self._cube is None:
+            return
+        ids, layer_id = self._cube
+        self._cube = None
+        scene = self.window_.scene
+        scene.remove_many(ids)
+        if any(la.id == layer_id for la in scene.layers.all()):
+            if scene.layers.current_id == layer_id:
+                scene.layers.current_id = scene.layers.all()[0].id
+            scene.remove_layer(layer_id)
+            scene.notify("layers")
 
     def no_more(self):
         cfg = getattr(self.window_, "cfg", None)
@@ -298,6 +480,8 @@ class TipCard(QFrame):
     def _layout_card(self):
         right = 18
         card_h = _Byrd.H + 22
+        if self.keys_picture.isVisibleTo(self):
+            card_h += self.keys_picture.height() + self._col.spacing()
         beak_x = 1 + _Byrd.W * _Byrd.BEAK[0]
         beak_y = card_h - _Byrd.H + _Byrd.H * _Byrd.BEAK[1]
         # measured anew for this tip's text, not the last one's
@@ -305,8 +489,10 @@ class TipCard(QFrame):
         self._col.invalidate()
         self.speech.adjustSize()
         bubble_h = self.speech.sizeHint().height()
-        self._col.setContentsMargins(int(beak_x) + 10,
-                                     int(beak_y - bubble_h / 2), right, 18)
+        top = beak_y - bubble_h / 2
+        if self.keys_picture.isVisibleTo(self):
+            top -= self.keys_picture.height() + self._col.spacing()
+        self._col.setContentsMargins(int(beak_x) + 10, int(top), right, 18)
         self.setFixedHeight(card_h)
         self.setMinimumWidth(0)
         self.setMaximumWidth(16777215)
@@ -337,9 +523,12 @@ class TipCard(QFrame):
         if found is None:
             pos = QPoint(90, 90)
         else:
-            rect, pos, *menu = found
-            if menu:
-                self.menu_picture.show_menu(menu[0][0], menu[0][1], rect)
+            rect, pos, *extra = found
+            if rect is None:
+                # centred on `pos`, as the keycap tips want it
+                pos = QPoint(pos.x() - self.width() // 2, pos.y())
+            elif extra:
+                self.menu_picture.show_menu(extra[0][0], extra[0][1], rect)
                 self.menu_picture.show()
                 self.menu_picture.raise_()
             else:

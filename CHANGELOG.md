@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Byrdie's tips, reordered.** F1 to F9 shown as keys (with a cube to try
+  the display modes on), plus tips for the view strip, the units and where
+  to report a problem; Got it on the last tip turns them off.
+
 ## 0.15.0
 
 - **Edit several dimensions at once.** With more than one dimension
