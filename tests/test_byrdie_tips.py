@@ -7,6 +7,10 @@ from blackbyrd3d.ui import byrdie_tips
 from tests.test_default_shortcuts import open_window  # noqa: F401
 
 
+def _tip(word):
+    return next(i for i, (t, _) in enumerate(byrdie_tips.TIPS) if word in t)
+
+
 def _settle():
     for _ in range(5):
         QApplication.processEvents()
@@ -30,17 +34,110 @@ def test_card_counts_and_steps_through_every_tip(open_window):
         _settle()
     assert not card.isVisible(), "The last tip's button closes the card"
     assert not card.glow.isVisible() and not card.menu_picture.isVisible()
-    assert window.cfg.get("tips", "next") == 0, "The next launch starts over"
+    assert not card.keys_picture.isVisible()
+    assert window.cfg.get("tips", "next") == 0, "Help > Tips starts over"
+    assert window.cfg.get("tips", "enabled") is False,         "Got it on the last tip turns them off"
 
 
 def test_each_tip_points_at_something(open_window):
     window = open_window()
     card = byrdie_tips.show_tips(window, 0)
-    for i in range(len(byrdie_tips.TIPS)):
+    for i in range(len(byrdie_tips.TIPS) - 1):   # the farewell points at none
         card.show_tip(i)
         _settle()
-        assert card.glow.isVisible() or card.menu_picture.isVisible(), \
+        assert (card.glow.isVisible() or card.menu_picture.isVisible()
+                or card.keys_picture.isVisible()), \
             f"Tip {i + 1} has nothing to glow at"
+
+
+def test_tips_go_from_the_basics_outwards(open_window):
+    texts = [text for text, _where in byrdie_tips.TIPS]
+    order = ["F1 to F4", "show or hide tools", "variant", "view title",
+             "F5 to F9", "Up here", "units", "Shortcuts", "Aliases",
+             "Good luck"]
+    at = [next(i for i, t in enumerate(texts) if key in t) for key in order]
+    assert at == list(range(len(order)))
+
+
+def test_function_keys_show_as_keycaps_on_the_card(open_window):
+    window = open_window()
+    card = byrdie_tips.show_tips(window, 0)
+    _settle()
+    keys = card.keys_picture
+    assert keys.isVisible() and keys.parent() is card
+    assert [k for k, _ in keys.keys] == ["F1", "F2", "F3", "F4"]
+    area = window.viewport_area
+    top = area.mapTo(window, area.rect().topLeft())
+    centre = area.mapTo(window, area.rect().center())
+    assert abs(card.geometry().center().x() - centre.x()) <= 2, "Centred"
+    assert card.y() < top.y() + 60, "At the top of the viewports"
+    card.show_tip(_tip("F5 to F9"))
+    _settle()
+    assert [k for k, _ in keys.keys] == ["F5", "F6", "F7", "F8", "F9"]
+    card.show_tip(1)
+    _settle()
+    assert not keys.isVisible()
+
+
+def test_display_modes_tip_brings_a_cube_and_takes_it_away(open_window):
+    window = open_window()
+    assert not window.scene.all()
+    layers = len(window.scene.layers.all())
+    card = byrdie_tips.show_tips(window, _tip("F5 to F9"))
+    _settle()
+    cube, plane = window.scene.all()
+    assert cube.layer_id != plane.layer_id, "Plaster Color shows two colours"
+    assert len(window.scene.layers.all()) == layers + 1
+    card.btn_next.click()
+    _settle()
+    assert not window.scene.all()
+    assert len(window.scene.layers.all()) == layers
+    card.show_tip(_tip("F5 to F9"))
+    card.dismiss()
+    assert not window.scene.all()
+
+
+def test_no_cube_when_the_drawing_has_something(open_window):
+    from blackbyrd3d.core import geometry
+    window = open_window()
+    window.scene.add(geometry.make_box((0, 0, 0), 5, 5, 5))
+    byrdie_tips.show_tips(window, _tip("F5 to F9"))
+    _settle()
+    assert len(window.scene.all()) == 1
+
+
+def test_the_view_strip_tip_glows_at_the_strip(open_window):
+    window = open_window()
+    card = byrdie_tips.show_tips(window, _tip("Up here"))
+    _settle()
+    strip = window.view_strip
+    ring = card.glow.geometry()
+    top_left = strip.mapTo(window, strip.rect().topLeft())
+    assert ring.contains(top_left.x() + 10, top_left.y() + 5)
+
+
+def test_the_units_tip_glows_at_the_units_button(open_window):
+    window = open_window()
+    card = byrdie_tips.show_tips(window, _tip("units"))
+    _settle()
+    button = window._status_line.units_button
+    centre = button.mapTo(window, button.rect().center())
+    assert card.glow.isVisible() and card.glow.geometry().contains(centre)
+    assert not card.geometry().contains(centre), "The card hides the button"
+
+
+def test_the_last_tip_says_goodbye_and_where_to_report(open_window):
+    window = open_window()
+    card = byrdie_tips.show_tips(window, len(byrdie_tips.TIPS) - 1)
+    _settle()
+    text = card.speech.label.text()
+    assert "Good luck" in text and byrdie_tips.ISSUES in text
+    assert card.speech.label.openExternalLinks()
+    assert card.btn_next.text() == "Got it"
+    assert not card.btn_off.isVisible() and not card.btn_close.isVisible()
+    card.show_tip(0)
+    _settle()
+    assert card.btn_off.isVisible() and card.btn_close.isVisible()
 
 
 def test_the_next_launch_shows_the_next_tip(open_window):
