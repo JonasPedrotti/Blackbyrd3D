@@ -1558,27 +1558,31 @@ class PropertiesPanel(QWidget):
         self.dim_text.setToolTip(
             "Text in place of the measurement; <> stands for the "
             "measurement, empty shows it alone")
-        self.dim_text.editingFinished.connect(self._change_dim)
+        self.dim_text.editingFinished.connect(
+            lambda: self._typed_dim("text", self.dim_text))
         form.addRow("Dimension text", self.dim_text)
         self.dim_text_height = _SizeBox()
         self.dim_text_height.setObjectName("dim_text_height")
         self.dim_text_height.setRange(.01, 1e9)
         self.dim_text_height.setToolTip(
             "Height of a capital letter of the dimension's text")
-        self.dim_text_height.valueChanged.connect(self._change_dim)
+        self.dim_text_height.valueChanged.connect(
+            lambda value: self._change_dim("text_height", value))
         form.addRow("Text height", self.dim_text_height)
         self.dim_decimals = QSpinBox()
         self.dim_decimals.setObjectName("dim_decimals")
         self.dim_decimals.setRange(0, 8)
         self.dim_decimals.setToolTip("Decimal places of the measurement")
-        self.dim_decimals.valueChanged.connect(self._change_dim)
+        self.dim_decimals.valueChanged.connect(
+            lambda value: self._change_dim("decimals", value))
         form.addRow("Decimal places", self.dim_decimals)
         self.dim_suffix = QLineEdit()
         self.dim_suffix.setObjectName("dim_suffix")
         self.dim_suffix.setToolTip(
             "Written after the measurement and a space, a unit such as "
             "\"mm\"")
-        self.dim_suffix.editingFinished.connect(self._change_dim)
+        self.dim_suffix.editingFinished.connect(
+            lambda: self._typed_dim("suffix", self.dim_suffix))
         form.addRow("Suffix", self.dim_suffix)
         from .icons import dim_arrow_icon
         self.dim_arrow = _Segments("dim_arrow")
@@ -1586,15 +1590,18 @@ class PropertiesPanel(QWidget):
             ("tick", dim_arrow_icon("tick"), "Tick: a slash across the line"),
             ("arrow", dim_arrow_icon("arrow"),
              "Arrow: a filled arrowhead")))
-        self.dim_arrow.changed.connect(self._change_dim)
+        self.dim_arrow.changed.connect(
+            lambda value: self._change_dim("arrow", value))
         form.addRow("Arrowheads", self.dim_arrow)
         self.dim_arrow_size = _SizeBox()
         self.dim_arrow_size.setObjectName("dim_arrow_size")
         self.dim_arrow_size.setRange(0., 1e9)
         self.dim_arrow_size.setToolTip("Length of an arrowhead or tick")
-        self.dim_arrow_size.valueChanged.connect(self._change_dim)
+        self.dim_arrow_size.valueChanged.connect(
+            lambda value: self._change_dim("arrow_size", value))
         form.addRow("Arrow size", self.dim_arrow_size)
-        self._dim_checkpoint_id = None
+        self._dim_checkpoint_ids = None
+        self._dim_shown = {}
 
         # Level marks in the model, one or several at once: a change here
         # sets that one value on every selected mark. A choice of a few is
@@ -3694,36 +3701,48 @@ class PropertiesPanel(QWidget):
         if key in ("kind", "separator"):
             self.refresh()
 
-    def _editable_dim(self):
-        obj, paper = self._current()
-        if obj is None or paper or not isinstance(obj.shape, DimensionShape):
-            return None
-        return obj
+    def _editable_dims(self) -> list:
+        """The selected dimensions, when dimensions in the model are all
+        that is selected."""
+        if self._paper_picks():
+            return []
+        objs = self.selection.objects()
+        if objs and all(isinstance(o.shape, DimensionShape) for o in objs):
+            return objs
+        return []
 
     def _dim_rows(self):
         return (self.dim_text, self.dim_text_height, self.dim_decimals,
                 self.dim_suffix, self.dim_arrow, self.dim_arrow_size)
 
     def _show_dim(self):
-        """The dimension rows, for exactly one dimension in the model."""
-        obj = self._editable_dim()
-        if obj is None or obj.id != self._dim_checkpoint_id:
-            self._dim_checkpoint_id = None
+        """The dimension rows, for one dimension in the model or several:
+        a text they do not share shows as "(varies)", a number as the
+        first one's."""
+        objs = self._editable_dims()
+        if [o.id for o in objs] != self._dim_checkpoint_ids:
+            self._dim_checkpoint_ids = None
         for row in self._dim_rows():
-            self.form.setRowVisible(row, obj is not None)
-        if obj is None:
+            self.form.setRowVisible(row, bool(objs))
+        if not objs:
             return
-        dim = obj.shape
+        dim = objs[0].shape
         for widget in self._dim_rows():
             widget.blockSignals(True)
         try:
-            if self.dim_text.text() != dim.text:
-                self.dim_text.setText(dim.text)
-            self.dim_text.setPlaceholderText(dim.measurement_text)
+            for key, edit, empty in (
+                    ("text", self.dim_text, dim.measurement_text
+                     if len(objs) == 1 else "measurement"),
+                    ("suffix", self.dim_suffix, "")):
+                values = {getattr(o.shape, key) for o in objs}
+                shown = next(iter(values)) if len(values) == 1 else ""
+                if edit.text() != shown:
+                    edit.setText(shown)
+                self._dim_shown[key] = shown
+                edit.setPlaceholderText(empty if len(values) == 1
+                                        else "(varies)")
             self.dim_text_height.setValue(dim.text_height)
             self.dim_decimals.setValue(int(dim.decimals))
-            if self.dim_suffix.text() != dim.suffix:
-                self.dim_suffix.setText(dim.suffix)
             self.dim_arrow.set_value(dim.arrow)
             self.dim_arrow_size.setValue(dim.arrow_size)
         finally:
@@ -3732,31 +3751,36 @@ class PropertiesPanel(QWidget):
         self.dim_text_height.setSuffix(f" {self.scene.units}")
         self.dim_arrow_size.setSuffix(f" {self.scene.units}")
 
-    def _change_dim(self, *_):
-        if self._updating:
+    def _typed_dim(self, key, edit):
+        """A text field's value for every selected dimension, once it says
+        something other than it was shown with: only leaving a field that
+        shows "(varies)" would otherwise wipe what each one says."""
+        if edit.text() == self._dim_shown.get(key):
             return
-        obj = self._editable_dim()
-        if obj is None:
+        self._dim_shown[key] = edit.text()
+        self._change_dim(key, edit.text())
+
+    def _change_dim(self, key, value):
+        """Set one value on every selected dimension."""
+        if self._updating or value is None:
             return
-        dim = obj.shape
-        values = dict(text=self.dim_text.text(),
-                      text_height=self.dim_text_height.value(),
-                      decimals=self.dim_decimals.value(),
-                      suffix=self.dim_suffix.text(),
-                      arrow=self.dim_arrow.value(),
-                      arrow_size=self.dim_arrow_size.value())
-        if all(getattr(dim, key) == value for key, value in values.items()):
+        objs = self._editable_dims()
+        changed = [o for o in objs if getattr(o.shape, key) != value]
+        if not changed:
             return
         try:
-            edited = dim.edited(**values)
+            edited = [(o.id, o.shape.edited(**{key: value}))
+                      for o in changed]
         except g.GeometryError as exc:
             self.measure_label.setText(str(exc))
             return
-        # one undo step for a run of edits to the same dimension
-        if self._dim_checkpoint_id != obj.id:
+        # one undo step for a run of edits to the same dimensions
+        ids = [o.id for o in objs]
+        if self._dim_checkpoint_ids != ids:
             self.history.checkpoint("edit dimension")
-            self._dim_checkpoint_id = obj.id
-        self.scene.replace_shape(obj.id, edited)
+            self._dim_checkpoint_ids = ids
+        for obj_id, shape in edited:
+            self.scene.replace_shape(obj_id, shape)
 
     def _editable_text(self):
         texts = self._editable_texts()

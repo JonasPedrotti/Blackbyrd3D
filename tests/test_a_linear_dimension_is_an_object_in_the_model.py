@@ -329,6 +329,54 @@ def test_typed_text_goes_over_the_number():
     assert scene.get(obj.id).shape.label == "100.00 clear"
 
 
+def _panel_with_three():
+    from blackbyrd3d.core.dimension import (AngularDimensionShape,
+                                            RadialDimensionShape)
+    scene, history, props, first = _panel_with(_dim(suffix="mm"))
+    radial = scene.add(RadialDimensionShape((0, 0, 0), (5, 0, 0),
+                                            (10, 10, 0)))
+    angle = scene.add(AngularDimensionShape((0, 0, 0), (10, 0, 0),
+                                            (0, 10, 0), (7, 7, 0),
+                                            normal=(0, 0, 1)))
+    objs = [first, radial, angle]
+    props.selection.set([o.id for o in objs])
+    return scene, history, props, objs
+
+
+def test_several_dimensions_change_together():
+    scene, history, props, objs = _panel_with_three()
+    assert props.form.isRowVisible(props.dim_decimals)
+    props.dim_text_height.setValue(7.0)
+    props.dim_decimals.setValue(1)
+    props.dim_arrow.button("tick").click()
+    for obj in objs:
+        dim = scene.get(obj.id).shape
+        assert dim.text_height == pytest.approx(7.0)
+        assert dim.decimals == 1
+        assert dim.arrow == "tick"
+    history.undo()
+    assert all(scene.get(o.id).shape.decimals == 2 for o in objs), \
+        "a run of edits to the same dimensions is one undo step"
+
+
+def test_a_text_they_do_not_share_varies_and_is_kept():
+    scene, _history, props, objs = _panel_with_three()
+    assert props.dim_suffix.text() == ""
+    assert props.dim_suffix.placeholderText() == "(varies)"
+    props.dim_suffix.editingFinished.emit()      # left without typing
+    assert scene.get(objs[0].id).shape.suffix == "mm"
+    props.dim_suffix.setText("cm")
+    props.dim_suffix.editingFinished.emit()
+    assert all(scene.get(o.id).shape.suffix == "cm" for o in objs)
+
+
+def test_a_dimension_among_other_objects_shows_no_dimension_rows():
+    scene, _history, props, obj = _panel_with(_dim())
+    line = scene.add(g.make_line((0, 0, 0), (1, 0, 0)))
+    props.selection.set([obj.id, line.id])
+    assert not props.form.isRowVisible(props.dim_decimals)
+
+
 def test_properties_hide_the_dimension_rows_for_anything_else():
     scene, _history, props, obj = _panel_with(_dim())
     line = scene.add(g.make_line((0, 0, 0), (1, 0, 0)))
