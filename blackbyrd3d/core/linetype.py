@@ -39,23 +39,45 @@ def resolve(obj_linetype: str | None, layer_linetype: str) -> str:
     return obj_linetype
 
 
+def fitted(pattern, length: float, closed: bool, scale: float = 1.0):
+    """(pattern, phase) a polyline `length` long is dashed with: the
+    pattern at `scale`, and how far into it the polyline starts.
+
+    An open line is centred: the middle of its first dash sits at the
+    middle of the line, so both ends look alike and two centre lines cross
+    on their long dashes. A closed one has its pattern stretched to a whole
+    number of repeats, so no stub is left where it meets itself."""
+    pat = [max(float(x), 0.0) * scale for x in (pattern or [])]
+    period = sum(pat)
+    if period <= 0 or length <= 0:
+        return pat, 0.0
+    if closed:
+        stretch = length / (max(1, round(length / period)) * period)
+        pat = [x * stretch for x in pat]
+        return pat, pat[0] / 2
+    return pat, (pat[0] / 2 - length / 2) % period
+
+
 def dash_polyline(points, pattern, scale: float = 1.0):
     """Split a polyline (list of 3D points) into the drawn dash segments for
-    `pattern`. Returns a list of (p0, p1) point pairs. A solid/empty pattern
-    passes the polyline through as its raw segments."""
+    `pattern`, laid out as `fitted` lays it. Returns a list of (p0, p1)
+    point pairs. A solid/empty pattern passes the polyline through as its
+    raw segments."""
     pts = np.asarray(points, float)
     if len(pts) < 2:
         return []
-    pat = [max(float(x), 0.0) * scale for x in (pattern or [])]
+    lengths = np.linalg.norm(np.diff(pts, axis=0), axis=1)
+    closed = len(pts) > 2 and float(np.linalg.norm(pts[-1] - pts[0])) < 1e-9
+    pat, phase = fitted(pattern, float(lengths.sum()), closed, scale)
     period = sum(pat)
     if period <= 0:
         return [(pts[i], pts[i + 1]) for i in range(len(pts) - 1)]
 
     segs = []
-    d = 0.0                                     # global arc length so far
+    d = phase                                   # pattern distance so far
     for i in range(len(pts) - 1):
         a, b = pts[i], pts[i + 1]
-        seg_len = float(np.linalg.norm(b - a))
+        seg_len = float(lengths[i])
         if seg_len <= 1e-12:
             continue
         direction = (b - a) / seg_len

@@ -89,6 +89,38 @@ def test_between_equal_pens_the_layer_higher_in_the_list_wins(
     assert ranks[a.id] > ranks[b.id]
 
 
+def test_a_dimension_lies_over_a_heavier_line(scene_and_view):
+    """A dimension's thin lines on a part's outline are what is read, so
+    they stay in front of the edge they lie on."""
+    from blackbyrd3d.core.dimension import DimensionShape
+    scene, view = scene_and_view
+    edges = scene.layers.create("Edges")
+    dims = scene.layers.create("Dimensions")
+    edge = _line(scene, edges, width=0.5)
+    dim = scene.add(DimensionShape((0, 0, 0), (0, 10, 0), (0, 5, 0),
+                                   direction=(0, 1, 0)), layer_id=dims.id)
+    scene.update(dim.id, print_width=0.18)
+    ranks = view._line_ranks()
+    assert ranks[dim.id] > ranks[edge.id]
+
+
+def test_a_dimension_is_drawn_at_its_rank_despite_its_arrowheads(
+        scene_and_view, monkeypatch):
+    """Its arrowheads are triangles, and an object with triangles was
+    drawn with no nudge at all, so its rank never reached the screen and
+    a centre line still lay over it."""
+    from types import SimpleNamespace
+    _scene, view = scene_and_view
+    nudges = []
+    monkeypatch.setattr(view, "_nudge_curves",
+                        lambda on, rank=0: nudges.append((on, rank)))
+    monkeypatch.setattr(view, "_draw_edge_lines", lambda *a, **k: None)
+    gpu = SimpleNamespace(tri_count=6)
+    view._draw_edges(gpu, None, (1, 1, 1, 1), 1.0, rank=4, figure=True)
+    view._draw_edges(gpu, None, (1, 1, 1, 1), 1.0, rank=4)
+    assert nudges == [(True, 4), (False, 4)]
+
+
 def test_a_hatch_has_no_rank_and_draws_before_the_lines(scene_and_view):
     scene, view = scene_and_view
     hatch = scene.add(HatchShape(_square(10), "lines", angle=45, spacing=1))

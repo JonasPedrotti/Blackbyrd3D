@@ -21,11 +21,33 @@ def test_continuous_is_passthrough():
 def test_dashed_leaves_gaps():
     pts = [(0, 0, 0), (20, 0, 0)]
     segs = linetype.dash_polyline(pts, [5, 5])       # 5 on, 5 off
-    # roughly half the length is drawn, in two dashes
-    assert len(segs) == 2
     assert abs(_drawn_length(segs) - 10) < 0.6
-    # the first dash starts at the polyline start
-    assert np.allclose(segs[0][0], [0, 0, 0])
+    assert len(segs) == 3
+
+
+def test_a_dashed_line_is_centred():
+    # the middle of a long dash sits on the middle of the line, so its
+    # ends look alike and two centre lines cross on their long dashes
+    pts = [(-37, 0, 0), (37, 0, 0)]
+    segs = linetype.dash_polyline(pts, linetype.pattern_for("Center"))
+    xs = sorted((min(a[0], b[0]), max(a[0], b[0])) for a, b in segs)
+    middle = [x for x in xs if x[0] < 0 < x[1]]
+    assert middle and np.isclose(middle[0][1] - middle[0][0], 15)
+    assert np.isclose(middle[0][0], -middle[0][1])
+    mirrored = sorted((-b, -a) for a, b in xs)
+    assert np.allclose(xs, mirrored)
+
+
+def test_a_closed_curve_has_no_stub_at_its_seam():
+    import math
+    ring = [(10 * math.cos(t), 10 * math.sin(t), 0)
+            for t in np.linspace(0, 2 * math.pi, 361)]
+    ring[-1] = ring[0]
+    pat, phase = linetype.fitted([6, 4], 62.83, closed=True)
+    assert np.isclose(sum(pat) * 6, 62.83)          # six whole repeats
+    segs = linetype.dash_polyline(ring, [6, 4])
+    drawn = _drawn_length(segs)
+    assert abs(drawn - 0.6 * 2 * math.pi * 10) < 0.2
 
 
 def test_scale_changes_dash_density():

@@ -40,149 +40,187 @@ def _layer(scene, name, color):
     return (found or scene.layers.create(name, color=color)).id
 
 
-def build_detail(scene, geo):
-    """A construction detail in millimetres, drawn flat: a floor-to-ceiling
-    window where the floor slab meets the terrace, inside to the left,
-    outside to the right. y is the height, 0 the finished floor."""
+def build_flange(scene, geo):
+    """A workshop drawing of a flanged hub in millimetres, drawn flat: the
+    square flange seen from the front on the left, with four countersunk
+    holes, the bore and its keyway, and on the right section A-A, cut
+    diagonally through two of the holes."""
+    from blackbyrd3d.core.dimension import (AngularDimensionShape,
+                                            DiameterDimensionShape,
+                                            DimensionShape,
+                                            RadialDimensionShape)
     from blackbyrd3d.core.hatch import HatchShape
+    from blackbyrd3d.core.text import TextShape
     scene.units = "mm"
-    concrete_l = _layer(scene, "Concrete", (0.80, 0.80, 0.82))
-    screed_l = _layer(scene, "Screed", (0.74, 0.72, 0.66))
-    insul_l = _layer(scene, "Insulation", (0.95, 0.78, 0.30))
-    finish_l = _layer(scene, "Parquet", (0.80, 0.60, 0.40))
-    frame_l = _layer(scene, "Window frame", (0.85, 0.86, 0.88))
-    glass_l = _layer(scene, "Glazing", (0.55, 0.78, 0.95))
-    seal_l = _layer(scene, "Seals", (0.30, 0.30, 0.32))
-    membrane_l = _layer(scene, "Membrane", (0.35, 0.55, 0.95))
-    metal_l = _layer(scene, "Drainage", (0.70, 0.72, 0.76))
-    stone_l = _layer(scene, "Paving", (0.78, 0.76, 0.72))
-    gravel_l = _layer(scene, "Gravel", (0.66, 0.62, 0.56))
-    earth_l = _layer(scene, "Earth", (0.62, 0.52, 0.40))
+    layers = scene.layers
+
+    def pen(name, color, width, linetype="Continuous"):
+        layer_id = _layer(scene, name, color)
+        layers.set_print_width(layer_id, width)
+        layers.set_linetype(layer_id, linetype)
+        return layer_id
+
+    edge_l = pen("Visible edges", (0.93, 0.93, 0.95), 0.5)
+    hidden_l = pen("Hidden edges", (0.55, 0.72, 0.95), 0.25, "Hidden")
+    axis_l = pen("Centre lines", (0.95, 0.55, 0.40), 0.18, "Center")
+    cut_l = pen("Section hatch", (0.58, 0.62, 0.70), 0.13)
+    plane_l = pen("Section plane", (0.95, 0.55, 0.40), 0.7)
+    dim_l = pen("Dimensions", (0.55, 0.85, 0.78), 0.18)
+    note_l = pen("Annotation", (0.93, 0.93, 0.95), 0.25)
 
     def pts3(pts):
         return [(x, y, 0) for x, y in pts]
 
-    def poly(pts, layer, name, closed=True):
-        scene.add(geo.make_polyline(pts3(pts), closed=closed), name=name,
+    def line(pts, layer, name):
+        scene.add(geo.make_polyline(pts3(pts), closed=False), name=name,
                   layer_id=layer)
 
-    def rect(x0, y0, x1, y1):
-        return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    def circle(x, y, r, layer, name):
+        scene.add(geo.make_circle((x, y, 0), r), name=name, layer_id=layer)
 
-    def cut(pts, layer, name, pattern, angle, spacing, outline=True):
-        if outline:
-            poly(pts, layer, name)
+    def arc(cx, cy, r, a0, a1, n=8):
+        return [(cx + r * math.cos(math.radians(a0 + (a1 - a0) * i / n)),
+                 cy + r * math.sin(math.radians(a0 + (a1 - a0) * i / n)))
+                for i in range(n + 1)]
+
+    def cut(pts, name):
+        curve = geo.make_polyline(pts3(pts), closed=True)
+        scene.add(curve, name=name, layer_id=edge_l)
+        scene.add(HatchShape(geo.planar_face(curve), "lines", angle=45,
+                             spacing=3, xdir=(1, 0, 0)),
+                  name=f"{name} hatch", layer_id=cut_l)
+
+    def solid(pts, layer, name):
         region = geo.planar_face(geo.make_polyline(pts3(pts), closed=True))
-        scene.add(HatchShape(region, pattern, angle=angle, spacing=spacing,
-                             xdir=(1, 0, 0)),
-                  name=f"{name} hatch", layer_id=layer)
-
-    # inside: the floor build-up on the slab, which runs under the window
-    cut(rect(-1200, -365, 200, -115), concrete_l, "Reinforced concrete slab",
-        "cross", 45, 30)
-    cut(rect(-1200, -115, 60, -75), insul_l, "Impact sound insulation",
-        "lines", 90, 8)
-    cut(rect(-1200, -75, 60, -15), screed_l, "Screed", "dots", 0, 14)
-    cut(rect(-1200, -15, 60, 0), finish_l, "Parquet", "lines", 0, 5)
-    poly(rect(60, -115, 70, 0), seal_l, "Edge strip")
-
-    # the window: an insulated base, the outer frame, the sash and the
-    # triple glazing held in it
-    cut(rect(70, -115, 200, -40), insul_l, "Insulated base", "lines", -45,
-        12)
-    poly(rect(80, -40, 200, 20), frame_l, "Outer frame")
-    poly(rect(92, -28, 188, 8), frame_l, "Frame chamber")
-    poly(rect(90, 20, 190, 110), frame_l, "Sash")
-    poly(rect(100, 30, 180, 60), frame_l, "Sash chamber")
-    for x0 in (110, 134, 158):
-        poly(rect(x0, 95, x0 + 6, 700), glass_l, "Glass pane")
-    for x0 in (116, 140):
-        cut(rect(x0, 95, x0 + 18, 112), seal_l, "Spacer", "solid", 0, 1,
-            outline=False)
-    poly(rect(90, 110, 108, 145), frame_l, "Glazing bead")
-    for x0, y0 in ((104, 110), (164, 110), (84, 14), (194, 14)):
-        cut(rect(x0, y0, x0 + 6, y0 + 10), seal_l, "Gasket", "solid", 0, 1,
-            outline=False)
-    # a break line across the glass, where the drawing stops
-    poly([(50, 680), (120, 680), (135, 710), (150, 660), (165, 690),
-          (240, 690)], seal_l, "Break line", closed=False)
-
-    # outside: the seal, the perimeter insulation and the drainage
-    poly([(80, -40), (200, -40), (200, -465)], membrane_l, "Waterproofing",
-         closed=False)
-    cut(rect(200, -900, 320, -40), insul_l, "Perimeter insulation", "lines",
-        45, 20)
-    cut(rect(-1200, -465, 200, -365), insul_l, "Insulation under slab",
-        "lines", 45, 20)
-    poly(rect(360, -170, 500, -40), metal_l, "Drainage channel")
-    for x in range(372, 500, 16):
-        poly([(x, -46), (x + 8, -46), (x + 8, -40), (x, -40)], metal_l,
-             "Grating bar")
-    cut(rect(510, -80, 1700, -40), stone_l, "Terrace slab", "lines", 60, 12)
-    poly([(950, -80), (950, -40)], stone_l, "Joint", closed=False)
-    cut(rect(510, -130, 1700, -80), gravel_l, "Grit bed", "dots", 0, 10)
-    cut([(320, -500), (1700, -500), (1700, -130), (510, -130), (510, -40),
-         (500, -40), (500, -170), (360, -170), (360, -40), (320, -40)],
-        gravel_l, "Gravel", "dots", 0, 28)
-    cut([(200, -1000), (1700, -1000), (1700, -500), (320, -500),
-         (320, -900), (200, -900)], earth_l, "Earth", "lines", 135, 40)
-    cut(rect(-1200, -1000, 200, -465), earth_l, "Earth", "lines", 135, 40)
-
-    # headings and a few dimensions, ticked as architects tick them, where
-    # the hatching leaves them legible
-    from blackbyrd3d.core.dimension import DimensionShape
-    from blackbyrd3d.core.text import TextShape
-    note_l = _layer(scene, "Annotation", (0.90, 0.90, 0.92))
-    dim_l = _layer(scene, "Dimensions", (0.90, 0.90, 0.92))
-    dim_style = dict(text_height=24, arrow="tick", arrow_size=14,
-                     decimals=0, trailing_zeros=False)
-    for p1, p2, y, name in (
-            ((200, -40), (510, -40), 300, "Facade to terrace"),
-            ((200, -380), (320, -380), -360, "Perimeter insulation"),
-            ((360, -40), (500, -40), 150, "Drainage channel")):
-        scene.add(DimensionShape((*p1, 0), (*p2, 0), (0, y, 0),
-                                 direction=(1, 0, 0), **dim_style),
-                  name=f"{name} dimension", layer_id=dim_l)
-    # the build-up on each side: a leader down through its layers, a dot
-    # on each, and the layers listed above it top to bottom
-    size, gap = 24.0, 40.0
-
-    def dot(x, y):
-        region = geo.planar_face(geo.make_circle((x, y, 0), 8))
         scene.add(HatchShape(region, "solid", angle=0, spacing=1,
-                             xdir=(1, 0, 0)), name="Leader dot",
-                  layer_id=note_l)
+                             xdir=(1, 0, 0)), name=name, layer_id=layer)
 
-    def build_up(x, ys, lines, text_x, base_y, line_to, align):
-        poly([(x, min(ys)), (x, base_y), (line_to, base_y)], note_l,
-             "Leader", closed=False)
-        for y in ys:
-            dot(x, y)
-        for i, line in enumerate(reversed(lines)):
-            scene.add(TextShape(line, size, origin=(text_x,
-                                                    base_y + 12 + i * gap, 0),
-                                alignment=align),
-                      name=line, layer_id=note_l)
+    def text(s, size, x, y, align="left", layer=note_l):
+        scene.add(TextShape(s, size, origin=(x, y, 0), alignment=align),
+                  name=s, layer_id=layer)
 
-    build_up(-480, [-7, -45, -95, -240, -415],
-             ["Parquet 15 mm", "Cement screed 60 mm",
-              "Impact sound insulation 40 mm",
-              "Reinforced concrete slab 250 mm",
-              "Insulation under slab XPS 100 mm"], -620, 250, -620, "left")
-    build_up(840, [-60, -105, -320],
-             ["Terrace slab 40 mm", "Grit bed 50 mm", "Gravel 16/32"],
-             1060, 150, 1060, "right")
-    for label, x, align in (("INSIDE", -620, "left"),
-                            ("OUTSIDE", 1060, "right")):
-        scene.add(TextShape(label, 48, origin=(x, 590, 0), alignment=align),
-                  name=label, layer_id=note_l)
-    # a side level mark on the terrace: the section is drawn flat, so it
-    # measures y, from the finished floor at 0
-    from blackbyrd3d.core.level import LevelShape
-    scene.add(LevelShape((560, -40, 0), (1, 0, 0), (0, 1, 0), kind="side",
-                         text_height=24, suffix="Terrace",
-                         model_units="mm"),
-              name="Terrace level", layer_id=dim_l)
+    # the front view: the flange face, the holes in it, the bore with its
+    # keyway and, behind the flange, the hub
+    half, corner, pitch = 70.0, 15.0, 50.0
+    bore, key_w, key_top = 15.0, 4.0, 18.3
+    hole, sink, hub = 5.5, 10.0, 35.0
+    scene.add(geo.fillet_corners(geo.make_rectangle(
+        (-half, -half, 0), (half, half, 0)), corner),
+        name="Flange", layer_id=edge_l)
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            x, y = sx * pitch, sy * pitch
+            circle(x, y, hole, edge_l, "Hole")
+            circle(x, y, sink, edge_l, "Countersink")
+            line([(x - 14, y), (x + 14, y)], axis_l, "Hole centre")
+            line([(x, y - 14), (x, y + 14)], axis_l, "Hole centre")
+    a = math.degrees(math.asin(key_w / bore))
+    side = bore * math.cos(math.radians(a))
+    line([(key_w, side), (key_w, key_top), (-key_w, key_top),
+          (-key_w, side)] + arc(0, 0, bore, 90 + a, 450 - a, 40)[1:],
+         edge_l, "Bore with keyway")
+    circle(0, 0, hub, hidden_l, "Hub behind the flange")
+    line([(-82, 0), (82, 0)], axis_l, "Axis")
+    line([(0, -82), (0, 82)], axis_l, "Axis")
+
+    # where the section is cut: a chain line, thick at its ends, clear
+    # of the part, and an arrow at each looking the way the section is seen
+    d = (math.sqrt(0.5), math.sqrt(0.5))
+    look = (-d[0], d[1])
+    line([(-103 * d[0], -103 * d[1]), (103 * d[0], 103 * d[1])], axis_l,
+         "Section plane")
+    for s in (1, -1):
+        e0 = (s * 103 * d[0], s * 103 * d[1])
+        e1 = (s * 113 * d[0], s * 113 * d[1])
+        line([e0, e1], plane_l, "Section plane end")
+        base = (e1[0] + 6 * look[0], e1[1] + 6 * look[1])
+        tip = (e1[0] + 12 * look[0], e1[1] + 12 * look[1])
+        line([e1, base], plane_l, "Section arrow")
+        solid([tip, (base[0] + 2.8 * d[0], base[1] + 2.8 * d[1]),
+               (base[0] - 2.8 * d[0], base[1] - 2.8 * d[1])], plane_l,
+              "Section arrowhead")
+        text("A", 7, tip[0] + s * 7 * d[0], tip[1] + s * 7 * d[1] - 3.5,
+             "center")
+
+    # section A-A: flange face at x0, the hub out to its end, the bore
+    # through; s, the height, runs along the cut
+    x0, flange, length = 150.0, 18.0, 55.0
+    x1, x2 = x0 + flange, x0 + length
+    reach = pitch * math.sqrt(2) + corner * (1 - math.sqrt(2)) + \
+        corner * math.sqrt(2) - corner
+    reach = math.hypot(half - corner, half - corner) + corner
+    at = pitch * math.sqrt(2)
+    deep = sink - hole
+    fillet = 3.0
+    for s in (1, -1):
+        def flip(pts):
+            return [(x, s * y) for x, y in pts]
+        cut(flip([(x0, bore), (x2, bore), (x2, hub - 1.5),
+                  (x2 - 1.5, hub), (x1 + fillet, hub)]
+                 + arc(x1 + fillet, hub + fillet, fillet, 270, 180)[1:-1]
+                 + [(x1, hub + fillet), (x1, at - hole),
+                    (x0 + deep, at - hole), (x0, at - sink)]),
+            "Hub in section")
+        cut(flip([(x0, at + sink), (x0 + deep, at + hole), (x1, at + hole),
+                  (x1, reach), (x0, reach)]), "Flange rim in section")
+        line([(x0 - 6, s * at), (x1 + 6, s * at)], axis_l, "Hole axis")
+    line([(x0 - 10, 0), (x2 + 10, 0)], axis_l, "Axis")
+    text("A-A", 8, (x0 + x2) / 2, reach + 22, "center")
+
+    # dimensions, in the style of a workshop drawing
+    style = dict(text_height=4.5, arrow_size=3.5, decimals=0,
+                 trailing_zeros=False)
+
+    def dim(shape, name):
+        scene.add(shape, name=f"{name} dimension", layer_id=dim_l)
+
+    dim(DimensionShape((-half, -half + corner, 0), (half, -half + corner, 0),
+                       (0, -half - 22, 0), direction=(1, 0, 0), **style),
+        "Flange width")
+    dim(DimensionShape((half - corner, -half, 0), (half - corner, half, 0),
+                       (half + 22, 0, 0), direction=(0, 1, 0), **style),
+        "Flange height")
+    dim(DimensionShape((-pitch, pitch, 0), (pitch, pitch, 0),
+                       (0, half + 16, 0), direction=(1, 0, 0), **style),
+        "Hole pitch")
+    dim(RadialDimensionShape((-half + corner, half - corner, 0),
+                             (-half + corner - corner * d[0],
+                              half - corner + corner * d[1], 0),
+                             (-half - 12, half + 12, 0), **style),
+        "Flange corner")
+    dim(DiameterDimensionShape((-pitch, pitch, 0),
+                               (-pitch - hole, pitch, 0),
+                               (-half - 16, pitch - 28, 0), text="4x <>",
+                               **style), "Holes")
+    dim(DimensionShape((-key_w, key_top, 0), (key_w, key_top, 0),
+                       (0, 44, 0), direction=(1, 0, 0), **style), "Keyway")
+    dim(DimensionShape((0, -bore, 0), (key_w, key_top, 0), (24, 0, 0),
+                       direction=(0, 1, 0),
+                       **dict(style, decimals=1)), "Keyway depth")
+    dim(DimensionShape((x0, reach, 0), (x1, reach, 0), ((x0 + x1) / 2, reach + 12, 0),
+                       direction=(1, 0, 0), **style), "Flange thickness")
+    dim(DimensionShape((x0, -reach, 0), (x2, -hub, 0), ((x0 + x2) / 2, -reach - 12, 0),
+                       direction=(1, 0, 0), **style), "Length")
+    dim(DimensionShape((x2, -bore, 0), (x2, bore, 0), (x2 + 14, 0, 0),
+                       direction=(0, 1, 0), text="\u00d8<>", **style), "Bore")
+    dim(DimensionShape((x2, -hub, 0), (x2, hub, 0), (x2 + 28, 0, 0),
+                       direction=(0, 1, 0), text="\u00d8<>", **style), "Hub")
+    dim(AngularDimensionShape((x0 + sink, at, 0), (x0, at + sink, 0),
+                              (x0, at - sink, 0), (x0 - 14, at, 0),
+                              normal=(0, 0, 1), **style), "Countersink")
+
+    # the title block
+    tx, ty, tw, th = 120.0, -158.0, 135.0, 36.0
+    line([(tx, ty), (tx + tw, ty), (tx + tw, ty + th), (tx, ty + th),
+          (tx, ty)], note_l, "Title block")
+    line([(tx, ty + 14), (tx + tw, ty + 14)], note_l, "Title block")
+    line([(tx + 70, ty), (tx + 70, ty + 14)], note_l, "Title block")
+    text("Flanged hub", 8, tx + 5, ty + 21)
+    text("S235JR", 4.5, tx + 5, ty + 5)
+    text("Scale 1:1  mm", 4.5, tx + 75, ty + 5)
+    text("Unspecified edges 1.5 x 45\u00b0, fillets R3", 4, -half,
+         ty + 30)
+    text("General tolerances ISO 2768-m", 4, -half, ty + 22)
 
 
 def _stool(scene, geo, wood, fabric, origin, turn, n):
@@ -686,7 +724,7 @@ ZOOM = {"scan": 0.6}
 # an exact frame where Zoom Extents will not do, for a parallel view: the
 # left and right edge in view and the bottom edge; the height follows from
 # the pane's shape
-FRAME = {"detail": (-680.0, 1120.0, -482.0)}
+FRAME = {"flange": (-118.0, 292.0, -163.0)}
 # the height the camera aims at instead of the middle of the bounds, so a
 # tall part does not push the rest down the picture
 AIM_Z = {}
@@ -694,14 +732,14 @@ AIM_Z = {}
 # of one part of a larger model
 FOCUS = {"quarter": ((146.04, 38.19, 13.87), 65.2)}
 # shown without the construction grid
-NO_GRID = {"detail", "stool", "quarter", "scan"}
+NO_GRID = {"flange", "stool", "quarter", "scan"}
 # a second display mode shown right of a slanting cut through the
 # screenshot, which runs from SPLIT_TOP to SPLIT_BOTTOM of the pane's width
 SPLIT = {"quarter": "ghosted"}
 SPLIT_TOP, SPLIT_BOTTOM = 0.71, 0.43
 
 EXAMPLES = (
-    ("detail", build_detail, "top", "shaded"),
+    ("flange", build_flange, "top", "shaded"),
     ("stool", build_stool, "perspective", "shaded"),
     ("quarter", build_quarter, "perspective", "plastercolor"),
     ("scan", build_scan, "perspective", "shaded"),

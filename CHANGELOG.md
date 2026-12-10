@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Flanged hub example.** A workshop drawing with a section, centre lines
+  and every kind of dimension replaces the glazing detail.
+- **Centred dashes.** A dashed line is laid out from its middle, so centre
+  lines cross on their long dashes, and a dashed circle has no stub at its
+  seam, on screen and in the PDF.
+- **Dimensions in front.** A dimension lying on a line is drawn over it.
 - **Gumball planes slide freely.** Dragging one of the three coloured
   squares no longer snaps to objects.
 - **Select a layer's objects.** Right-clicking a layer offers Select

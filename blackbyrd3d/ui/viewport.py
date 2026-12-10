@@ -4022,6 +4022,9 @@ class Viewport(QOpenGLWidget):
                 if lettering and obj.shape.background:
                     self._nudge_depth(TEXT_BACKGROUND_NUDGE
                                       + CURVE_DEPTH_NUDGE)
+                elif figures:
+                    # arrowheads and figures as far forward as their lines
+                    self._nudge_curves(True, self._line_rank.get(obj.id, 0))
                 if obj.kind == "hatch":
                     # tested against what stands in front, but writing no
                     # depth: among hatches the last drawn is seen (see
@@ -4092,10 +4095,11 @@ class Viewport(QOpenGLWidget):
                         lambda: self._draw_edges(
                             gpu, omvp, (*edge_color[:3], edge_color[3]
                                         * GHOST_HIDDEN_LINE), lw,
-                            rank=rank))
+                            rank=rank, figure=figures))
                 self._draw_edges(gpu, omvp, edge_color,
                                  2.2 if selected else lw,
-                                 hatch=obj.kind == "hatch", rank=rank)
+                                 hatch=obj.kind == "hatch", rank=rank,
+                                 figure=figures)
                 if selected:
                     behind.append((gpu, omvp, oclips, edge_color, rank,
                                    obj.kind == "hatch"))
@@ -4206,15 +4210,20 @@ class Viewport(QOpenGLWidget):
             run.clear()
 
         # Text is filled in its ink colour and may sit on a background,
-        # neither of which a batch draws.
+        # neither of which a batch draws. Nor does it draw a dimension's
+        # figures in ink, or bring them forward by its rank over the lines
+        # it lies on.
+        from ..core.dimension import DimensionShape
+        from ..core.level import LevelShape
         from ..core.text_object import TextShape
+        own_way = (TextShape, DimensionShape, LevelShape)
         for obj in objects:
             gpu = self._gpu.get(obj.id)
             look = None
             if (gpu is not None and getattr(gpu, "plain", False)
                     and obj.kind in BATCH_KINDS and not obj.material
                     and obj.clip_plane is None and not obj.annotation
-                    and not isinstance(obj.shape, TextShape)
+                    and not isinstance(obj.shape, own_way)
                     and obj.id not in picked
                     and obj.id not in self._flashes
                     and not self._looks_selected(obj.id)):
@@ -4997,7 +5006,8 @@ class Viewport(QOpenGLWidget):
                 self._want_clips(clips)
 
     def _draw_edges(self, gpu, mvp, color, width: float,
-                    hatch: bool = False, rank: int = 0):
+                    hatch: bool = False, rank: int = 0,
+                    figure: bool = False):
         """Object edges at a given pixel width, through the screen-space
         quad shader: smooth, and as wide as asked on any driver.
 
@@ -5009,9 +5019,12 @@ class Viewport(QOpenGLWidget):
         A hatch's lines are not: on a flat drawing every line lies in the
         same plane, and a hatch nudged as far as the outlines and glazing
         over it took every crossing it happened to be drawn first at,
-        leaving them dashed. Lines lie over hatches, as on paper."""
-        self._nudge_curves(not hatch and not getattr(gpu, "tri_count", 0),
-                           rank)
+        leaving them dashed. Lines lie over hatches, as on paper.
+
+        A dimension's arrowheads are triangles, but it is lines all the
+        same, and is nudged by its rank like any curve (`figure`)."""
+        self._nudge_curves(not hatch and (figure or not getattr(
+            gpu, "tri_count", 0)), rank)
         if hatch:
             GL.glDepthMask(False)      # see _drawn_objects
             try:
@@ -5033,8 +5046,9 @@ class Viewport(QOpenGLWidget):
         return lead[1]
 
     def _line_ranks(self) -> dict:
-        """Which line lies over which where they coincide: the heavier pen,
-        and between equal pens the layer higher in the list. A rank per
+        """Which line lies over which where they coincide: a dimension over
+        every other line, then the heavier pen, and between equal pens the
+        layer higher in the list. A rank per
         object, 0 at the bottom; hatches have none, being under every line.
 
         Only what is in sight is ranked: every rank brings a line nearer,
@@ -5051,8 +5065,10 @@ class Viewport(QOpenGLWidget):
         cached = getattr(self, "_line_rank_cache", None)
         if cached is not None and cached[0] == key:
             return cached[1]
+        from ..core.dimension import DimensionShape
         place = {layer.id: i for i, layer in enumerate(layers)}
-        keys = {o.id: (scene.screen_width_of(o), -place.get(o.layer_id, 0))
+        keys = {o.id: (isinstance(o.shape, DimensionShape),
+                       scene.screen_width_of(o), -place.get(o.layer_id, 0))
                 for o in scene.visible_objects() if o.kind != "hatch"}
         order = {k: i for i, k in enumerate(sorted(set(keys.values())))}
         ranks = {oid: min(order[k], MAX_LINE_RANK)
