@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Shift only adds, Ctrl takes out.** Shift and a click never drop
+  anything from the selection; on an object already selected it takes the
+  one behind, or offers a list when there are several. Ctrl and a click
+  deselect, in the model, on sheets and for control points.
 - **Open or import a dropped drawing.** A `.byrd`, `.serp` or `.3dm`
   dropped on the window asks whether to open it, with its own units,
   views and sheets, or to import its objects into the open drawing.

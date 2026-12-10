@@ -268,6 +268,16 @@ class DetailEye:
         return out
 
 
+def _picked(held: list, item, add: bool, remove: bool) -> list:
+    """`held` after a click on `item`: Ctrl takes it out, Shift puts it in,
+    a plain click on something not held makes it the only one."""
+    if remove:
+        return [h for h in held if h != item]
+    if add:
+        return held if item in held else held + [item]
+    return held if item in held else [item]
+
+
 class LayoutView:
     def __init__(self, viewport):
         self.vp = viewport
@@ -1493,34 +1503,25 @@ class LayoutView:
         from ..core.layout import detail_corners
         return detail_corners(det)
 
-    def _take(self, hit: tuple, add: bool):
-        """Make `hit` the selection — or, holding the key, one more of it.
+    def _take(self, hit: tuple, add: bool, remove: bool = False):
+        """Make `hit` the selection, or with Shift one more of it, or with
+        Ctrl one less.
 
         Pressing on something already picked leaves the rest alone, because
         the press that starts a drag must not first throw the group away.
         """
-        if not add:
-            if hit not in self.selected:
-                self.selected = [hit]
-            return
-        if hit in self.selected:
-            self.selected = [s for s in self.selected if s != hit]
-        else:
-            self.selected = self.selected + [hit]
+        self.selected = _picked(self.selected, hit, add, remove)
 
-    def _take_corner(self, pick: tuple, add: bool):
+    def _take_corner(self, pick: tuple, add: bool, remove: bool = False):
         """Same hand as `_take`, one level down: a grip of a lone detail."""
-        if not add:
-            if pick not in self.corners:
-                self.corners = [pick]
-            return
-        if pick in self.corners:
-            self.corners = [c for c in self.corners if c != pick]
-        else:
-            self.corners = self.corners + [pick]
+        self.corners = _picked(self.corners, pick, add, remove)
 
-    def press(self, sx: float, sy: float, add: bool = False) -> bool:
-        """LMB press while idle: select / start dragging sheet items."""
+    def press(self, sx: float, sy: float, add: bool = False,
+              remove: bool = False) -> bool:
+        """LMB press while idle: select / start dragging sheet items.
+
+        Shift (`add`) only ever adds, Ctrl (`remove`) takes back out.
+        """
         lay = self.layout
         if lay is None or self.entered_detail is not None:
             return False
@@ -1532,10 +1533,10 @@ class LayoutView:
             det = self.selected[0][1]
             for i, (gx, gy) in enumerate(self._corners(det)):
                 if abs(px - gx) <= tol and abs(py - gy) <= tol:
-                    self._take_corner((det, i), add)
+                    self._take_corner((det, i), add, remove)
                     if (det, i) not in self.corners:
                         return True
-                    self._press_corner = None if add else (det, i)
+                    self._press_corner = None if add or remove else (det, i)
                     self._drag_checkpoint = "resize detail"
                     self._drag = ("resize", [c for _, c in self.corners],
                                   [("detail", det)])
@@ -1558,9 +1559,9 @@ class LayoutView:
                         if d.contains(px, py) and not d.item_locked), None)
             hit = ("detail", det) if det is not None else None
         if hit is not None:
-            self._take(hit, add)
+            self._take(hit, add, remove)
             if hit in self.selected:
-                self._press_hit = None if add else hit
+                self._press_hit = None if add or remove else hit
                 self._drag_checkpoint = "move sheet item"
                 self._drag = ("move", -1, list(self.selected))
                 # grabbed by a snap when there is one under the press, so an
@@ -1568,10 +1569,10 @@ class LayoutView:
                 self._drag_last = self._point_at(sx, sy)
             return True
         # Empty paper: sweep a band out of it.
-        if not add:
+        if not (add or remove):
             self.selected = []
         self.box = (sx, sy, sx, sy)
-        self._box_add = add
+        self._box_add = "remove" if remove else add
         return True
 
     def drag_selected(self, sx: float, sy: float) -> bool:
@@ -1663,7 +1664,10 @@ class LayoutView:
             # whole sheet.
             if abs(sx1 - sx0) > 4 or abs(sy1 - sy0) > 4:
                 picks = self._box_picks()
-                if self._box_add:
+                if self._box_add == "remove":
+                    self.selected = [s for s in self.selected
+                                     if s not in picks]
+                elif self._box_add:
                     self.selected += [p for p in picks
                                       if p not in self.selected]
                 else:

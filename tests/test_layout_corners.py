@@ -88,8 +88,8 @@ def sheet():
     return w, lv, lay
 
 
-def _press(lv, px, py, add=False):
-    lv.press(*lv.paper_to_screen(px, py), add=add)
+def _press(lv, px, py, add=False, remove=False):
+    lv.press(*lv.paper_to_screen(px, py), add=add, remove=remove)
 
 
 def _drag_to(lv, px, py):
@@ -102,10 +102,10 @@ def _pick_detail(lv, det):
     lv.release_drag()
 
 
-def _grip(lv, det, i, add=False):
+def _grip(lv, det, i, add=False, remove=False):
     """Press and let go on corner i — a choice, not a drag."""
     gx, gy = detail_corners(det)[i]
-    _press(lv, gx, gy, add=add)
+    _press(lv, gx, gy, add=add, remove=remove)
     lv.release_drag()
 
 
@@ -148,13 +148,23 @@ def test_shift_clicking_a_second_grip_adds_it(sheet):
     assert lv.corners == [(det, 0), (det, 1)]
 
 
-def test_shift_clicking_a_picked_corner_takes_it_back_out(sheet):
+def test_shift_clicking_a_picked_corner_keeps_it(sheet):
     _, lv, lay = sheet
     det = lay.details[0]
     _pick_detail(lv, det)
     _grip(lv, det, 0)
     _grip(lv, det, 1, add=True)
     _grip(lv, det, 0, add=True)
+    assert lv.corners == [(det, 0), (det, 1)]
+
+
+def test_ctrl_clicking_a_picked_corner_takes_it_back_out(sheet):
+    _, lv, lay = sheet
+    det = lay.details[0]
+    _pick_detail(lv, det)
+    _grip(lv, det, 0)
+    _grip(lv, det, 1, add=True)
+    _grip(lv, det, 0, remove=True)
     assert lv.corners == [(det, 1)]
 
 

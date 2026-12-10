@@ -28,6 +28,7 @@ from blackbyrd3d.ui.viewport import Viewport
 CORNERS = [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 10.0, 0.0),
            (20.0, 10.0, 0.0)]
 SHIFT = Qt.KeyboardModifier.ShiftModifier
+CTRL = Qt.KeyboardModifier.ControlModifier
 NONE = Qt.KeyboardModifier.NoModifier
 
 
@@ -128,11 +129,19 @@ def test_shift_takes_a_second_point(pane):
     assert sorted(_cvs(vp)) == [(obj.id, 1), (obj.id, 2)]
 
 
-def test_shift_on_a_point_already_picked_lets_it_go(pane):
+def test_shift_on_a_point_already_picked_keeps_it(pane):
     vp, obj = pane
     _click(vp, *_at(vp, obj, 1))
     _click(vp, *_at(vp, obj, 2), mods=SHIFT)
     _click(vp, *_at(vp, obj, 1), mods=SHIFT)
+    assert _cvs(vp) == [(obj.id, 1), (obj.id, 2)]
+
+
+def test_ctrl_on_a_point_already_picked_lets_it_go(pane):
+    vp, obj = pane
+    _click(vp, *_at(vp, obj, 1))
+    _click(vp, *_at(vp, obj, 2), mods=SHIFT)
+    _click(vp, *_at(vp, obj, 1), mods=CTRL)
     assert _cvs(vp) == [(obj.id, 2)]
 
 

@@ -2142,25 +2142,19 @@ class MainWindow(QMainWindow):
                 at = pane.point_on(obj_id, *px)
             self.processor.click_object(obj_id, at=at)
             return
-        additive = bool(modifiers & (Qt.KeyboardModifier.ShiftModifier
-                                     | Qt.KeyboardModifier.ControlModifier))
         ids = self.scene.expand_group_ids([obj_id])
-        if not additive:
-            self._clicked_curves = {obj_id}
-        elif self.selection.is_selected(obj_id):
+        if modifiers & Qt.KeyboardModifier.ControlModifier:
             self._clicked_curves.discard(obj_id)
-        else:
+            self.selection.set([i for i in self.selection.ids
+                                if i not in ids], keep_subobjects=True)
+        elif modifiers & Qt.KeyboardModifier.ShiftModifier:
             self._clicked_curves.add(obj_id)
-        if additive:
-            if self.selection.is_selected(obj_id):
-                self.selection.set([i for i in self.selection.ids
-                                    if i not in ids], keep_subobjects=True)
-            else:
-                self.selection.set(self.selection.ids
-                                   + [i for i in ids
-                                      if i not in self.selection.ids],
-                                   keep_subobjects=True)
+            self.selection.set(self.selection.ids
+                               + [i for i in ids
+                                  if i not in self.selection.ids],
+                               keep_subobjects=True)
         else:
+            self._clicked_curves = {obj_id}
             self.selection.set(ids)
 
     def _click_picture_border(self, req, pane, px) -> bool:
