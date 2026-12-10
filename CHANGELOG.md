@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Held parts of grouped bodies.** Faces and edges held on an object
+  made of several separate solids, like the buildings in the city quarter
+  example, can be moved, set with `setpt` and deformed again.
 - **Box 3Point.** `box` builds from an edge, a width and a height, also
   switched to after the first corner or by right-clicking its tool; the
   width of `box` 3Point and `plane3pt` now moves along the axis square to

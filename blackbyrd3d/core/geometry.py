@@ -350,6 +350,36 @@ def vertices_of(shape) -> list:
     return out
 
 
+def _each_body(shape, faces, edges, vertices, apply):
+    """Held parts of a compound of several bodies, reshaped body by body:
+    rebuilding them as one would join faces that never meet. None when
+    the shape is a single body."""
+    if not isinstance(shape, TopoDS_Shape) or shape.ShapeType() != occ.COMPOUND:
+        return None
+    from OCP.TopoDS import TopoDS_Iterator
+    children = []
+    it = TopoDS_Iterator(shape)
+    while it.More():
+        children.append(it.Value())
+        it.Next()
+    if len(children) < 2:
+        return None
+    flist, elist, vlist = faces_of(shape), edges_of(shape), vertices_of(shape)
+    held = ([flist[int(i)] for i in faces], [elist[int(i)] for i in edges],
+            [vlist[int(i)] for i in vertices])
+
+    def local(subs, picked):
+        return [j for j, s in enumerate(subs) if any(s.IsSame(p) for p in picked)]
+
+    parts = []
+    for child in children:
+        f = local(faces_of(child), held[0])
+        e = local(edges_of(child), held[1])
+        v = local(vertices_of(child), held[2])
+        parts.append(apply(child, f, e, v) if f or e or v else child)
+    return make_compound(parts)
+
+
 def vertex_points(shape) -> list:
     """Where each of `vertices_of(shape)` is."""
     return [pnt_tuple(occ.point_of_vertex(v)) for v in vertices_of(shape)]
@@ -3474,6 +3504,10 @@ def move_parts(shape, faces, edges, delta: Point,
     where the faces in between cannot lean that way, they are rebuilt
     through the moving corners instead (see `_with_corners_moved`).
     """
+    split = _each_body(shape, faces, edges, vertices,
+                       lambda c, f, e, v: move_parts(c, f, e, delta, vertices=v))
+    if split is not None:
+        return split
     try:
         return _parts_drafted(shape, faces, edges, delta, vertices)
     except GeometryError:
@@ -7179,6 +7213,11 @@ def set_part_points(shape, faces, edges, target: Point,
     """Set the chosen coordinates of held faces, edges and corners,
     exactly where the faces are planar and through their control points
     where they are curved."""
+    split = _each_body(shape, faces, edges, vertices,
+                       lambda c, f, e, v: set_part_points(c, f, e, target, axes,
+                                                          vertices=v))
+    if split is not None:
+        return split
     if not vertices:
         try:
             return _set_part_points_exact(shape, faces, edges, target, axes)
@@ -7648,6 +7687,10 @@ def deform_parts(shape, faces, edges, vertices, matrix):
     across the face, and a flat straight-edged face can fall back to planar
     triangles. Works the same however far from the origin.
     """
+    split = _each_body(shape, faces, edges, vertices,
+                       lambda c, f, e, v: deform_parts(c, f, e, v, matrix))
+    if split is not None:
+        return split
     import numpy as np
     kind = shape_kind(shape)
     if kind not in ("solid", "surface"):
