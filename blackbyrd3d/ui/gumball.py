@@ -2161,11 +2161,7 @@ class Gumball:
                 d["last_label"] = f"scale {factor:.3f} (in plane)"
                 return d["last_label"]
             delta = hit - d["ref"]
-            at = self._snapped(px, py, delta)
-            if at is not None:
-                # what it holds goes to the snap, as near as the plane allows
-                reach = at - anchor
-                delta = reach - axes[i] * float(np.dot(reach, axes[i]))
+            vp._active_snap = None           # in a plane: no object snap
             if d.get("pp"):                   # a held face: lift, then slide
                 oid, fidx = d["pp"]
                 orig = d["originals"].get(oid)

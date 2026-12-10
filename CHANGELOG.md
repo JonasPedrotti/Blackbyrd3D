@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Gumball planes slide freely.** Dragging one of the three coloured
+  squares no longer snaps to objects.
 - **Select a layer's objects.** Right-clicking a layer offers Select
   Objects and Select Sublayer Objects, the latter taking the layers
   underneath too.
