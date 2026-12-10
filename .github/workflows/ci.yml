@@ -15,7 +15,7 @@ concurrency:
 jobs:
   tests:
     if: github.repository == 'JonasPedrotti/Blackbyrd3D'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # six runners side by side, each with a sixth of the tests
     strategy:
       fail-fast: false
@@ -57,7 +57,7 @@ jobs:
 
   headless-smoke:
     if: github.repository == 'JonasPedrotti/Blackbyrd3D'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

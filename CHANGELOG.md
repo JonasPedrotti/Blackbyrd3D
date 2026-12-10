@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.0
 
 - **Edit several dimensions at once.** With more than one dimension
   selected, the properties change them all; a text they do not share
