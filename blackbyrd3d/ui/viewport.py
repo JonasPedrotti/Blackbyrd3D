@@ -1041,10 +1041,10 @@ def uploadable(mesh, local, anchor):
     return rebased(local, anchor)
 
 
-# The display modes that fill faces solidly, and so close a cut solid with
-# a cap. Wireframe has no faces to close, and ghosted ones are see-through.
+# The display modes that close a cut solid with a cap. Wireframe has no
+# faces to close.
 CAP_MODES = ("shaded", "zebra", "curvature", "draft", "rendered", "plaster",
-             "plastercolor")
+             "plastercolor", "ghosted")
 # Soft light on a light ground: plaster in white, and in the objects' own
 # colours.
 PLASTER_MODES = ("plaster", "plastercolor")
@@ -3806,6 +3806,9 @@ class Viewport(QOpenGLWidget):
             objects = self._batched(objects, locked_layers, mode, darken)
         objects = objects + see_through
         objects = self._cull(mvp, objects, keep=live)
+        ghost_depth = mode == "ghosted"
+        if ghost_depth:
+            self._lay_ghost_depth(objects, mvp, view, clips, live)
         self._clouds_in_frame = False
         max_level = self._cloud_budget(
             [o for o in objects if not isinstance(o, _Batch)])
@@ -3873,6 +3876,18 @@ class Viewport(QOpenGLWidget):
                 # anchor, and the next unanchored one needs them back.
                 self._want_clips(oclips)
                 clips_dirty = moved
+            if obj.clip_plane is not None and clips:
+                # the plane makes the cut, so it never cuts itself
+                own = self._own_clips(obj)
+                if own:
+                    # kept in place, since its clip distance stays enabled
+                    keep_all = np.array([0, 0, 0, 1], np.float32)
+                    oclips = anchored_clips(
+                        [keep_all if any(np.allclose(c, e, atol=1e-5)
+                                         for e in own) else c
+                         for c in clips], gpu.anchor)
+                    self._want_clips(oclips)
+                    clips_dirty = True
             selected = self._looks_selected(obj.id)
             gold = self._selection_color(obj.id) if selected else None
             color = gold if selected else self.scene.color_of(obj)
@@ -3953,6 +3968,9 @@ class Viewport(QOpenGLWidget):
                 self._nudge_curves(False)
                 self._draw_text_background(obj.shape, omvp, gpu.anchor,
                                            light_background)
+            # in the ghost depth, so drawn twice: faint where hidden, then
+            # as ever where in front
+            ghost = ghost_depth and self._ghost_occludes(obj)
             if fill_alpha_obj > 0 and gpu.tri_count:
                 self._use(self._mesh_prog)
                 self._set_mvp(self._mesh_prog, omvp)
@@ -4012,6 +4030,19 @@ class Viewport(QOpenGLWidget):
                 GL.glBindVertexArray(gpu.tri_vao)
                 if not vao_guard.valid(gpu.tri_vao, obj.kind):
                     pass
+                elif ghost:
+                    alpha = fill_alpha_obj * (opacity if opacity < 1.0
+                                              else 1.0)
+                    for func, dim in ((GL.GL_GREATER, GHOST_HIDDEN_FACE),
+                                      (GL.GL_LEQUAL, 1.0)):
+                        GL.glDepthFunc(func)
+                        GL.glUniform1f(
+                            self._uloc(self._mesh_prog, "uAlpha"),
+                            alpha * dim)
+                        GL.glDrawElements(GL.GL_TRIANGLES, gpu.tri_count,
+                                          GL.GL_UNSIGNED_INT,
+                                          ctypes.c_void_p(0))
+                    GL.glDepthFunc(GL.GL_LESS)
                 elif obj.kind == "hatch" and not solid_hatch and dotted:
                     # its face, the background, only if it has one; then
                     # its dots, which follow it, in the hatch's ink
@@ -4056,6 +4087,12 @@ class Viewport(QOpenGLWidget):
                     edge_color = face_edge_color(line_color, obj.kind)
                 lw = self._pen_px(obj)
                 rank = self._line_rank.get(obj.id, 0)
+                if ghost and not selected:
+                    self._draw_ghost_hidden(
+                        lambda: self._draw_edges(
+                            gpu, omvp, (*edge_color[:3], edge_color[3]
+                                        * GHOST_HIDDEN_LINE), lw,
+                            rank=rank))
                 self._draw_edges(gpu, omvp, edge_color,
                                  2.2 if selected else lw,
                                  hatch=obj.kind == "hatch", rank=rank)
@@ -4119,6 +4156,11 @@ class Viewport(QOpenGLWidget):
                 else:
                     iso_color = (color[0] * 0.30, color[1] * 0.30,
                                  color[2] * 0.30, 0.8)
+                if ghost and not selected:
+                    self._draw_ghost_hidden(
+                        lambda: self._draw_isos(
+                            gpu, omvp, (*iso_color[:3], iso_color[3]
+                                        * GHOST_HIDDEN_LINE)))
                 self._draw_isos(gpu, omvp, iso_color)
             if len(obj.mesh.points) and not obj.annotation:
                 self._draw_point_markers(
@@ -4872,6 +4914,66 @@ class Viewport(QOpenGLWidget):
             GL.glColorMask(True, True, True, True)
             if clips:
                 self._want_clips(clips)
+
+    @staticmethod
+    def _ghost_occludes(obj) -> bool:
+        """Whether `obj`'s faces hide what is behind them in ghosted: a
+        model's faces, not a drawing's fills, lettering or a clip plane."""
+        from ..core.dimension import DimensionShape
+        from ..core.level import LevelShape
+        from ..core.text_object import TextShape
+        return (obj.kind not in ("hatch", "picture")
+                and obj.clip_plane is None
+                and not isinstance(obj.shape,
+                                   (TextShape, DimensionShape, LevelShape)))
+
+    def _lay_ghost_depth(self, objects, mvp, view, clips, live):
+        """The depth of the nearest face at every pixel, and no colour:
+        ghosted faces write none of their own, so without it nothing knows
+        what stands in front of what."""
+        GL.glColorMask(False, False, False, False)
+        GL.glDepthMask(True)
+        GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
+        GL.glPolygonOffset(1.0, 1.0)
+        self._use(self._mesh_prog)
+        try:
+            for obj in objects:
+                if isinstance(obj, _Batch) or not self._ghost_occludes(obj):
+                    continue
+                gpu = self._gpu.get(obj.id)
+                if gpu is None or not gpu.tri_count \
+                        or not vao_guard.valid(gpu.tri_vao, obj.kind):
+                    continue
+                model = live.get(obj.id)
+                if model is not None:
+                    omvp, _view, oclips = carried(mvp, view, clips,
+                                                  gpu.anchor, model)
+                else:
+                    omvp = (np.asarray(mvp, np.float32) if gpu.anchor is None
+                            else anchored(mvp, gpu.anchor))
+                    oclips = anchored_clips(clips, gpu.anchor)
+                if clips:
+                    self._want_clips(oclips)
+                self._set_mvp(self._mesh_prog, omvp)
+                GL.glBindVertexArray(gpu.tri_vao)
+                GL.glDrawElements(GL.GL_TRIANGLES, gpu.tri_count,
+                                  GL.GL_UNSIGNED_INT, ctypes.c_void_p(0))
+        finally:
+            GL.glColorMask(True, True, True, True)
+            GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
+            if clips:
+                self._want_clips(clips)
+
+    @staticmethod
+    def _draw_ghost_hidden(draw):
+        """`draw` only where a nearer face hides it, writing no depth."""
+        GL.glDepthFunc(GL.GL_GREATER)
+        GL.glDepthMask(False)
+        try:
+            draw()
+        finally:
+            GL.glDepthMask(True)
+            GL.glDepthFunc(GL.GL_LESS)
 
     def _draw_selected_behind(self, behind, clips):
         """The outlines of what is selected, faint and thin, where something
@@ -5706,6 +5808,13 @@ class Viewport(QOpenGLWidget):
                       for setting, o, n in cache[2 if shown else 1]]
             cache[3][(view, shown)] = frames
         return frames
+
+    def _own_clips(self, plane) -> list:
+        """The clip equations this clipping plane object makes."""
+        self._clip_frames()
+        return [clip_equation(o, n)
+                for owner, o, n in self._clip_frames_cache[4]
+                if owner.id == plane.id]
 
     def _clip_plane_colors(self) -> dict:
         """Each clipping plane's colour, by its (origin, normal): asked
@@ -9425,6 +9534,10 @@ def line_nudge(rank: int) -> float:
 TEXT_BACKGROUND_NUDGE = line_nudge(MAX_LINE_RANK + 1)
 # How the hidden part of a selected object's outline is drawn.
 HIDDEN_SELECTION_ALPHA = 1.0
+# Ghosted: how much of its strength a face, an edge or an isocurve keeps
+# where a nearer face hides it, so what is behind reads as behind.
+GHOST_HIDDEN_FACE = 0.35
+GHOST_HIDDEN_LINE = 0.3
 HIDDEN_SELECTION_WIDTH = 1.2
 # The least grey a mesh's edges are drawn in: darkened from a black mesh's
 # own colour they were black on black, and its triangles could not be told

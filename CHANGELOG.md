@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **New examples.** A city quarter cut open by a clipping plane, with a
+  sheet, and a georeferenced lidar scan of Soglio replace the cabin and
+  the urban block; a clipping plane no longer cuts its own frame away.
+- **Ghosted shows what is behind.** Faces, edges and isocurves hidden by
+  a nearer face are drawn faint, and a clipping plane caps what it cuts
+  in ghosted too.
 - **Shift only adds, Ctrl takes out.** Shift and a click never drop
   anything from the selection; on an object already selected it takes the
   one behind, or offers a list when there are several. Ctrl and a click

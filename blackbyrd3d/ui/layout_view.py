@@ -1210,7 +1210,7 @@ class LayoutView:
         vp = self.vp
         GL.glDisable(GL.GL_DEPTH_TEST)
         vp._preview.update(np.ascontiguousarray(verts, np.float32))
-        GL.glUseProgram(vp._line_prog)
+        vp._use(vp._line_prog)
         GL.glUniformMatrix4fv(
             GL.glGetUniformLocation(vp._line_prog, "uMVP"), 1, GL.GL_TRUE,
             mvp.astype(np.float32))
@@ -1333,7 +1333,7 @@ class LayoutView:
             [x + w, y, 0], [x + w, y + h, 0], [x, y + h, 0],
         ], np.float32)
         vp._preview.update(verts)
-        GL.glUseProgram(vp._line_prog)
+        vp._use(vp._line_prog)
         GL.glUniformMatrix4fv(
             GL.glGetUniformLocation(vp._line_prog, "uMVP"), 1, GL.GL_TRUE,
             mvp.astype(np.float32))
