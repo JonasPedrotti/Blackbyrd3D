@@ -7849,10 +7849,12 @@ class Viewport(QOpenGLWidget):
                 if self.layout_view._entered() is not None:
                     self._begin_hold(pos, ev.modifiers())
                     return
-                add = bool(ev.modifiers() & (
-                    Qt.KeyboardModifier.ShiftModifier
-                    | Qt.KeyboardModifier.ControlModifier))
-                if self.layout_view.press(pos.x(), pos.y(), add=add):
+                mods = ev.modifiers()
+                if self.layout_view.press(
+                        pos.x(), pos.y(),
+                        add=bool(mods & Qt.KeyboardModifier.ShiftModifier),
+                        remove=bool(mods
+                                    & Qt.KeyboardModifier.ControlModifier)):
                     self.layoutSelectionChanged.emit()
                     self.update()
                 return
@@ -7870,7 +7872,7 @@ class Viewport(QOpenGLWidget):
                 obj_id, index, world = cv
                 held = self._pick_control_point(obj_id, index, ev.modifiers())
                 self.update()
-                if not held:               # shift-clicked it off again
+                if not held:               # ctrl-clicked it off again
                     return
                 fwd = (self.camera.target - self.camera.position)
                 fwd = fwd / max(np.linalg.norm(fwd), 1e-12)
@@ -8093,8 +8095,9 @@ class Viewport(QOpenGLWidget):
         if not self.point_mode:
             self._hold_timer.start()
 
-    def _offer_the_stack(self, ids=None, pos=None, mods=None):
+    def _offer_the_stack(self, ids=None, pos=None, mods=None) -> bool:
         """Open the object chooser, if there is anything to choose between.
+        True if it opened.
 
         One object under the cursor is not a choice, so nothing happens and
         the release picks it the way it always did. That is what keeps a
@@ -8107,15 +8110,15 @@ class Viewport(QOpenGLWidget):
         if pos is None:
             pos, mods = self._press_pos, self._hold_mods
         if pos is None or self._box_active or self.point_mode:
-            return
+            return False
         if ids is None:
             ids = self.pick_objects(pos.x(), pos.y())
         if len(ids) < 2:
-            return
+            return False
         from .object_chooser import ObjectChooser, chooser_rows
         rows = chooser_rows(self.scene, ids)
         if len(rows) < 2:
-            return
+            return False
         self._press_pos = None        # the release must not pick as well
         menu = ObjectChooser(rows, self)
         self._chooser = menu
@@ -8130,6 +8133,7 @@ class Viewport(QOpenGLWidget):
         # Down and to the right of the cursor, so that letting the button up
         # without moving lands in the gap rather than on the first row.
         menu.popup(self.mapToGlobal(pos.toPoint()) + QPoint(13, 11))
+        return True
 
     def _points_with(self, hit) -> list:
         """Every point in sight drawn where `hit` is, within STACK_PX on
@@ -8565,10 +8569,29 @@ class Viewport(QOpenGLWidget):
                 self._offer_the_stack(together, pos, mods)
                 return
             self.last_click_px = (pos.x(), pos.y())
-            if hits:
-                self.objectClicked.emit(hits[0][1], ev.modifiers())
+            behind = self._behind_the_selection(hits, mods)
+            if len(behind) > 1 and self._offer_the_stack(behind, pos, mods):
+                return
+            if behind:
+                self.objectClicked.emit(behind[0], mods)
+            elif hits:
+                self.objectClicked.emit(hits[0][1], mods)
             else:
                 self.emptyClicked.emit(ev.modifiers())
+
+    def _behind_the_selection(self, hits, mods) -> list[str]:
+        """What Shift on a selected object reaches for, nearest first.
+
+        Shift only ever adds, so a Shift click on something already selected
+        goes through it to the objects behind that are not. Empty for any
+        other click: that one takes the front hit.
+        """
+        held = set(self.selection.ids)
+        if (not hits or hits[0][1] not in held
+                or not mods & Qt.KeyboardModifier.ShiftModifier
+                or mods & Qt.KeyboardModifier.ControlModifier):
+            return []
+        return [obj_id for _depth, obj_id in hits if obj_id not in held]
 
     def _box_pick(self, x0, y0, x1, y1, crossing: bool) -> list[str]:
         rect = (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
@@ -9068,15 +9091,19 @@ class Viewport(QOpenGLWidget):
         about in the plane of the screen, with no axis and no typed distance.
 
         Picking one lets go of the curve, because a gumball holding the point
-        and the polyline it belongs to would move both at once. Shift and
-        Ctrl add a point to the ones already held, or put one back.
+        and the polyline it belongs to would move both at once. Shift adds
+        a point to the ones already held, Ctrl puts one back.
         """
         sel = self.selection
         entry = (obj_id, "cv", index)
-        if modifiers & (Qt.KeyboardModifier.ShiftModifier
-                        | Qt.KeyboardModifier.ControlModifier):
-            sel.toggle_subobject(*entry)
-            return entry in sel.subobjects
+        if modifiers & Qt.KeyboardModifier.ControlModifier:
+            if entry in sel.subobjects:
+                sel.toggle_subobject(*entry)
+            return False
+        if modifiers & Qt.KeyboardModifier.ShiftModifier:
+            if entry not in sel.subobjects:
+                sel.toggle_subobject(*entry)
+            return True
         if sel.ids or sel.subobjects != [entry]:
             sel.set([])                    # clears the sub-objects with them
             sel.toggle_subobject(*entry)

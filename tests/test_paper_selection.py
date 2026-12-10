@@ -132,7 +132,7 @@ def test_clicking_empty_paper_lets_it_go(sheet):
     assert lv.selected == []
 
 
-def test_shift_adds_a_second_object_and_takes_it_back_off(sheet):
+def test_shift_adds_a_second_object_and_ctrl_takes_it_back_off(sheet):
     _w, lv, lay, obj = sheet
     other = lay.add(_rect((200.0, 200.0, 0.0), (260.0, 240.0, 0.0)), name="Bar")
     lv.press(*lv.paper_to_screen(70.0, 20.0))
@@ -141,6 +141,9 @@ def test_shift_adds_a_second_object_and_takes_it_back_off(sheet):
     lv.release_drag()
     assert lv.selected == [("object", obj), ("object", other)]
     lv.press(*lv.paper_to_screen(230.0, 200.0), add=True)
+    lv.release_drag()
+    assert lv.selected == [("object", obj), ("object", other)]
+    lv.press(*lv.paper_to_screen(230.0, 200.0), remove=True)
     lv.release_drag()
     assert lv.selected == [("object", obj)]
 

@@ -37,8 +37,8 @@ def sheet():
     return w, lv, lay
 
 
-def _press(lv, px, py, add=False):
-    lv.press(*lv.paper_to_screen(px, py), add=add)
+def _press(lv, px, py, add=False, remove=False):
+    lv.press(*lv.paper_to_screen(px, py), add=add, remove=remove)
 
 
 def _drag_to(lv, px, py):
@@ -80,11 +80,20 @@ def test_shift_click_adds_a_second_detail(sheet):
                            ("detail", lay.details[1])]
 
 
-def test_shift_clicking_a_selected_detail_takes_it_back_out(sheet):
+def test_shift_clicking_a_selected_detail_keeps_it(sheet):
     _, lv, lay = sheet
     _press(lv, 85, 60)
     _press(lv, 275, 200, add=True)
     _press(lv, 85, 60, add=True)
+    assert lv.selected == [("detail", lay.details[0]),
+                           ("detail", lay.details[1])]
+
+
+def test_ctrl_clicking_a_selected_detail_takes_it_back_out(sheet):
+    _, lv, lay = sheet
+    _press(lv, 85, 60)
+    _press(lv, 275, 200, add=True)
+    _press(lv, 85, 60, remove=True)
     assert lv.selected == [("detail", lay.details[1])]
 
 
