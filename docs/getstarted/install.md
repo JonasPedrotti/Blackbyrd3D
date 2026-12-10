@@ -59,8 +59,10 @@ On **Windows** and **macOS**, Blackbyrd3D talks to the 3Dconnexion
 driver (3DxWare) like any CAD program, so the settings you make for it in
 the 3Dconnexion app apply: speed, axes, invert, dominant, zoom direction
 and the buttons. On Windows without the driver, the device is read
-directly and those settings live in *Settings → Mouse* instead; macOS
-needs the driver.
+directly and those settings live in *Settings → Mouse* instead. The
+same happens if the driver signs on but hands over no motion: Blackbyrd3D
+then reads the device directly, and `spacemouse` says so. macOS needs
+the driver.
 
 Driver support is new and not yet tried on real hardware. If your device
 moves the wrong way or not at all, please open an

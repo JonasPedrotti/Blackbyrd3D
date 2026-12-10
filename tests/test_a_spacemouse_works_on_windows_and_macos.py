@@ -86,6 +86,7 @@ class _Navigator:
     def __init__(self):
         self._hid = sm.HidReports()
         self.applied = []
+        self.source = None
 
     def _apply(self, motion, buttons):
         self.applied.append((motion, buttons))
@@ -245,36 +246,95 @@ def _send(filt, hwnd, message=0xC123, time=1):
 
 def test_a_driver_event_reaches_the_navigator_once():
     lib = _SiLib(_si_event(win.SI_MOTION_EVENT, _si_axes(AXES)))
-    filt = win._SiAppFilter(lib, 1, 0x500)
+    filt = win._SiAppFilter(lib, 1)
     nav = _Navigator()
     filt.listeners.add(nav)
     assert _send(filt, 0x500) == (False, 0)
     _send(filt, 0x500)                  # Qt hands the same message on twice
     assert len(nav.applied) == 1
     assert nav.applied[0][0] == pytest.approx(_evdev_motion(AXES))
-    _send(filt, 0x501)
-    assert lib.asked == 1, "only the main window's messages are asked about"
+    assert nav.source == win.DRIVER
+
+
+def test_a_driver_message_to_no_window_still_counts():
+    """A message posted to the thread rather than the window has no
+    hwnd; the driver's event must not be dropped for that."""
+    filt = win._SiAppFilter(
+        _SiLib(_si_event(win.SI_MOTION_EVENT, _si_axes(AXES))), 1)
+    nav = _Navigator()
+    filt.listeners.add(nav)
+    _send(filt, None)
+    assert len(nav.applied) == 1
 
 
 def test_a_message_that_is_not_the_driver_s_moves_nothing():
-    filt = win._SiAppFilter(_SiLib(None), 1, 0x500)
+    lib = _SiLib(None)
+    filt = win._SiAppFilter(lib, 1)
     nav = _Navigator()
     filt.listeners.add(nav)
     _send(filt, 0x500, message=0x000F)
+    assert lib.asked == 0, "only registered messages are asked about"
+    _send(filt, 0x500)
     assert nav.applied == []
 
 
-def test_without_the_driver_raw_input_takes_over(monkeypatch):
-    monkeypatch.setattr(win, "_filter", None)
-    monkeypatch.setattr(win, "_load_siapp", lambda: None)
-    monkeypatch.setattr(win, "_register_raw_input", lambda: True)
-    installed = []
+def _fake_app(monkeypatch, installed):
     monkeypatch.setattr(win, "QCoreApplication", type(
         "App", (), {"instance": staticmethod(lambda: type(
             "I", (), {"installNativeEventFilter":
                       staticmethod(installed.append)})())}))
+
+
+def test_without_the_driver_raw_input_takes_over(monkeypatch):
+    monkeypatch.setattr(win, "_filters", None)
+    monkeypatch.setattr(win, "_load_siapp", lambda: None)
+    monkeypatch.setattr(win, "_register_raw_input", lambda: True)
+    installed = []
+    _fake_app(monkeypatch, installed)
     assert win.listen(_Navigator(), 0x500) == win.RAW_INPUT
-    assert isinstance(installed[0], win._RawInputFilter)
+    assert [type(f) for f in installed] == [win._RawInputFilter]
+
+
+def _wm_input(monkeypatch, filt):
+    report = struct.pack("<B6h", 1, *AXES)
+    buf = (struct.pack("<II", win.RIM_TYPEHID, 0)
+           + bytes(win.HEADER_SIZE - 8)
+           + struct.pack("<II", len(report), 1) + report)
+    monkeypatch.setattr(win, "_read_rawinput", lambda handle: buf)
+    msg = win.MSG(None, win.WM_INPUT, 0, 1234)
+    filt.nativeEventFilter(b"windows_generic_MSG", ctypes.addressof(msg))
+
+
+def test_raw_input_stands_in_while_the_driver_stays_silent(monkeypatch):
+    """The driver signed on, but no event came: the puck moved nothing
+    at all until Raw Input listened alongside."""
+    monkeypatch.setattr(win, "_filters", None)
+    driver = win._SiAppFilter(_SiLib(None), 1)
+    monkeypatch.setattr(win, "_open_siapp", lambda hwnd: driver)
+    monkeypatch.setattr(win, "_register_raw_input", lambda: True)
+    installed = []
+    _fake_app(monkeypatch, installed)
+    nav = _Navigator()
+    assert win.listen(nav, 0x500) == win.DRIVER
+    raw = installed[1]
+    assert isinstance(raw, win._RawInputFilter)
+    assert win.driver_silent()
+    _wm_input(monkeypatch, raw)
+    assert len(nav.applied) == 1
+    assert nav.source == win.RAW_INPUT, "the program's own settings apply"
+
+
+def test_once_the_driver_delivers_raw_input_steps_aside(monkeypatch):
+    driver = win._SiAppFilter(
+        _SiLib(_si_event(win.SI_MOTION_EVENT, _si_axes(AXES))), 1)
+    raw = win._RawInputFilter(driver)
+    nav = _Navigator()
+    driver.listeners.add(nav)
+    raw.listeners.add(nav)
+    _send(driver, 0x500)
+    _wm_input(monkeypatch, raw)
+    assert len(nav.applied) == 1, "the motion must not come twice"
+    assert nav.source == win.DRIVER
 
 
 def test_the_driver_s_settings_replace_the_program_s():

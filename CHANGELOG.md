@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **SpaceMouse on Windows moves again.** If the 3Dconnexion driver
+  signs on but hands over no motion, the device is read directly
+  instead, and `spacemouse` says which way the input comes.
 - **Snaps beside a held direction.** With Tab held, a snap off the axis
   gets a construction line to the axis, its label stays at the cursor, and
   every snap is marked with a gold-rimmed point.

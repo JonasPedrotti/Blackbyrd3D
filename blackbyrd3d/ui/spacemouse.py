@@ -12,7 +12,7 @@ One source per platform, no third-party dependencies:
    the ``input`` group).
 3. **3Dconnexion driver** on Windows (spacemouse_win): its SiApp
    library, as CAD programs use it; **Raw Input**, the device's HID
-   reports, where the driver is not installed.
+   reports, where the driver is not installed or until it delivers.
 4. **3DconnexionClient** on macOS (spacemouse_mac): the driver's own
    framework, which holds the device there.
 
@@ -396,6 +396,10 @@ class SpaceMouseNavigator(QObject):
         if self.source in DRIVER_SOURCES:
             return "connected through the 3Dconnexion driver"
         if self.source == "Windows Raw Input":
+            from . import spacemouse_win
+            if spacemouse_win.driver_silent():
+                return (f"listening via {self.source}: the 3Dconnexion "
+                        "driver signed on but has sent nothing")
             return f"listening via {self.source}"
         return f"connected via {self.source}"
 
@@ -505,7 +509,7 @@ class SpaceMouseNavigator(QObject):
         self._diag_last = now
         x, y, z, rx, ry, rz = (v / _FULL for v in self.held)
         self.window.ctx.echo(
-            f"[spacemouse] slide {x:+.2f},{y:+.2f} push {z:+.2f} "
+            f"[spacemouse via {self.source}] slide {x:+.2f},{y:+.2f} push {z:+.2f} "
             f"tilt {rx:+.2f} twist {ry:+.2f} roll {rz:+.2f}")
 
     def _tick(self):
