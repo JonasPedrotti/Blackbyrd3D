@@ -3539,6 +3539,7 @@ def _parts_drafted(shape, faces, edges, delta: Point,
     """`move_parts` by leaning the faces in between with the kernel's
     draft, and offsetting the held ones."""
     from OCP.BRep import BRep_Tool
+    from OCP.BRepTools import BRepTools
     d = tuple(float(v) for v in delta)
     _unit(d)                                  # "Distance is zero"
     flist = faces_of(shape)
@@ -3591,6 +3592,11 @@ def _parts_drafted(shape, faces, edges, delta: Point,
             if abs(along) > tight():
                 offsets[fi] = along
             continue
+        rim = corners(BRepTools.OuterWire_s(occ.to_face(face)))
+        rim_mine = [key(p) in moving for p in rim]
+        if any(rim_mine) and len(rim) < len(pts):
+            # a hole's corners follow the leaning plane, they do not pin it
+            pts, mine = rim, rim_mine
         # a leaning face: the one plane through where its corners will be
         import numpy as np
         target = np.array([[p[k] + (d[k] if m else 0.0) for k in range(3)]
