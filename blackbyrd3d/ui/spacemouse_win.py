@@ -6,6 +6,9 @@ motion with its own per-program settings already applied: speed, axes
 on and off, invert, dominant, zoom direction and the button functions
 set in the 3Dconnexion app for Blackbyrd3D.
 
+Raw Input listens alongside until the driver's first event, so a driver
+that signs on but hands over nothing still leaves a working puck.
+
 Without the driver, the program asks Windows for the input of every
 multi-axis controller, which is what a 3Dconnexion device says it is,
 and reads the reports out of WM_INPUT as they reach whichever of its
@@ -26,6 +29,7 @@ from .spacemouse import button_changes, si_motion
 from PySide6.QtCore import QAbstractNativeEventFilter, QCoreApplication
 
 WM_INPUT = 0x00FF
+WM_REGISTERED_FIRST = 0xC000
 RID_INPUT = 0x10000003
 RIM_TYPEHID = 2
 USAGE_PAGE_GENERIC = 0x01
@@ -88,19 +92,23 @@ def _read_rawinput(handle) -> bytes:
 
 
 class _RawInputFilter(QAbstractNativeEventFilter):
-    """Hands each multi-axis HID report to every listening navigator."""
+    """Hands each multi-axis HID report to every listening navigator,
+    until the driver, if signed on, has shown that it delivers."""
 
-    def __init__(self):
+    def __init__(self, driver=None):
         super().__init__()
         self.listeners = weakref.WeakSet()
+        self.driver = driver
 
     def nativeEventFilter(self, event_type, message):
         if bytes(event_type) == b"windows_generic_MSG":
             try:
                 msg = MSG.from_address(int(message))
-                if msg.message == WM_INPUT:
+                if msg.message == WM_INPUT and not (
+                        self.driver is not None and self.driver.alive):
                     for report in hid_reports_in(_read_rawinput(msg.lParam)):
                         for navigator in list(self.listeners):
+                            navigator.source = RAW_INPUT
                             navigator.hid_report(report)
             except Exception:                              # noqa: BLE001
                 pass            # a bad report must not break the event loop
@@ -201,14 +209,17 @@ def _load_siapp():
 
 
 class _SiAppFilter(QAbstractNativeEventFilter):
-    """Asks the driver about each message to the main window and hands
-    what it says to every listening navigator."""
+    """Asks the driver about each registered window message and hands
+    what it says to every listening navigator.
 
-    def __init__(self, lib, handle, hwnd: int):
+    The driver's message is a registered one; which window or thread it
+    is posted to is the library's business, so that is not checked."""
+
+    def __init__(self, lib, handle):
         super().__init__()
         self.lib = lib
         self.handle = handle
-        self.hwnd = hwnd
+        self.alive = False
         self.events = SiEvents()
         self.listeners = weakref.WeakSet()
         self._get = ctypes.create_string_buffer(_SI_GET_SIZE)
@@ -225,7 +236,7 @@ class _SiAppFilter(QAbstractNativeEventFilter):
         return False, 0
 
     def _message(self, msg):
-        if (msg.hwnd or 0) != self.hwnd:
+        if msg.message < WM_REGISTERED_FIRST:
             return
         key = (msg.message, msg.wParam, msg.lParam, msg.time)
         if key == self._last:
@@ -236,10 +247,12 @@ class _SiAppFilter(QAbstractNativeEventFilter):
                                self._event) != SI_IS_EVENT:
             return
         self._last = key
+        self.alive = True
         motion, buttons = self.events.read(self._event.raw)
         if motion is None and not buttons:
             return
         for navigator in list(self.listeners):
+            navigator.source = DRIVER
             navigator._apply(motion, buttons)
 
 
@@ -277,10 +290,10 @@ def _open_siapp(hwnd: int):
         lib.SiClose(ctypes.c_void_p(handle))
         lib.SiTerminate()
     atexit.register(close)
-    return _SiAppFilter(lib, handle, hwnd)
+    return _SiAppFilter(lib, handle)
 
 
-_filter = None
+_filters = None
 _source = None
 DRIVER = "3Dconnexion driver"
 RAW_INPUT = "Windows Raw Input"
@@ -297,18 +310,25 @@ def _register_raw_input() -> bool:
 
 def listen(navigator, hwnd: int | None = None) -> str | None:
     """Send this navigator the SpaceMouse's input: through the driver
-    when it takes the main window hwnd, else through Raw Input. The
-    source's name, or None if neither would have it."""
-    global _filter, _source
-    if _filter is None:
-        if hwnd:
-            _filter = _open_siapp(hwnd)
-            _source = DRIVER
-        if _filter is None:
-            if not _register_raw_input():
-                return None
-            _filter = _RawInputFilter()
-            _source = RAW_INPUT
-        QCoreApplication.instance().installNativeEventFilter(_filter)
-    _filter.listeners.add(navigator)
+    when it takes the main window hwnd, with Raw Input standing in until
+    the driver delivers, else through Raw Input alone. The source's
+    name, or None if neither would have it."""
+    global _filters, _source
+    if _filters is None:
+        driver = _open_siapp(hwnd) if hwnd else None
+        raw = _RawInputFilter(driver) if _register_raw_input() else None
+        if driver is None and raw is None:
+            return None
+        _filters = [f for f in (driver, raw) if f is not None]
+        _source = DRIVER if driver is not None else RAW_INPUT
+        for f in _filters:
+            QCoreApplication.instance().installNativeEventFilter(f)
+    for f in _filters:
+        f.listeners.add(navigator)
     return _source
+
+
+def driver_silent() -> bool:
+    """True when the driver signed on but has handed over nothing yet."""
+    return any(isinstance(f, _SiAppFilter) and not f.alive
+               for f in _filters or ())
