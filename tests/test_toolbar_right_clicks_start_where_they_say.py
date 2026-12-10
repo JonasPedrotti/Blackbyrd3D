@@ -13,6 +13,7 @@ from blackbyrd3d.core.selection import SelectionManager
     ("circle 3point", "First point on circle"),
     ("ellipse diameter", "Start of first axis"),
     ("rectangle 3point", "Start of edge"),
+    ("box 3point", "Start of edge"),
     ("arc endsfirst", "Start of arc"),
     ("rotate3d", "Select objects"),
     ("copy", "Select objects"),

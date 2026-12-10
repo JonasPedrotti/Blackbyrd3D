@@ -18,7 +18,7 @@ page maps your habits over and is honest about the gaps.
 - **Command options.** The words in a prompt's parentheses are choices, as
   in Rhino: `arc` offers _Center_ and _StartEnd_, `circle` offers _2Point_,
   _3Point_ and _Diameter_, `rectangle` _Center_ and _3Point_, `line`
-  _BothSides_, `box` _Center_, `sphere` _2Point_. Type the word (a prefix
+  _BothSides_, `box` _Center_ and _3Point_, `sphere` _2Point_. Type the word (a prefix
   is enough) or click its chip beside the command line.
 - **Object snaps** — end, mid, cen, quad, int, perp, near — on a persistent
   osnap bar, plus a construction plane (`cplane`). Cen also finds the

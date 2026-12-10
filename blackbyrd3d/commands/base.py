@@ -891,16 +891,32 @@ def typed_point(req: Req, value):
         return None
 
 
-def parse_value(req: Req, text: str, ctx: CommandContext):
-    """Parse typed text against a request. Returns (ok, value_or_error)."""
+def _is_number(text: str) -> bool:
+    try:
+        float(text)
+    except ValueError:
+        return False
+    return True
+
+
+def parse_value(req: Req, text: str, ctx: CommandContext,
+                prefer_number: bool = False):
+    """Parse typed text against a request. Returns (ok, value_or_error).
+
+    `prefer_number` reads a bare number as a length even where it could
+    start an option: a typed 3 and a click is a length, 3 and Enter 3Point.
+    """
     text = text.strip()
     if isinstance(req, PointReq):
         if not text and req.allow_empty:
             return True, None
         if not text and req.default is not None:
             return True, req.default
+        numeric = (prefer_number and _is_number(text) and
+                   (req.allow_number or req.number_from is not None))
         for opt in req.extra_options:
-            if text and opt.lower().startswith(text.lower()):
+            if text and opt.lower().startswith(text.lower()) and (
+                    not numeric or opt.lower() == text.lower()):
                 return True, opt
         # Zero abbreviates absolute world coordinates at a position prompt.
         # Prompts measuring a dimension or factor keep their numeric zero.
@@ -1520,7 +1536,7 @@ class CommandProcessor:
         req = self.request
         if req is None or getattr(req, "preview_fn", None) is None:
             return None
-        ok, value = parse_value(req, text, self.ctx)
+        ok, value = parse_value(req, text, self.ctx, prefer_number=True)
         if not ok:
             return None
         return self.preview_for(typed_point(req, value))
@@ -1536,8 +1552,9 @@ class CommandProcessor:
         except Exception:                                  # noqa: BLE001
             return None
 
-    def provide_text(self, text: str):
-        """Feed typed text for the current request."""
+    def provide_text(self, text: str, prefer_number: bool = False):
+        """Feed typed text for the current request. `prefer_number` is a
+        click finishing it, see `parse_value`."""
         if not self.busy or self.request is None:
             return
         # A leading ! can launch a shortcut from a pending command prompt;
@@ -1556,7 +1573,7 @@ class CommandProcessor:
         if isinstance(req, EdgeReq):
             self._finish_edges(text)
             return
-        ok, result = parse_value(req, text, self.ctx)
+        ok, result = parse_value(req, text, self.ctx, prefer_number)
         if not ok and not text.strip() and not isinstance(req, TextReq):
             # Enter, Space or a right-click on a prompt with nothing to
             # offer for them ends the command, as Esc does

@@ -17,7 +17,7 @@ def _corner_surface(pts):
 
 @command("plane", aliases=("rectsrf",))
 def cmd_plane(ctx):
-    """A rectangular plane corner to corner; or 3Points to stand it up."""
+    """A rectangular plane corner to corner; or 3Points from an edge."""
     c1 = yield PointReq("First corner", extra_options=("3Points",))
     if c1 == "3Points":
         yield from _plane_from_edge(ctx)
@@ -45,17 +45,13 @@ def cmd_plane(ctx):
 
 @command("plane3pt", aliases=("3ptplane", "plane3points"))
 def cmd_plane3pt(ctx):
-    """A rectangular plane from one edge and a width, standing at any angle."""
+    """A rectangular plane from one edge and a width square off it."""
     yield from _plane_from_edge(ctx)
 
 
 def _plane_from_edge(ctx):
-    """One edge, then how far the plane reaches square off it.
-
-    The third point is taken in space, not on the CPlane, so Ctrl+click on
-    one of the edge's ends and the height picked above it stands the plane
-    upright.
-    """
+    """One edge, then how far the plane reaches square off it, picked
+    along the axis square to the edge on the CPlane."""
     a = yield PointReq("Start of edge")
     b = yield PointReq("End of edge", rubber_from=a)
     pa, pb = np.asarray(a, float), np.asarray(b, float)
@@ -74,8 +70,8 @@ def _plane_from_edge(ctx):
     if np.linalg.norm(side) < 1e-12:        # an edge standing up off the plane
         side = np.asarray(ctx.cplane.xdir, float)
     side /= np.linalg.norm(side)
-    c = yield PointReq("Width (click, or type a number; Ctrl+click an end "
-                       "to stand it up)",
+    c = yield PointReq("Width (click, or type a number)",
+                       axis_lock=(tuple(b), tuple(float(x) for x in side)),
                        rubber_pts=[a, b], preview_fn=_plane_to,
                        number_from=square_off(ctx, a, b, side),
                        newest_snaps=True)

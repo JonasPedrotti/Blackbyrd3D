@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Box 3Point.** `box` builds from an edge, a width and a height, also
+  switched to after the first corner or by right-clicking its tool; the
+  width of `box` 3Point and `plane3pt` now moves along the axis square to
+  the edge, and the base stays visible while the height is picked.
 - **SpaceMouse on Windows moves again.** If the 3Dconnexion driver
   signs on but hands over no motion, the device is read directly
   instead, and `spacemouse` says which way the input comes.

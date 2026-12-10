@@ -80,6 +80,7 @@ class MainWindow(QMainWindow):
     # emitted from the background update-check thread; handled on the main
     # thread so the notice is shown Qt-safely
     updateAvailable = Signal(object)
+    _submit_by_click = False      # typed text finished by a click, not Enter
     # the launch check found nothing newer (True) or could not reach GitHub
     updateUpToDate = Signal(bool)
 
@@ -1268,7 +1269,8 @@ class MainWindow(QMainWindow):
             ("surfaces", "Surfaces", [("Extrude", "extrude"), ("Revolve", "revolve"),
              ("Loft", "loft"),
              ("Sweep along 1 rail", "sweep1", ("along 2 rails", "sweep2"))]),
-            ("solids", "Solids", [("Box", "box"), ("Sphere", "sphere"),
+            ("solids", "Solids", [("Box", "box", ("from 3 points", "box 3point")),
+                                  ("Sphere", "sphere"),
                                   ("Cylinder", "cylinder")]),
             ("booleans", "Booleans", [("Boolean union", "booleanunion",
               ("Union and merge coplanar faces", "booleanunionmerge")),
@@ -1564,7 +1566,7 @@ class MainWindow(QMainWindow):
     def _on_submit(self, text: str):
         text = text.strip()
         if self.processor.busy:
-            self.processor.provide_text(text)
+            self.processor.provide_text(text, self._submit_by_click)
             return
         if not text:
             if self.processor.last_command:
@@ -2220,7 +2222,11 @@ class MainWindow(QMainWindow):
         if isinstance(self.processor.request, PointReq):
             if self.command_line.input.text().strip():
                 # what was typed wins, aimed where the click was
-                self.command_line.submit_input()
+                self._submit_by_click = True
+                try:
+                    self.command_line.submit_input()
+                finally:
+                    self._submit_by_click = False
                 return
             self.ctx.last_point = point
             self.processor.provide(point)
@@ -2319,7 +2325,7 @@ class MainWindow(QMainWindow):
         # along the prompt's own axis, a Tab lock, or the way the cursor aims
         typed = self.command_line.input.text().strip()
         if typed:
-            ok, value = parse_value(req, typed, self.ctx)
+            ok, value = parse_value(req, typed, self.ctx, prefer_number=True)
             value = typed_point(req, value) if ok else None
             if isinstance(value, tuple) and len(value) == 3:
                 cursor = value
