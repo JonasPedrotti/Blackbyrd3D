@@ -307,7 +307,7 @@ Commands that need a file open a filtered chooser by default. Append
 
 | Command | Does |
 |---|---|
-| `box` | Box from a base and height; Center spreads the base evenly. |
+| `box` | Box from a base and height; Center spreads the base evenly, 3Point leans it. |
 | `cone` | Cone from base center, radius and apex height, standing on the CPlane. |
 | `cylinder` (`cyl`) | Cylinder from base center, radius and height, standing on the CPlane. |
 | `sphere` (`sph`) | Sphere from center and radius; 2Point spans a diameter instead. |
@@ -334,8 +334,8 @@ Commands that need a file open a filtered chooser by default. Append
 | `patch` (`networksrf`) | Surface filling a boundary of two or more curves. |
 | `pipe` | Pipe of a set radius around rail curves, capped or open. |
 | `planarsrf` (`planar`, `planesrf`) | Planar surfaces from closed planar curves. |
-| `plane` (`rectsrf`) | A rectangular plane corner to corner; or 3Points to stand it up. |
-| `plane3pt` (`3ptplane`, `plane3points`) | A rectangular plane from one edge and a width, standing at any angle. |
+| `plane` (`rectsrf`) | A rectangular plane corner to corner; or 3Points from an edge. |
+| `plane3pt` (`3ptplane`, `plane3points`) | A rectangular plane from one edge and a width square off it. |
 | `project` | Project curves onto a surface along the CPlane normal. |
 | `pull` | Pull curves onto a surface, each point to its closest. |
 | `revolve` (`rev`) | Revolve a curve around an axis by an angle. |

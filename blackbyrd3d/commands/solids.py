@@ -2,20 +2,36 @@
 
 import math
 
+import numpy as np
+
 
 def _dist(a, b) -> float:
     return math.dist(a, b)
 
 from ..core import geometry as g
-from .base import PointReq, aimed_along, command, quadrant, side_then_cursor
+from .base import (PointReq, aimed_along, command, quadrant,
+                   side_then_cursor, square_off)
+
+
+def _or_base(box_to, base):
+    """The box, or its base while it has no height, so something shows."""
+    def preview(p):
+        shape = box_to(p)
+        return base if shape is None else shape
+    return preview
 
 
 @command("box")
 def cmd_box(ctx):
-    """Box from a base and height; Center spreads the base evenly."""
-    c1 = yield PointReq("First corner of base", extra_options=("Center",))
+    """Box from a base and height; Center spreads the base evenly, 3Point
+    leans it."""
+    c1 = yield PointReq("First corner of base",
+                        extra_options=("Center", "3Point"))
     if c1 == "Center":
         yield from _box_from_center(ctx)
+        return
+    if c1 == "3Point":
+        yield from _box_from_edge(ctx)
         return
     cp = ctx.cplane
     u1, v1, w1 = cp.from_world(c1)
@@ -42,7 +58,15 @@ def cmd_box(ctx):
                         preview_fn=_rect_to, rubber_sides=_base_sides,
                         allow_number=True,
                         typed_at=side_then_cursor(ctx, cp, c1, float),
-                        pick_plane=(tuple(c1), tuple(cp.normal)))
+                        pick_plane=(tuple(c1), tuple(cp.normal)),
+                        extra_options=("Center", "3Point"))
+    # switching mode keeps the point already set
+    if c2 == "Center":
+        yield from _box_from_center(ctx, c1)
+        return
+    if c2 == "3Point":
+        yield from _box_from_edge(ctx, c1)
+        return
     if isinstance(c2, float):
         if abs(c2) < 1e-9:
             ctx.echo("Zero length — no box created.")
@@ -78,7 +102,8 @@ def cmd_box(ctx):
     hp = yield PointReq("Height (click, or type a number)",
                         axis_lock=(c2, up),
                         number_from=aimed_along(ctx, c2, up),
-                        rubber_from=c2, preview_fn=_box_to)
+                        rubber_from=c2, standing_ghost=_rect(u2, v2),
+                        preview_fn=_or_base(_box_to, _rect(u2, v2)))
     shape = _box_to(hp)
     if shape is None:
         ctx.echo("Zero height — no box created.")
@@ -87,9 +112,10 @@ def cmd_box(ctx):
     ctx.echo(f"Created {obj.name}.")
 
 
-def _box_from_center(ctx):
+def _box_from_center(ctx, cpt=None):
     """The base spread evenly about its middle, then the height as ever."""
-    cpt = yield PointReq("Center of base")
+    if cpt is None:
+        cpt = yield PointReq("Center of base")
     cp = ctx.cplane          # after the pick: it may have entered a detail
     uc, vc, w1 = cp.from_world(cpt)
 
@@ -142,7 +168,74 @@ def _box_from_center(ctx):
     hp = yield PointReq("Height (click, or type a number)",
                         axis_lock=(anchor, up),
                         number_from=aimed_along(ctx, anchor, up),
-                        rubber_from=anchor, preview_fn=_box_to)
+                        rubber_from=anchor, standing_ghost=base,
+                        preview_fn=_or_base(_box_to, base))
+    shape = _box_to(hp)
+    if shape is None:
+        ctx.echo("Zero height — no box created.")
+        return
+    obj = ctx.scene.add(shape)
+    ctx.echo(f"Created {obj.name}.")
+
+
+def _box_from_edge(ctx, a=None):
+    """One side of the base, a width square off it on the plane, then the
+    height square to the base."""
+    if a is None:
+        a = yield PointReq("Start of edge")
+    cp = ctx.cplane          # after the pick: it may have entered a detail
+    b = yield PointReq("End of edge", rubber_from=a)
+    pa, pb = np.asarray(a, float), np.asarray(b, float)
+    edge = pb - pa
+    length2 = float(edge @ edge)
+    if length2 < 1e-18:
+        ctx.echo("Zero edge — no box created.")
+        return
+    side = np.cross(np.asarray(cp.normal, float), edge)
+    if np.linalg.norm(side) < 1e-12:        # an edge standing up off the plane
+        side = np.asarray(cp.xdir, float)
+    side /= np.linalg.norm(side)
+
+    def _offset(p):
+        off = np.asarray(p, float) - pa
+        return off - edge * float(off @ edge) / length2
+
+    def _base(off):
+        return g.make_polyline(
+            [tuple(pa), tuple(pb), tuple(pb + off), tuple(pa + off)],
+            closed=True)
+
+    def _lean_to(p):
+        off = _offset(p)
+        return None if np.linalg.norm(off) < 1e-9 else _base(off)
+
+    wp = yield PointReq(
+        "Width (click, or type a number)",
+        axis_lock=(tuple(b), tuple(float(c) for c in side)),
+        number_from=square_off(ctx, a, b, side),
+        rubber_pts=[a, b], newest_snaps=True, preview_fn=_lean_to)
+    off = _offset(wp)
+    if np.linalg.norm(off) < 1e-9:
+        ctx.echo("Zero width — no box created.")
+        return
+    n = np.cross(edge, off)
+    n /= np.linalg.norm(n)
+    if float(n @ np.asarray(cp.normal, float)) < -1e-9:
+        n = -n
+    up = tuple(float(c) for c in n)
+    anchor = tuple(float(c) for c in pb + off)
+
+    def _box_to(p):
+        h = float((np.asarray(p, float) - pa) @ n)
+        if abs(h) < 1e-9:
+            return None
+        return g.extrude(g.planar_face(_base(off)), up, h)
+
+    hp = yield PointReq("Height (click, or type a number)",
+                        axis_lock=(anchor, up),
+                        number_from=aimed_along(ctx, anchor, up),
+                        rubber_from=anchor, standing_ghost=_base(off),
+                        preview_fn=_or_base(_box_to, _base(off)))
     shape = _box_to(hp)
     if shape is None:
         ctx.echo("Zero height — no box created.")
