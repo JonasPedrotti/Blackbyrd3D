@@ -68,7 +68,7 @@ before you draw a line.
 
 | | |
 | --- | --- |
-| <img src="assets/examples/quarter.png" alt="A city quarter, half in plaster colour and half ghosted, with a clipping plane cutting open a building"> | <img src="assets/examples/detail.png" alt="Construction detail of a full-height window between floor slab and terrace"> |
+| <img src="assets/examples/quarter.png" alt="A city quarter, half in plaster colour and half ghosted, with a clipping plane cutting open a building"> | <img src="assets/examples/flange.png" alt="Workshop drawing of a flanged hub: front view with countersunk holes and keyway, section A-A hatched and dimensioned"> |
 | **3D modelling** with solids, boolean operations, clipping planes, blocks, subobject transformation and display modes. | **2D drafting** with lineweights, material hatches, dimensions, level marks and text. |
 | <img src="assets/examples/stool-sheet.png" alt="Workshop drawing of a stool with crossed rails"> | <img src="assets/examples/scan.png" alt="Lidar point cloud of the mountain village Soglio on its terrace above the valley, coloured from the orthophoto"> |
 | **Workshop sheets** with live views of the solid model at 1:5. | **Point clouds** and JGW pictures in real-world coordinates, far from the origin. Data © swisstopo. |

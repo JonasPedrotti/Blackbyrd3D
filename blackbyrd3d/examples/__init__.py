@@ -15,7 +15,8 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 EXAMPLES = (
     ("quarter.byrd", "City quarter",
      "Clipping plane, plaster colour, sheet"),
-    ("detail.byrd", "Glazing detail", "2D drafting, hatches, level marks"),
+    ("flange.byrd", "Flanged hub",
+     "2D drafting, section, dimensions, linetypes"),
     ("stool.byrd", "Stool", "Workshop sheet, live views"),
     ("scan.byrd", "Soglio scan",
      "Georeferenced point cloud, far from the origin"),

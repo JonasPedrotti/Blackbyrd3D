@@ -152,6 +152,21 @@ def _paint_layout(painter: QPainter, window, layout, k: float, tell=None):
                          sheet_count=max(len(scene.layouts), 1))
 
 
+def _fit_dashes(pen, pattern, width_mm, poly_mm):
+    """Lay a paper-mm `pattern` on `pen` for one polyline, as the screen
+    lays it (linetype.fitted). Qt counts dashes and their offset in pen
+    widths."""
+    if len(poly_mm) < 2:
+        return
+    length = float(np.linalg.norm(np.diff(poly_mm, axis=0), axis=1).sum())
+    closed = (len(poly_mm) > 2
+              and float(np.linalg.norm(poly_mm[-1] - poly_mm[0])) < 1e-9)
+    pat, phase = _lt.fitted(pattern, length, closed)
+    w = max(width_mm, 0.01)
+    pen.setDashPattern([max(v, 0.01) / w for v in pat])
+    pen.setDashOffset(phase / w)
+
+
 def _paint_paper_objects(painter, layout, k, pt):
     """Geometry drawn on the paper itself, in millimetres.
 
@@ -166,11 +181,11 @@ def _paint_paper_objects(painter, layout, k, pt):
         # Qt dash units are multiples of the pen width, so a paper-mm pattern
         # has to be divided by the weight it is drawn at
         pattern = _lt.pattern_for(obj.linetype)
-        if pattern:
-            pen.setDashPattern([max(v, 0.01) / max(obj.lineweight, 0.01)
-                                for v in pattern])
-        painter.setPen(pen)
         for poly in obj.polylines:
+            if pattern:
+                _fit_dashes(pen, pattern, obj.lineweight,
+                            np.asarray(poly, float)[:, :2])
+            painter.setPen(pen)
             painter.drawPolyline(QPolygonF(
                 [QPointF(*pt(p[0], p[1])) for p in poly]))
 
@@ -186,11 +201,14 @@ def _paint_detail_vector(painter, layout_view, detail, layout, k):
                         int((layout.paper_h - detail.y - detail.h) * k),
                         int(detail.w * k), int(detail.h * k))
 
-    def draw_polys(polys, pen):
-        painter.setPen(pen)
+    def draw_polys(polys, pen, pattern=None, width_mm=0.0):
         from PySide6.QtCore import QPointF
         from PySide6.QtGui import QPolygonF
         for poly in polys:
+            if pattern:
+                _fit_dashes(pen, pattern, width_mm,
+                            np.asarray(poly, float)[:, :2] * s)
+            painter.setPen(pen)
             qpoly = QPolygonF()
             for p in poly:
                 x = (cx + p[0] * s) * k
@@ -243,10 +261,7 @@ def _paint_detail_vector(painter, layout_view, detail, layout, k):
     for width_mm, name, color, polys in _print_groups(layout_view, data):
         mm = plot_mm(width_mm)
         pen = QPen(QColor.fromRgbF(*color), mm * k)
-        pattern = _lt.pattern_for(name)
-        if pattern:
-            pen.setDashPattern([max(v, 0.01) / mm for v in pattern])
-        draw_polys(polys, pen)
+        draw_polys(polys, pen, _lt.pattern_for(name), mm)
     regions = data.get("cut") or []
     if regions:
         # The same answer the screen draws, so a bore that is open on

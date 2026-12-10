@@ -221,6 +221,25 @@ def test_text_keeps_out_so_it_is_drawn_as_text(gl):
     assert all(t in items for t in texts)
 
 
+def test_dimensions_keep_out_so_they_lie_over_the_lines(gl):
+    """A batch fills a dimension's arrowheads as a lit surface and draws
+    it with no nudge, so the centre lines it lies on came out in front."""
+    from blackbyrd3d.core.dimension import DimensionShape
+    from blackbyrd3d.core.level import LevelShape
+    view = _view(0)
+    marks = [view.scene.add(DimensionShape((0, i, 0), (10, i, 0),
+                                           (5, i + 3, 0),
+                                           direction=(1, 0, 0)))
+             for i in range(4)]
+    marks += [view.scene.add(LevelShape((i * 20.0, 0, 0), (1, 0, 0),
+                                        (0, 1, 0), kind="side"))
+              for i in range(3)]
+    _sync(view)
+    items = _items(view)
+    assert not _batches(items)
+    assert all(m in items for m in marks)
+
+
 def test_a_picked_face_keeps_its_object_out(gl):
     view = _view(9)
     odd = view.scene.all()[4]
