@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Select a layer's objects.** Right-clicking a layer offers Select
+  Objects and Select Sublayer Objects, the latter taking the layers
+  underneath too.
 - **Held parts on a face with a hole.** Moving an edge or corner of a
   face with a hole in it tilts the face instead of being refused, so parts
   held on several objects move together again.

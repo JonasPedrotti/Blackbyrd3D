@@ -918,6 +918,16 @@ class LayersPanel(QWidget):
             # drawing has selected goes onto the row under the pointer
             # (issue #27). Always offered, greyed when there is nothing
             # they could do.
+            act = menu.addAction(
+                "Select Objects", lambda: self._select_objects_on(ids))
+            act.setEnabled(bool(self._objects_on(ids)))
+            branch = layers.with_descendants(ids)
+            act = menu.addAction(
+                "Select Sublayer Objects",
+                lambda: self._select_objects_on(branch))
+            act.setEnabled(branch != set(ids)
+                           and bool(self._objects_on(branch)))
+            menu.addSeparator()
             moving = bool(self._movable_to(layer_id))
             act = menu.addAction(
                 "Move to Layer", lambda: self._move_selection_to(layer_id))
@@ -945,6 +955,15 @@ class LayersPanel(QWidget):
             menu.addAction("Move to the top level",
                            lambda: self._move_out(ids, to_top=True))
         return menu
+
+    def _objects_on(self, layer_ids) -> list[str]:
+        """The objects on these layers that a click could select."""
+        layer_ids = set(layer_ids)
+        return [o.id for o in self.scene.selectable_objects()
+                if o.layer_id in layer_ids]
+
+    def _select_objects_on(self, layer_ids):
+        self.selection.set(self._objects_on(layer_ids))
 
     def _movable_to(self, layer_id) -> list[str]:
         """The selected objects not already on this layer."""
