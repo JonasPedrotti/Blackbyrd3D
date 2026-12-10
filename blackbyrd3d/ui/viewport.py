@@ -2029,6 +2029,9 @@ class Viewport(QOpenGLWidget):
         self.view_history = ViewHistory()   # for undoview / redoview
         self._view_last = self.camera.state()
         self._view_moved_at = 0.0
+        self.paint_held = False             # background only, while opening
+        self.prepare_held = False           # held, but buffers built meanwhile
+        self.frames_drawn = 0
         self._cv_drag = None                # (obj_id, index, plane_pt, normal)
         self._frame_anchor = None   # overlays rebase by this; see view_anchor
         self._swipe_press = None            # where an Alt view-swipe started
@@ -2316,7 +2319,9 @@ class Viewport(QOpenGLWidget):
         # Every way of moving the camera ends up here, so this is where the
         # view history is told the view moved.
         vao_guard.begin_frame(self)
-        self.note_view_change()
+        self.frames_drawn += 1
+        if not self.paint_held:
+            self.note_view_change()
         # QPainter overlays (dots, layout text) reset GL state behind our
         # back — re-assert what every frame relies on.
         self._reset_gl_state()
@@ -2327,6 +2332,10 @@ class Viewport(QOpenGLWidget):
         GL.glDisable(GL.GL_DEPTH_CLAMP)     # for its overlays, below
         w, h = self.width(), self.height()
         self._paint_background(w, h, model=self.space == "model")
+        if self.paint_held:
+            if self.prepare_held:
+                self._sync_gpu()        # the work of a frame, none of it shown
+            return
 
         if self.space != "model":
             self._frame_anchor = None      # paper coordinates are small
@@ -3545,6 +3554,11 @@ class Viewport(QOpenGLWidget):
 
         self._worker_pool().submit(work)
         return True
+
+    def meshing(self) -> bool:
+        """Whether objects meshed in the background are still drawn as
+        their boxes: until they are done, and the frame after."""
+        return bool(self._tess_pending)
 
     def _on_tess_done(self):
         # A mesh arriving is invisible to scene.revision, so say so plainly
@@ -9099,10 +9113,21 @@ class Viewport(QOpenGLWidget):
         self.camera.restore(state)
         # so the next paint does not read this as somewhere new you went,
         # and so the next real move is a step of its own however soon it is
-        self._view_last = self.camera.state()
-        self._view_moved_at = 0.0
+        self.forget_view_moves()
         self.update()
         return True
+
+    def forget_view_moves(self):
+        """Take where the view is now as where it already was, so the next
+        paint records nothing and the next real move is a step of its own."""
+        self._view_last = self.camera.state()
+        self._view_moved_at = 0.0
+
+    def start_view_history(self):
+        """A drawing just opened: undoview has nowhere to go back to, not
+        the empty view from before it nor the last drawing's."""
+        self.view_history = ViewHistory()
+        self.forget_view_moves()
 
     def undo_view(self) -> bool:
         """Back to the view before the last change. False if there is none."""
