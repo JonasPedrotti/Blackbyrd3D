@@ -85,6 +85,18 @@ def test_a_file_that_is_no_drawing_is_imported_without_asking(
     assert len(window.scene.all()) == 1
 
 
+def test_a_drop_still_waiting_dies_with_its_window(tmp_path):
+    from PySide6.QtWidgets import QApplication
+    from blackbyrd3d.app import MainWindow
+    w = MainWindow()
+    w._pending_import_paths = [(str(tmp_path / "gone.byrd"), None)]
+    w.mark_saved()
+    w.close()
+    QApplication.processEvents()
+
+    assert w._pending_import_paths == []
+
+
 def test_the_prompt_starts_on_open(_qapp):
     prompt = drop_prompt.DropPrompt(None, "C:/somewhere/block.byrd")
     assert prompt.heading.text() == "block.byrd"

@@ -44,6 +44,16 @@ def _wyrm_closes_without_asking(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _drops_import_without_asking(monkeypatch):
+    """A dropped drawing is imported without the open-or-import prompt,
+    which would wait for a click; tests of the prompt set their own
+    answer."""
+    from blackbyrd3d.ui import drop_prompt
+    monkeypatch.setattr(drop_prompt, "ask_drop",
+                        lambda parent, path: drop_prompt.IMPORT)
+
+
+@pytest.fixture(autouse=True)
 def _fresh_fillet_options():
     """Fillet remembers its radius and Trim, Offset its distance, for as
     long as the program runs; a test is a fresh program, not the one

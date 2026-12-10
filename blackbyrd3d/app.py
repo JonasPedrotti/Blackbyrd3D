@@ -3308,6 +3308,8 @@ class MainWindow(QMainWindow):
                 and self._save_changes_first()):
             ev.ignore()
             return
+        # a drop still waiting for its question dies with the window
+        self._pending_import_paths = []
         self._publish_clipboard()
         # Only a window somebody actually saw: a headless one (tests, a
         # crashed pre-show launch) closing would overwrite the layout the
