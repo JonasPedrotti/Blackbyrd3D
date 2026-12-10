@@ -66,12 +66,12 @@ tens of thousands of lines of code added or rewritten across some 700 files:
 Four examples open from the welcome screen, so there is something to try
 before you draw a line.
 
-|                                                                                                                                                                                    |                                                                                                                         |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| <img src="assets/examples/cabin.png" alt="A garden cabin cut open by a clipping plane standing beside it, showing its hatched walls, floors and ridge purlin and the door inside"> | <img src="assets/examples/detail.png" alt="Construction detail of a full-height window between floor slab and terrace"> |
-| **3D modelling** with surfaces, solids, boolean operations and clipping planes.                                                                                                    | **2D drafting** with lineweights, material hatches, dimensions, level marks and text.                                   |
-| <img src="assets/examples/stool-sheet.png" alt="Workshop drawing of a stool with crossed rails">                                                                                   | <img src="assets/examples/urban.png" alt="A city quarter in plaster colour, with a park and a tower">                   |
-| **Workshop sheets** with live views of the solid model at 1:5.                                                                                                                     | **Plaster colour display** with ambient occlusion and block instances.                                                  |
+| | |
+| --- | --- |
+| <img src="assets/examples/quarter.png" alt="A city quarter, half in plaster colour and half ghosted, with a clipping plane cutting open a building"> | <img src="assets/examples/detail.png" alt="Construction detail of a full-height window between floor slab and terrace"> |
+| **3D modelling** with solids, boolean operations, clipping planes, blocks, subobject transformation and display modes. | **2D drafting** with lineweights, material hatches, dimensions, level marks and text. |
+| <img src="assets/examples/stool-sheet.png" alt="Workshop drawing of a stool with crossed rails"> | <img src="assets/examples/scan.png" alt="Lidar point cloud of the mountain village Soglio on its terrace above the valley, coloured from the orthophoto"> |
+| **Workshop sheets** with live views of the solid model at 1:5. | **Point clouds** and JGW pictures in real-world coordinates, far from the origin. Data © swisstopo. |
 
 ## Wyrm
 

@@ -3876,6 +3876,18 @@ class Viewport(QOpenGLWidget):
                 # anchor, and the next unanchored one needs them back.
                 self._want_clips(oclips)
                 clips_dirty = moved
+            if obj.clip_plane is not None and clips:
+                # the plane makes the cut, so it never cuts itself
+                own = self._own_clips(obj)
+                if own:
+                    # kept in place, since its clip distance stays enabled
+                    keep_all = np.array([0, 0, 0, 1], np.float32)
+                    oclips = anchored_clips(
+                        [keep_all if any(np.allclose(c, e, atol=1e-5)
+                                         for e in own) else c
+                         for c in clips], gpu.anchor)
+                    self._want_clips(oclips)
+                    clips_dirty = True
             selected = self._looks_selected(obj.id)
             gold = self._selection_color(obj.id) if selected else None
             color = gold if selected else self.scene.color_of(obj)
@@ -5796,6 +5808,13 @@ class Viewport(QOpenGLWidget):
                       for setting, o, n in cache[2 if shown else 1]]
             cache[3][(view, shown)] = frames
         return frames
+
+    def _own_clips(self, plane) -> list:
+        """The clip equations this clipping plane object makes."""
+        self._clip_frames()
+        return [clip_equation(o, n)
+                for owner, o, n in self._clip_frames_cache[4]
+                if owner.id == plane.id]
 
     def _clip_plane_colors(self) -> dict:
         """Each clipping plane's colour, by its (origin, normal): asked

@@ -13,10 +13,12 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 
 # file, title, what it shows; each opens in the display it was saved in
 EXAMPLES = (
-    ("cabin.byrd", "Cabin", "3D planning in metres"),
+    ("quarter.byrd", "City quarter",
+     "Clipping plane, plaster colour, sheet"),
     ("detail.byrd", "Glazing detail", "2D drafting, hatches, level marks"),
     ("stool.byrd", "Stool", "Workshop sheet, live views"),
-    ("urban.byrd", "Urban block", "Plaster colour, ambient occlusion"),
+    ("scan.byrd", "Soglio scan",
+     "Georeferenced point cloud, far from the origin"),
 )
 
 # file, title, what it shows; a graph that needs nothing from the model

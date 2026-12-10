@@ -277,146 +277,168 @@ def build_stool(scene, geo):
     scene.layouts.append(lay)
 
 
-def build_cabin(scene, geo):
-    """A small cabin in metres: gabled walls, framed and glazed windows,
-    doors, a plan and elevation sheet, and a clipping plane that opens the
-    model up in the perspective view."""
-    from blackbyrd3d.core.layout import DetailView, Layout
-    scene.units = "m"
-    walls_l = _layer(scene, "Walls", (0.88, 0.86, 0.82))
-    roof_l = _layer(scene, "Roof", (0.42, 0.24, 0.2))
-    timber_l = _layer(scene, "Timber", (0.62, 0.45, 0.28))
-    frame_l = _layer(scene, "Frames", (0.22, 0.23, 0.25))
-    glass_l = _layer(scene, "Glass", (0.62, 0.78, 0.88))
-    door_l = _layer(scene, "Doors", (0.55, 0.36, 0.22))
-    w, d, h, t, rise = 6.0, 4.0, 2.6, 0.25, 1.4
-    walls = geo.boolean_difference(
-        geo.make_box((0, 0, 0), w, d, h),
-        geo.make_box((t, t, 0), w - 2 * t, d - 2 * t, h))
-    # the partition stops under the ceiling
-    walls = geo.boolean_union(walls, geo.make_box((3.2, t, 0), t / 2,
-                                                  d - 2 * t, h - 0.2))
-    for x in (0.0, w - t):
-        tri = geo.make_polyline([(x, 0, h), (x, d, h), (x, d / 2, h + rise)],
-                                closed=True)
-        walls = geo.boolean_union(walls, geo.extrude(tri, (1, 0, 0), t,
-                                                     cap=True))
-    # (corner, size, the direction the wall runs)
-    windows = (((3.8, 0, 0.9), (1.6, t, 1.2), "x"),
-               ((w - t, 1.2, 0.9), (t, 1.6, 1.2), "y"),
-               ((0, 1.4, 0.9), (t, 1.2, 1.2), "y"),
-               ((1.125, d - t, 1.0), (1.2, t, 1.1), "x"),
-               ((w - t, d / 2 - 0.3, h + 0.25), (t, 0.6, 0.6), "y"))
-    doors = (((1.0, 0, 0), (1.0, t, 2.1), "x"),
-             ((3.2, 1.4, 0), (t / 2, 0.9, 2.05), "y"))
-    for (x, y, z), (sx, sy, sz), run in windows + doors:
-        if run == "x":
-            cut = geo.make_box((x, y - 0.01, z), sx, sy + 0.02, sz)
-        else:
-            cut = geo.make_box((x - 0.01, y, z), sx + 0.02, sy, sz)
-        walls = geo.boolean_difference(walls, cut)
-    walls = geo.boolean_union(walls, geo.make_box(
-        (-0.2, -0.2, -0.2), w + 0.4, d + 0.4, 0.2))
-    walls = geo.boolean_union(walls, geo.make_box(
-        (t, t, h - 0.2), w - 2 * t, d - 2 * t, 0.2))
-    scene.add(walls, name="Walls and floors", layer_id=walls_l)
+# The stacked boxes: storey height, slab and wall, the turn of the core,
+# whose stair runs along the cut, how far in front of the core the cut
+# stands, and each box from the ground up as its
+# turn in degrees, how far it is shifted along itself and its length. No
+# box runs within 45 degrees of the cut, which would run down the inside
+# of its wall. A box is wide enough for the core at any turn: one whose
+# inner wall the core's corner only grazed would not cut cleanly.
+STACK = dict(fh=4.0, slab=0.35, wall=0.3, width=10.0, core_turn=50.0,
+             cut_offset=6.0,
+             boxes=((5.0, 0.0, 30.0), (-40.0, 6.0, 34.0),
+                    (95.0, -5.0, 32.0), (-15.0, -7.0, 36.0),
+                    (120.0, 7.0, 30.0)))
 
-    def frame(corner, size, run, depth=0.07, bar=0.06):
-        x, y, z = corner
-        sx, sy, sz = size
-        if run == "x":
-            y0 = y + (sy - depth) / 2
-            box = geo.make_box((x, y0, z), sx, depth, sz)
-            hole = geo.make_box((x + bar, y0 - 0.01, z + bar),
-                                sx - 2 * bar, depth + 0.02, sz - 2 * bar)
-            pane = geo.make_box((x + bar, y0 + depth / 2 - 0.004, z + bar),
-                                sx - 2 * bar, 0.008, sz - 2 * bar)
-        else:
-            x0 = x + (sx - depth) / 2
-            box = geo.make_box((x0, y, z), depth, sy, sz)
-            hole = geo.make_box((x0 - 0.01, y + bar, z + bar),
-                                depth + 0.02, sy - 2 * bar, sz - 2 * bar)
-            pane = geo.make_box((x0 + depth / 2 - 0.004, y + bar, z + bar),
-                                0.008, sy - 2 * bar, sz - 2 * bar)
-        return geo.boolean_difference(box, hole), pane
 
-    for i, (corner, size, run) in enumerate(windows, 1):
-        fr, pane = frame(corner, size, run)
-        scene.add(fr, name=f"Window frame {i}", layer_id=frame_l)
-        glass = scene.add(pane, name=f"Glass {i}", layer_id=glass_l)
+def _stack(scene, geo, centre, layers):
+    """A building of long boxes stacked crosswise, each turned against the
+    one below and reaching out past it: every box a floor and a roof slab
+    on thin columns, glazed all round, its own object with its window
+    frames and its glass beside it, threaded on a concrete core with a
+    dog-leg stair and a lift shaft. Returns the ids of its objects."""
+    struct_l, core_l, stair_l, glass_l, frame_l = layers
+    fh, slab, wall, width = (STACK[k] for k in ("fh", "slab", "wall",
+                                                "width"))
+    boxes = STACK["boxes"]
+    levels = len(boxes)
+    z0 = 0.15
+    cx, cy = centre
+    turn = STACK["core_turn"]
+
+    def placed(shape, angle):
+        shape = geo.rotate(shape, (0, 0, 0), (0, 0, 1), angle)
+        return geo.translate(shape, (cx, cy, 0))
+
+    # the core, drawn with its stair running along x and turned after:
+    # inside it the floor landings, two flights a storey and the half
+    # landings, and the lift shaft behind a wall
+    ho, cw = 3.0, 0.3
+    hi = ho - cw
+    top = z0 + levels * fh
+    core = geo.make_box((-ho, -ho, z0), 2 * ho, 2 * ho, top + 0.6 - z0)
+    cuts = [geo.make_box((-hi, -hi, z0 + slab), 2 * hi, 2 * hi,
+                         top - z0 - slab)]
+    for k in range(levels):
+        zf = z0 + k * fh + slab
+        for y0, w in ((0.4, 1.0), (-2.2, 1.1)):
+            cuts.append(geo.make_box((-ho - 0.01, y0, zf), cw + 0.02, w,
+                                     2.2))
+    core = geo.boolean_difference(core, geo.make_compound(cuts))
+    core = geo.boolean_union(core, geo.make_box(
+        (-hi, -0.5, z0 + slab), 2 * hi, 0.25, top - z0 - slab))
+
+    risers, tread, lane = 12, 0.25, 1.2
+    rise = fh / (2 * risers)
+    x_low = -1.5
+    x_high = x_low + risers * tread
+    stair = []
+    for k in range(levels - 1):
+        zf = z0 + k * fh + slab
+        for half, (ya, sign) in enumerate(((0.2, 1), (0.2 + lane, -1))):
+            zb = zf + half * fh / 2
+            xs = x_low if sign > 0 else x_high
+            pts = [(xs, zb)]
+            for s in range(risers):
+                zs = zb + (s + 1) * rise
+                pts.append((xs + sign * s * tread, zs))
+                pts.append((xs + sign * (s + 1) * tread, zs))
+            pts.append((xs + sign * risers * tread,
+                        zb + risers * rise - 0.3))
+            pts.append((xs + sign * 1.5 * tread, zb))
+            prof = geo.make_polyline([(x, ya, z) for x, z in pts],
+                                     closed=True)
+            stair.append(geo.extrude(prof, (0, 1, 0), lane, cap=True))
+        stair.append(geo.make_box((x_high, 0.2, zf + fh / 2 - 0.2),
+                                  hi - x_high, 2 * lane, 0.2))
+        stair.append(geo.make_box((-hi, 0.2, zf + fh - 0.2),
+                                  x_low + hi, 2 * lane, 0.2))
+    ids = [scene.add(placed(core, turn), name="Core", layer_id=core_l).id,
+           scene.add(placed(geo.make_compound(stair), turn), name="Stair",
+                     layer_id=stair_l).id]
+
+    # each box a floor and a roof slab on thin columns, glazed all round
+    # behind them: mullions and a rail top and bottom, nothing solid
+    # between, and room left for the core
+    hole = placed(geo.make_box((-ho, -ho, 0), 2 * ho, 2 * ho, top + 1),
+                  turn)
+    half_w = width / 2
+    inset, mull, fd, grid, col, col_bay = 0.25, 0.06, 0.14, 1.6, 0.25, 10.0
+
+    def curtain(length, clear):
+        """A glazed wall along x from 0, `clear` high, standing on z=0 and
+        centred on y=0: rails top and bottom, mullions at most `grid`
+        apart, and its pane."""
+        parts = [geo.make_box((0, -fd / 2, 0), length, fd, mull),
+                 geo.make_box((0, -fd / 2, clear - mull), length, fd, mull)]
+        bays = max(1, math.ceil(length / grid))
+        for i in range(bays + 1):
+            x = min(i * length / bays, length - mull)
+            parts.append(geo.make_box((x, -fd / 2, mull), mull, fd,
+                                      clear - 2 * mull))
+        return parts, geo.make_box((0, -0.01, mull), length, 0.02,
+                                   clear - 2 * mull)
+
+    for k, (angle, shift, length) in enumerate(boxes, 1):
+        zb = z0 + (k - 1) * fh
+        x0 = shift - length / 2
+        zf = zb + slab
+        clear = fh - 2 * slab
+        parts = [geo.make_box((x0, -half_w, zb), length, width, slab),
+                 geo.make_box((x0, -half_w, zb + fh - slab), length, width,
+                              slab)]
+        # two rows of columns behind the glass, clear of the core
+        runs = max(1, round((length - 2.0) / col_bay))
+        for i in range(runs + 1):
+            x = x0 + 1.0 + i * (length - 2.0) / runs
+            for y in (-half_w + 1.0, half_w - 1.0):
+                if math.hypot(x, y) > ho * math.sqrt(2) + 0.6:
+                    parts.append(geo.make_box(
+                        (x - col / 2, y - col / 2, zf), col, col, clear))
+        shell = parts[0]
+        for part in parts[1:]:
+            shell = geo.boolean_union(shell, part)
+        # the glass a little in from the slab edges, the long sides
+        # running between the two ends
+        frames, panes = [], []
+        lx, ly = length - 2 * inset, width - 2 * inset
+        for side in (-1, 1):
+            fr, pane = curtain(lx, clear)
+            move = (x0 + inset, side * (half_w - inset), zf)
+            frames += [geo.translate(f, move) for f in fr]
+            panes.append(geo.translate(pane, move))
+            fr, pane = curtain(ly, clear)
+            end = x0 + inset if side < 0 else x0 + length - inset
+            turned = [geo.rotate(f, (0, 0, 0), (0, 0, 1), 90) for f in fr]
+            move = (end, -half_w + inset, zf)
+            frames += [geo.translate(f, move) for f in turned]
+            panes.append(geo.translate(
+                geo.rotate(pane, (0, 0, 0), (0, 0, 1), 90), move))
+        ids.append(scene.add(geo.boolean_difference(placed(shell, angle),
+                                                    hole),
+                             name=f"Box {k}", layer_id=struct_l).id)
+        ids.append(scene.add(placed(geo.make_compound(frames), angle),
+                             name=f"Box {k} window frames",
+                             layer_id=frame_l).id)
+        glass = scene.add(placed(geo.make_compound(panes), angle),
+                          name=f"Box {k} glazing", layer_id=glass_l)
         glass.material = {"metallic": 0.0, "roughness": 0.05,
-                          "opacity": 0.35}
-    for i, (corner, size, run) in enumerate(doors, 1):
-        x, y, z = corner
-        sx, sy, sz = size
-        depth = min(0.07, (sy if run == "x" else sx) - 0.02)
-        fr, _pane = frame(corner, size, run, depth=depth, bar=0.05)
-        scene.add(fr, name=f"Door frame {i}", layer_id=frame_l)
-        # the leaf fills the frame's opening, clear of its sill
-        if run == "x":
-            leaf = geo.make_box((x + 0.05, y + (sy - 0.04) / 2, z + 0.05),
-                                sx - 0.1, 0.04, sz - 0.1)
-        else:
-            leaf = geo.make_box((x + (sx - 0.04) / 2, y + 0.05, z + 0.05),
-                                0.04, sy - 0.1, sz - 0.1)
-        scene.add(leaf, name=f"Door {i}", layer_id=door_l)
-
-    # the ridge purlin, its top clear of the roof slopes
-    pw, ph = 0.16, 0.24
-    top = h + rise - pw / 2 * rise / (d / 2)
-    scene.add(geo.make_box((-0.3, d / 2 - pw / 2, top - ph), w + 0.6, pw,
-                           ph), name="Ridge purlin", layer_id=timber_l)
-    eave = h - 0.4 * rise / (d / 2)
-    pitch = geo.make_polyline([(-0.3, -0.4, eave), (w + 0.3, -0.4, eave),
-                               (w + 0.3, d / 2, h + rise),
-                               (-0.3, d / 2, h + rise)], closed=True)
-    half = geo.extrude(pitch, (0, 0, 1), 0.15, cap=True)
-    scene.add(half, name="Roof south", layer_id=roof_l)
-    scene.add(geo.mirror(half, (0, d / 2, 0), (0, 1, 0)),
-              name="Roof north", layer_id=roof_l)
-
-    lay = Layout(name="Plan and elevation", paper_w=420.0, paper_h=297.0)
-    bounds = scene.bbox()
-    target = [(a + b) / 2 for a, b in zip(*bounds)]
-    section = 1.2 - target[2]
-    for x, w_, el, cut in ((25, 200, math.radians(89.9), section),
-                           (235, 165, 0.0, None)):
-        lay.details.append(DetailView(
-            x=x, y=110, w=w_, h=160, azimuth=math.radians(-90), elevation=el,
-            target=list(target), scale_denom=0.05, display_mode="hidden",
-            section_offset=cut))
-    lay.title_block = {"template": "standard", "fields": {
-        "project": "Example", "title": "Garden cabin",
-        "author": "Blackbyrd3D"}}
-    scene.layouts.append(lay)
-
-    # Made after the sheet, which frames the model's bounds. A section
-    # through the cabin, taking away its east end, facing the camera, in
-    # the perspective view alone: the sheet keeps its own cuts.
-    # Its frame stands beside the cabin, in the plane of the cut, so it
-    # shows without hiding the section.
-    cut_x = 4.4
-    y0, y1, z0, z1 = d + 0.8, d + 3.0, 1.6, 3.8
-    plane = geo.planar_face(geo.make_polyline(
-        [(cut_x, y0, z0), (cut_x, y1, z0), (cut_x, y1, z1), (cut_x, y0, z1)],
-        closed=True))
-    # the normal points at the half it takes away
-    if geo.face_normal(next(iter(geo.faces_of(plane))))[0] < 0:
-        plane = geo.mirror(plane, (cut_x, 0, 0), (1, 0, 0))
-    clip_l = _layer(scene, "Section", (0.62, 0.42, 0.85))
-    section = scene.add(plane, name="Section", layer_id=clip_l)
-    scene.update(section.id, clip_plane={"enabled": True,
-                                         "on_in": ["perspective"]})
+                          "opacity": 0.3}
+        ids.append(glass.id)
+    return ids
 
 
-def build_urban(scene, geo):
-    """A generic city quarter in metres: three by three blocks between
-    streets, perimeter buildings round courtyards, a tower, and a park with
-    trees and a pond in the middle. Each layer has its own colour, which
-    plaster colour shows. The trees are instances of one block, each
-    scaled to its own size."""
+def build_quarter(scene, geo):
+    """A city quarter in metres, three by three blocks between streets:
+    perimeter buildings round courtyards, a tower, a park with trees and a
+    pond, and on the corner a building of long boxes stacked crosswise,
+    worked out inside. A clipping plane opens it up in the perspective
+    view, and a sheet draws it in plan and section. Each layer
+    has its own colour, which plaster colour shows; the trees are
+    instances of one block, each scaled to its own size."""
     import uuid
     import random
+    from blackbyrd3d.core.layout import DetailView, Layout
     scene.units = "m"
     rnd = random.Random(7)
     street_l = _layer(scene, "Streets", (0.72, 0.72, 0.73))
@@ -425,6 +447,11 @@ def build_urban(scene, geo):
     lawn_l = _layer(scene, "Lawn", (0.55, 0.70, 0.42))
     tree_l = _layer(scene, "Trees", (0.33, 0.52, 0.30))
     water_l = _layer(scene, "Water", (0.45, 0.64, 0.80))
+    stack_layers = (_layer(scene, "Boxes", (0.93, 0.91, 0.87)),
+                    _layer(scene, "Core", (0.78, 0.77, 0.74)),
+                    _layer(scene, "Stairs", (0.78, 0.62, 0.46)),
+                    _layer(scene, "Glass", (0.62, 0.78, 0.88)),
+                    _layer(scene, "Window frames", (0.24, 0.25, 0.27)))
 
     block, street, n = 44.0, 14.0, 3
     span = n * block + (n + 1) * street
@@ -440,11 +467,26 @@ def build_urban(scene, geo):
     def tree(x, y, size):
         trees.append((x, y, size))
 
+    corner = street + 2 * (block + street) + block / 2, street + block / 2
+    kerb = 3.0
+    # where the clipping plane will stand: through `on`, along `along`,
+    # taking away what lies toward `away`
+    r = math.radians(STACK["core_turn"])
+    along = (math.cos(r), math.sin(r))
+    away = (along[1], -along[0])
+    on = (corner[0] + STACK["cut_offset"] * away[0],
+          corner[1] + STACK["cut_offset"] * away[1], 0.0)
     for i in range(n):
         for j in range(n):
             x0 = street + i * (block + street)
             y0 = street + j * (block + street)
-            walks.append(geo.make_box((x0, y0, 0), block, block, 0.15))
+            # the block and the pavement round it, which leaves a
+            # carriageway down the middle of each street
+            walks.append(geo.make_box((x0 - kerb, y0 - kerb, 0),
+                                      block + 2 * kerb, block + 2 * kerb,
+                                      0.15))
+            if (i, j) == (2, 0):
+                continue
             if (i, j) == (1, 1):
                 scene.add(geo.make_box((x0 + 3, y0 + 3, 0.15), block - 6,
                                        block - 6, 0.1),
@@ -479,41 +521,190 @@ def build_urban(scene, geo):
             for _ in range(3):
                 tree(x0 + rnd.uniform(18, block - 18),
                      y0 + rnd.uniform(18, block - 18), rnd.uniform(0.7, 1.0))
-    # street trees along the avenues
-    for k in range(n + 1):
-        for t in range(10):
-            along = 6 + t * (span - 12) / 9
-            tree(street / 2 + k * (block + street), along, 0.8)
+    # the two streets either side of the park are avenues: a row of trees
+    # down the pavement on each side, along each block and stopping short
+    # of the crossings
+    for k in (1, 2):
+        edge = street + k * (block + street)
+        for x in (edge - street + kerb / 2, edge - kerb / 2):
+            for j in range(n):
+                y0 = street + j * (block + street)
+                for t in range(5):
+                    tree(x, y0 + 3 + t * (block - 6) / 4, 0.8)
     scene.add(geo.make_compound(walks), name="Pavement", layer_id=walk_l)
     scene.add(geo.make_compound(buildings), name="Buildings",
               layer_id=build_l)
+    stack_ids = _stack(scene, geo, corner, stack_layers)
     shape = geo.make_compound(scene.block_defs[tree_id]["shapes"])
+    # no tree the plane would cut in half
+    trees = [(x, y, size) for x, y, size in trees
+             if (x - on[0]) * away[0] + (y - on[1]) * away[1] < -2.5]
     for k, (x, y, size) in enumerate(trees, 1):
         placed = geo.translate(geo.scale(shape, (0, 0, 0), size),
                                (x, y, 0.15))
         inst = scene.add(placed, name=f"Tree {k:02d}", layer_id=tree_l)
         scene.update(inst.id, block_id=tree_id)
 
+    # A sheet of the stacked boxes alone: a plan cut at sill height in the
+    # second box, and a section along the stair, where the clipping plane
+    # cuts.
+    shown = set(stack_ids)
+    others = [o.id for o in scene.all() if o.id not in shown]
+    lo = [math.inf] * 3
+    hi = [-math.inf] * 3
+    for oid in shown:
+        b = geo.bbox(scene.get(oid).shape)
+        lo = [min(a, v) for a, v in zip(lo, b[0])]
+        hi = [max(a, v) for a, v in zip(hi, b[1])]
+    target = [corner[0], corner[1], (lo[2] + hi[2]) / 2]
+    plan_z = 0.15 + STACK["fh"] + STACK["slab"] + 1.2
+    turn = STACK["core_turn"]
+    lay = Layout(name="Plan and section", paper_w=420.0, paper_h=297.0)
+    for x, w, az, el, cut in (
+            (20, 190, -90.0, 89.9, plan_z - target[2]),
+            (220, 180, turn - 90.0, 0.0, 0.0)):
+        lay.details.append(DetailView(
+            x=x, y=45, w=w, h=235, azimuth=math.radians(az),
+            elevation=math.radians(el), target=list(target),
+            scale_denom=0.25, display_mode="hidden", section_offset=cut,
+            hidden_objects=list(others)))
+    lay.title_block = {"template": "standard", "fields": {
+        "project": "Example", "title": "Stacked boxes",
+        "author": "Blackbyrd3D"}}
+    scene.layouts.append(lay)
+
+    # Made after the sheet, which keeps its own cuts. The plane stands in
+    # front of the core, parallel to the stair, and takes away the ends of
+    # the boxes that reach out toward the camera, in the perspective view
+    # alone: the stack keeps its shape and the cut ends show inside.
+    # Nothing else stands on that side of it but a few street trees. Its
+    # frame stands on the ground beside them, in the plane of the cut, so
+    # it shows without hiding the section.
+    pts = []
+    for s, z in ((-27.0, 0.6), (-19.0, 0.6), (-19.0, 7.0), (-27.0, 7.0)):
+        pts.append((on[0] + s * along[0], on[1] + s * along[1], z))
+    plane = geo.planar_face(geo.make_polyline(pts, closed=True))
+    # the normal points at the half it takes away
+    nrm = geo.face_normal(next(iter(geo.faces_of(plane))))
+    if nrm[0] * away[0] + nrm[1] * away[1] < 0:
+        plane = geo.mirror(plane, on, (*away, 0))
+    clip_l = _layer(scene, "Section", (0.62, 0.42, 0.85))
+    section = scene.add(plane, name="Section", layer_id=clip_l)
+    scene.update(section.id, clip_plane={"enabled": True,
+                                         "on_in": ["perspective"]})
+    for detail in lay.details:
+        detail.hidden_objects.append(section.id)
+
+
+# Open data from swisstopo, swissSURFACE3D lidar and the SWISSIMAGE 10 cm
+# orthophoto of the same square kilometre, in LV95 metres
+SCAN_TILE = (2761, 1134)
+SCAN_LAS = ("https://data.geo.admin.ch/ch.swisstopo.swisssurface3d/"
+            "swisssurface3d_2020_2761-1134/"
+            "swisssurface3d_2020_2761-1134_2056_5728.las.zip")
+SCAN_ORTHO = ("https://data.geo.admin.ch/ch.swisstopo.swissimage-dop10/"
+              "swissimage-dop10_2022_2761-1134/"
+              "swissimage-dop10_2022_2761-1134_0.1_2056.tif")
+# the church of Soglio and the village round it, every point the scan has
+SCAN_CROP = ((2761625.0, 1134300.0), (2761775.0, 1134450.0))
+SCAN_MAX_POINTS = 1_200_000
+SCAN_CACHE = os.path.join(tempfile.gettempdir(), "byrd_example_data")
+
+
+def _fetched(url):
+    import urllib.request
+    import zipfile
+    os.makedirs(SCAN_CACHE, exist_ok=True)
+    path = os.path.join(SCAN_CACHE, url.rsplit("/", 1)[1])
+    if not os.path.exists(path):
+        print(f"downloading {url}")
+        urllib.request.urlretrieve(url, path + ".part")
+        os.replace(path + ".part", path)
+    if path.endswith(".zip"):
+        with zipfile.ZipFile(path) as z:
+            name = next(n for n in z.namelist() if n.endswith(".las"))
+            out = os.path.join(SCAN_CACHE, name)
+            if not os.path.exists(out):
+                z.extract(name, SCAN_CACHE)
+        return out
+    return path
+
+
+def build_scan(scene, geo):
+    """A lidar scan of a mountain village, coloured from the orthophoto,
+    where swisstopo measured it: nearly three million metres from the
+    origin."""
+    import struct
+    import numpy as np
+    from PIL import Image
+    from blackbyrd3d.core.pointcloud import PointCloudShape
+    scene.units = "m"
+    las = _fetched(SCAN_LAS)
+    with open(las, "rb") as f:
+        head = f.read(227)
+    offset, = struct.unpack("<I", head[96:100])
+    fmt = head[104] & 0x3F
+    scale = struct.unpack("<3d", head[131:155])
+    shift = struct.unpack("<3d", head[155:179])
+    if fmt != 1:
+        raise RuntimeError(f"expected LAS point format 1, got {fmt}")
+    rec = np.dtype([("x", "<i4"), ("y", "<i4"), ("z", "<i4"),
+                    ("intensity", "<u2"), ("flags", "u1"), ("cls", "u1"),
+                    ("angle", "i1"), ("user", "u1"), ("source", "<u2"),
+                    ("time", "<f8")])
+    pts = np.memmap(las, rec, "r", offset=offset)
+    x = pts["x"] * scale[0] + shift[0]
+    y = pts["y"] * scale[1] + shift[1]
+    (x0, y0), (x1, y1) = SCAN_CROP
+    keep = (x >= x0) & (x < x1) & (y >= y0) & (y < y1) & (pts["cls"] != 7)
+    idx = np.flatnonzero(keep)
+    if len(idx) > SCAN_MAX_POINTS:
+        idx = np.sort(np.random.default_rng(7).choice(
+            idx, SCAN_MAX_POINTS, replace=False))
+    xyz = np.column_stack((x[idx], y[idx],
+                           pts["z"][idx] * scale[2] + shift[2]))
+
+    Image.MAX_IMAGE_PIXELS = None
+    ortho = Image.open(_fetched(SCAN_ORTHO))
+    left, top = SCAN_TILE[0] * 1000.0, (SCAN_TILE[1] + 1) * 1000.0
+    box = (int((x0 - left) * 10), int((top - y1) * 10),
+           int((x1 - left) * 10), int((top - y0) * 10))
+    img = np.asarray(ortho.crop(box).convert("RGB"))
+    col = np.clip(((xyz[:, 0] - x0) * 10).astype(int), 0, img.shape[1] - 1)
+    row = np.clip(((y1 - xyz[:, 1]) * 10).astype(int), 0, img.shape[0] - 1)
+    rgb = img[row, col]
+    cloud = PointCloudShape(xyz, rgb, provenance={
+        "source": "swisstopo swissSURFACE3D 2020, SWISSIMAGE 10 cm 2022",
+        "crs": "EPSG:2056"})
+    scene.add(cloud, name="Soglio")
+
 
 # azimuth and elevation in degrees, where the standard view will not do
-CAMERAS = {"cabin": (-28.0, 20.0), "urban": (-40.0, 32.0)}
+CAMERAS = {"quarter": (-40.0, 25.27), "scan": (-125.0, 22.0)}
 # how much closer than Zoom Extents
-ZOOM = {"urban": 0.74}
+ZOOM = {"scan": 0.6}
 # an exact frame where Zoom Extents will not do, for a parallel view: the
 # left and right edge in view and the bottom edge; the height follows from
 # the pane's shape
 FRAME = {"detail": (-680.0, 1120.0, -482.0)}
 # the height the camera aims at instead of the middle of the bounds, so a
 # tall part does not push the rest down the picture
-AIM_Z = {"urban": -24.0}
+AIM_Z = {}
+# the point the camera aims at and how far it stands from it, for a view
+# of one part of a larger model
+FOCUS = {"quarter": ((146.04, 38.19, 13.87), 65.2)}
 # shown without the construction grid
-NO_GRID = {"detail", "stool", "urban"}
+NO_GRID = {"detail", "stool", "quarter", "scan"}
+# a second display mode shown right of a slanting cut through the
+# screenshot, which runs from SPLIT_TOP to SPLIT_BOTTOM of the pane's width
+SPLIT = {"quarter": "ghosted"}
+SPLIT_TOP, SPLIT_BOTTOM = 0.71, 0.43
 
 EXAMPLES = (
     ("detail", build_detail, "top", "shaded"),
     ("stool", build_stool, "perspective", "shaded"),
-    ("cabin", build_cabin, "perspective", "shaded"),
-    ("urban", build_urban, "perspective", "plastercolor"),
+    ("quarter", build_quarter, "perspective", "plastercolor"),
+    ("scan", build_scan, "perspective", "shaded"),
 )
 
 
@@ -538,6 +729,53 @@ def _shot(window):
     window.selection.clear()
     _wait(400)
     return window.screen().grabWindow(window.winId()).toImage()
+
+
+def _split_shot(window, name, img):
+    """`img` with the viewport right of a slanting cut in the display
+    mode SPLIT names: two modes in one picture."""
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtGui import QPainter, QPainterPath, QPen, QColor
+    if name not in SPLIT:
+        return img
+    vp = window.viewport
+    before = vp.display_mode
+    vp.set_display_mode(SPLIT[name])
+    _wait(1500)
+    other = _shot(window)
+    vp.set_display_mode(before)
+    _wait(500)
+    dpr = img.devicePixelRatio()
+    tl = vp.mapTo(window, QPoint(0, 0))
+    x0, y0 = tl.x() * dpr, tl.y() * dpr
+    x1, y1 = x0 + vp.width() * dpr, y0 + vp.height() * dpr
+    row = window._space_tab_row
+    rtl = row.mapTo(window, QPoint(0, 0))
+    tabs = QPainterPath()
+    tabs.addRect(rtl.x() * dpr, rtl.y() * dpr,
+                 row.width() * dpr, row.height() * dpr)
+    out = img.copy()
+    out.setDevicePixelRatio(1.0)
+    other.setDevicePixelRatio(1.0)
+    p = QPainter(out)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    top = QPointF(x0 + (x1 - x0) * SPLIT_TOP, y0)
+    bottom = QPointF(x0 + (x1 - x0) * SPLIT_BOTTOM, y1)
+    right = QPainterPath(top)
+    right.lineTo(x1, y0)
+    right.lineTo(x1, y1)
+    right.lineTo(bottom)
+    right.closeSubpath()
+    p.setClipPath(right.subtracted(tabs))
+    p.drawImage(0, 0, other)
+    whole = QPainterPath()
+    whole.addRect(0, 0, out.width(), out.height())
+    p.setClipPath(whole.subtracted(tabs))
+    p.setPen(QPen(QColor(255, 255, 255, 200), 2 * dpr))
+    p.drawLine(top, bottom)
+    p.end()
+    out.setDevicePixelRatio(dpr)
+    return out
 
 
 def _sheet_shot(window, name):
@@ -588,7 +826,8 @@ def main():
             window.ctx.current_path = path
             window.mark_saved()
             _wait(300)
-            _shot(window).save(os.path.join(SHOTS_DIR, f"{name}.png"))
+            _split_shot(window, name, _shot(window)).save(
+                os.path.join(SHOTS_DIR, f"{name}.png"))
             _sheet_shot(window, name)
             print(f"{name}: screenshot of {path}")
             continue
@@ -619,6 +858,10 @@ def main():
             vp.camera.distance *= ZOOM[name]
         if name in AIM_Z:
             vp.camera.target[2] = AIM_Z[name]
+        if name in FOCUS:
+            aim, dist = FOCUS[name]
+            vp.camera.target[:] = aim
+            vp.camera.distance = dist
         if name in FRAME:
             left, right, bottom = FRAME[name]
             half = (right - left) / 2 * vp.height() / max(vp.width(), 1)
@@ -636,7 +879,8 @@ def main():
         window.ctx.current_path = path
         window.mark_saved()
         _wait(300)
-        _shot(window).save(os.path.join(SHOTS_DIR, f"{name}.png"))
+        _split_shot(window, name, _shot(window)).save(
+                os.path.join(SHOTS_DIR, f"{name}.png"))
         _sheet_shot(window, name)
         print(f"{name}: {len(window.scene.all())} objects -> {path}")
     window.close()
