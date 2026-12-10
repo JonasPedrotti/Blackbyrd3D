@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Edit several dimensions at once.** With more than one dimension
+  selected, the properties change them all; a text they do not share
+  shows as "(varies)" and is kept until something is typed.
 - **Flanged hub example.** A workshop drawing with a section, centre lines
   and every kind of dimension replaces the glazing detail.
 - **Centred dashes.** A dashed line is laid out from its middle, so centre
