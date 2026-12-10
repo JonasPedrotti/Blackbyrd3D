@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Open or import a dropped drawing.** A `.byrd`, `.serp` or `.3dm`
+  dropped on the window asks whether to open it, with its own units,
+  views and sheets, or to import its objects into the open drawing.
 - **Held parts of grouped bodies.** Faces and edges held on an object
   made of several separate solids, like the buildings in the city quarter
   example, can be moved, set with `setpt` and deformed again.

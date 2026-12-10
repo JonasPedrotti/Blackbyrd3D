@@ -97,6 +97,7 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
         self._importing_file = False
         self._pending_import_paths = []
+        self._in_drop = False
 
         # core state
         self._pending_update = None
@@ -3091,7 +3092,11 @@ class MainWindow(QMainWindow):
             px, py = lv.screen_to_paper(pos.x(), pos.y())
             paper_drop = (lv.layout.id, px, py)
         self._pending_import_paths = [(path, paper_drop) for path in paths]
-        self._continue_dropped_imports()
+        self._in_drop = True
+        try:
+            self._continue_dropped_imports()
+        finally:
+            self._in_drop = False
 
     def _resume_dropped_imports(self):
         if self._pending_import_paths and not self.processor.busy:
@@ -3101,13 +3106,23 @@ class MainWindow(QMainWindow):
     def _continue_dropped_imports(self):
         while (self._pending_import_paths and not self.processor.busy
                and not self._importing_file):
-            path, paper_drop = self._pending_import_paths.pop(0)
-            if (paper_drop is None and _opens_as_new(path)
-                    and not self.scene.all()):
-                # A Rhino file dropped on an empty drawing is opened, not
-                # added: in its own units, with its own views.
-                self._open_path(path)
+            path, paper_drop = self._pending_import_paths[0]
+            if paper_drop is None and _is_document(path):
+                if self._in_drop:
+                    # asked after the drop, so the window it came from is
+                    # not held up while the question waits
+                    QTimer.singleShot(0, self._continue_dropped_imports)
+                    return
+                self._pending_import_paths.pop(0)
+                from .ui.drop_prompt import OPEN, ask_drop
+                choice = ask_drop(self, path)
+                if choice == OPEN:
+                    if self._save_changes_first():
+                        self._open_path(path)
+                elif choice is not None:
+                    self._import_path(path)
                 continue
+            self._pending_import_paths.pop(0)
             self._import_path(path, paper_drop=paper_drop)
 
     def _import_path(self, path, paper_drop=None):
@@ -4795,6 +4810,11 @@ def run_app(app, splash=None):
             window._show_whats_new(news)
     window.start_update_check()
     return app.exec()
+
+
+def _is_document(path: str) -> bool:
+    """A drawing that can be opened as the document, not only added to it."""
+    return path.lower().endswith((".byrd", ".serp", ".3dm"))
 
 
 def _opens_as_new(path: str) -> bool:

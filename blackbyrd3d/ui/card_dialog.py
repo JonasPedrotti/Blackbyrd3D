@@ -35,6 +35,20 @@ QPushButton { min-width: 60px; padding: 6px 14px; border-radius: 6px; }
 }
 #primaryButton:hover { background: #f4d07f; border-color: #f4d07f; }
 #primaryButton:pressed { background: #c4a054; }
+QRadioButton {
+    background: transparent; color: #e0e0e3; spacing: 9px; padding: 3px 0;
+}
+QRadioButton::indicator {
+    width: 14px; height: 14px; border-radius: 8px;
+    border: 1px solid #55565e; background: #1e1f22;
+}
+QRadioButton::indicator:hover { border-color: #8d8e93; }
+QRadioButton::indicator:checked {
+    border-color: #e6bd67;
+    background: qradialgradient(cx: 0.5, cy: 0.5, radius: 0.5,
+        fx: 0.5, fy: 0.5, stop: 0 #e6bd67, stop: 0.42 #e6bd67,
+        stop: 0.5 #1e1f22, stop: 1 #1e1f22);
+}
 """
 
 
