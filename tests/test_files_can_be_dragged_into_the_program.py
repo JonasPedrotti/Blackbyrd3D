@@ -124,6 +124,7 @@ def test_every_import_format_reaches_the_importer_with_its_local_path(
 
     monkeypatch.setattr(fileio, "import_file", record_import)
     enter, drop = _drag(window, _urls(path))
+    QApplication.processEvents()         # a drawing is asked about after the drop
 
     assert enter.isAccepted(), f"File > Import supports {extension}; dragging must too"
     assert drop is not None and drop.isAccepted()
@@ -234,11 +235,15 @@ def _metre_3dm(path):
 
 
 def test_a_rhino_file_dropped_on_an_empty_drawing_opens_in_its_units(
-        window, tmp_path):
+        window, tmp_path, monkeypatch):
     pytest.importorskip("rhino3dm")
+    from blackbyrd3d.ui import drop_prompt
+    monkeypatch.setattr(drop_prompt, "ask_drop",
+                        lambda parent, p: drop_prompt.OPEN)
     path = _metre_3dm(tmp_path / "site.3dm")
 
     _drag(window, _urls(path))
+    QApplication.processEvents()
 
     assert window.scene.units == "m"
     lo, hi = window.scene.all()[0].bbox()
@@ -252,6 +257,7 @@ def test_a_rhino_file_dropped_on_work_is_added_and_converted(window,
     path = _metre_3dm(tmp_path / "site.3dm")
 
     _drag(window, _urls(path))
+    QApplication.processEvents()
 
     assert window.scene.units == "mm"
     assert len(window.scene.all()) == 2
