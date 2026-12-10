@@ -424,3 +424,17 @@ def test_a_leaning_wall_twists_when_the_sloped_top_is_leveled(env, offset):
     for k in "efgh":
         x, y, _z = corners[k]
         assert _key((x, y, 12.0)) in points, "The top corners rise straight up"
+
+
+def test_setpt_on_a_part_of_one_box_among_several_in_a_compound():
+    tower = g.make_box((0, 0, 0), 10, 6, 10)
+    other = g.make_box((20, 0, 0), 5, 5, 4)
+    shape = g.make_compound([tower, other])
+    held = _face_with(shape, TOP)
+
+    out = g.set_part_points(shape, [held], [], (0, 0, 7), (False, False, True))
+
+    assert g.is_valid(out)
+    assert len(g.faces_of(out)) == 12
+    assert g.bbox(out)[1][2] == pytest.approx(7)
+    assert _key((25, 5, 4)) in _corners(out)
