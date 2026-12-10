@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Held parts on a face with a hole.** Moving an edge or corner of a
+  face with a hole in it tilts the face instead of being refused, so parts
+  held on several objects move together again.
 - **New examples.** A city quarter cut open by a clipping plane, with a
   sheet, and a georeferenced lidar scan of Soglio replace the cabin and
   the urban block; a clipping plane no longer cuts its own frame away.
