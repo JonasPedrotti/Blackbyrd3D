@@ -69,8 +69,10 @@ from OCP.Geom import (
 )
 from OCP.GeomAbs import GeomAbs_Shape, GeomAbs_C2, GeomAbs_SurfaceType
 from OCP.GCPnts import GCPnts_TangentialDeflection, GCPnts_UniformDeflection
-from OCP.TColgp import TColgp_Array1OfPnt, TColgp_HArray1OfPnt
-from OCP.TColStd import TColStd_Array1OfReal, TColStd_Array1OfInteger
+from OCP.TColgp import TColgp_Array1OfPnt, TColgp_HArray1OfPnt, TColgp_Array1OfVec
+from OCP.TColStd import (
+    TColStd_Array1OfReal, TColStd_Array1OfInteger, TColStd_HArray1OfBoolean,
+)
 from OCP.TopLoc import TopLoc_Location
 from OCP.Poly import Poly_Triangulation
 from OCP.BinTools import BinTools

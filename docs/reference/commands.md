@@ -39,7 +39,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `curve` (`cv`) | NURBS curve by control points, as Rhino's Curve does. |
 | `divide` | Place points that divide curves into equal segments. |
 | `ellipse` (`el`) | Ellipse from its center and the ends of its two axes; Diameter takes the first axis whole. |
-| `interpcrv` (`interpcurve`) | NURBS curve through picked points; Close joins it back smoothly. |
+| `interpcrv` (`interpcurve`) | NURBS curve through picked points; Close joins it back smoothly. StartTangent after the first point and EndTangent at the end set the directions it leaves and arrives in. |
 | `line` (`l`) | Straight line; BothSides grows it evenly out of its middle. |
 | `point` (`pt`) | Place one point object. |
 | `points` | Place point objects one after another until Enter. Undo (Ctrl+Z) takes back the last one while the command runs. |

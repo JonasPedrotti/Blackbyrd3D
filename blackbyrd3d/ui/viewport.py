@@ -2069,6 +2069,7 @@ class Viewport(QOpenGLWidget):
         self._markers_anchor = None
         self._cloud_pick_gl: dict[str, tuple] = {}   # id -> (indices, batch)
         self._preview_data = np.zeros((0, 3))
+        self._preview_tangent = False
         self._ghost = None                     # DisplayMesh of pending result
         self._ghost_picture = None             # textured pending picture
         self.ghost_on_top = False
@@ -5334,9 +5335,10 @@ class Viewport(QOpenGLWidget):
                              (*theme.SELECTION_COLOR, 0.9), 1.6)
         if segs:
             allpts = np.concatenate(segs)
+            color = ((1.0, 1.0, 1.0, 0.95) if self._preview_tangent
+                     else (*theme.SELECTION_COLOR, 0.9))
             self._preview.update(rebased(allpts, self._frame_anchor))
-            self._draw_lines(self._preview, mvp,
-                             (*theme.SELECTION_COLOR, 0.9), 1.6)
+            self._draw_lines(self._preview, mvp, color, 1.6)
         # The snap itself is named in the draw readout; only a
         # projected one is drawn, as a faint line down to a plain point
         # marker where the point will land.
@@ -6181,10 +6183,12 @@ class Viewport(QOpenGLWidget):
 
     def set_preview(self, segments: np.ndarray | None,
                     markers: list | None = None, labels: list | None = None,
-                    readout: str | None = None):
+                    readout: str | None = None, tangent: bool = False):
         """Segments: (K,2,3) rubber-band lines; markers: picked points;
         labels: text by each marker, "" for none; readout: text written at
-        the end of the last segment in place of its length."""
+        the end of the last segment in place of its length; tangent: the
+        lines are directions and are drawn white."""
+        self._preview_tangent = tangent
         self._draw_text = readout if segments is not None else None
         if segments is None or len(segments) == 0:
             self._preview_data = np.zeros((0, 3))
