@@ -104,69 +104,113 @@ def _curve_ghost(build, pts, **kw):
     return ghost
 
 
-@command("curve", aliases=("cv",), space="any")
-def cmd_curve(ctx):
-    """NURBS curve by control points, as Rhino's Curve does.
+def _direction(origin, p):
+    """The direction from origin toward a pick, or None for no pick or none
+    to speak of."""
+    if not isinstance(p, (tuple, list)):
+        return None
+    d = tuple(b - a for a, b in zip(origin, p))
+    return d if sum(c * c for c in d) > 1e-18 else None
 
-    The curve is pulled toward the points rather than run through them,
-    and Degree decides how far.
+
+def _draw_curve(ctx, build, *, start_prompt, next_prompt, noun, **kw):
+    """The click loop Curve and InterpCrv share, with the tangent options.
+
+    StartTangent is offered right after the first point and asks for the
+    direction the curve leaves it in. EndTangent comes once there are two
+    points: it asks for the direction the curve arrives at the last one,
+    and that finishes the curve.
     """
-    degree = 3
     pts = []
+    t0 = None
+    degree = kw.pop("degree", None)
+
+    def opts_kw():
+        return {} if degree is None else {"degree": degree}
+
+    def make(points, **extra):
+        return build(points, **opts_kw(), **extra)
+
     while True:
-        opts = ["Degree"]
-        if len(pts) >= 3:
+        opts = [] if degree is None else ["Degree"]
+        if len(pts) == 1 and t0 is None:
+            opts.append("StartTangent")
+        if len(pts) >= 2:
+            opts.append("EndTangent")
+        if len(pts) >= 3 and t0 is None:
             opts.append("Close")
         if not pts:
-            prompt = "Start of curve"
+            prompt = start_prompt
         elif len(pts) < 2:
-            prompt = "Next control point"
+            prompt = next_prompt
         else:
-            prompt = "Next control point (Enter to finish)"
+            prompt = f"{next_prompt} (Enter to finish)"
         p = yield PointReq(
             prompt, rubber_pts=list(pts), allow_empty=len(pts) >= 2,
             extra_options=tuple(opts),
-            # the chain between control points is the control polygon, which
-            # is part of what you are drawing rather than a stand-in for it
-            preview_fn=_curve_ghost(g.make_control_curve, pts, degree=degree))
+            preview_fn=_curve_ghost(make, pts, start_tangent=t0), **kw)
         if p is None:
             break
         if p == "Degree":
             degree = yield IntReq("Degree", default=degree, minimum=1)
             continue
-        if p == "Close" or _back_at_the_start(p, pts):
-            obj = ctx.add(g.make_control_curve(pts, degree=degree,
-                                               closed=True))
+        if p == "StartTangent":
+            first = pts[0]
+            d = yield PointReq("Start tangent direction", rubber_from=first,
+                               rubber_tangent=True)
+            t0 = _direction(first, d)
+            continue
+        if p == "EndTangent":
+            last = pts[-1]
+
+            def _with_end(q, last=last):
+                t1 = _direction(last, q)
+                try:
+                    return make(pts, start_tangent=t0, end_tangent=t1)
+                except g.GeometryError:
+                    return None
+
+            d = yield PointReq("End tangent direction", rubber_from=last,
+                               rubber_tangent=True, preview_fn=_with_end)
+            obj = ctx.add(make(pts, start_tangent=t0,
+                               end_tangent=_direction(last, d)))
+            ctx.echo(f"Created {obj.name} {noun(len(pts))}.")
+            return
+        if t0 is None and (p == "Close" or _back_at_the_start(p, pts)):
+            obj = ctx.add(make(pts, closed=True))
             ctx.echo(f"Created closed {obj.name}.")
             return
         pts.append(p)
-    obj = ctx.add(g.make_control_curve(pts, degree=degree))
-    ctx.echo(f"Created {obj.name} from {len(pts)} control points.")
+    obj = ctx.add(make(pts, start_tangent=t0))
+    ctx.echo(f"Created {obj.name} {noun(len(pts))}.")
+
+
+@command("curve", aliases=("cv",), space="any")
+def cmd_curve(ctx):
+    """NURBS curve by control points, as Rhino's Curve does.
+
+    The curve is pulled toward the points rather than run through them,
+    and Degree decides how far. StartTangent after the first point and
+    EndTangent at the end set the directions it leaves and arrives in.
+    """
+    yield from _draw_curve(
+        ctx, g.make_control_curve, degree=3,
+        start_prompt="Start of curve", next_prompt="Next control point",
+        noun=lambda n: f"from {n} control points")
 
 
 @command("interpcrv", aliases=("interpcurve",), space="any")
 def cmd_interpcrv(ctx):
-    """NURBS curve through picked points; Close joins it back smoothly."""
-    pts = []
-    while True:
-        prompt = ("First point of curve" if not pts
-                  else "Next point (Enter to finish)")
-        p = yield PointReq(
-            prompt, rubber_pts=list(pts), allow_empty=len(pts) >= 2,
-            extra_options=("Close",) if len(pts) >= 3 else (),
-            # no band: the curve bulges away from the straight chain, so
-            # drawing the chain draws a line that will not be there
-            rubber_band=False,
-            preview_fn=_curve_ghost(g.make_interp_curve, pts))
-        if p is None:
-            break
-        if p == "Close" or _back_at_the_start(p, pts):
-            obj = ctx.add(g.make_interp_curve(pts, closed=True))
-            ctx.echo(f"Created closed {obj.name}.")
-            return
-        pts.append(p)
-    obj = ctx.add(g.make_interp_curve(pts))
-    ctx.echo(f"Created {obj.name} through {len(pts)} points.")
+    """NURBS curve through picked points; Close joins it back smoothly.
+    StartTangent after the first point and EndTangent at the end set the
+    directions it leaves and arrives in."""
+    yield from _draw_curve(
+        ctx, g.make_interp_curve,
+        start_prompt="First point of curve", next_prompt="Next point",
+        noun=lambda n: f"through {n} points",
+        # no band: the curve bulges away from the straight chain, so
+        # drawing the chain draws a line that will not be there
+        rubber_band=False)
 
 
 @command("circle", aliases=("c", "ci"), space="any")

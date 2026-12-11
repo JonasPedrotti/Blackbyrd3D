@@ -30,6 +30,8 @@
 - **Rotate in the view plane, on Ctrl+D.** Reference points snapped off
   the plane count by their projection, shown with a drop line, a circle,
   the swept arc and the angle by the cursor, as in Rhino.
+- **Curve tangents.** Curve and InterpCrv take StartTangent after the first
+  point and EndTangent, which finishes the curve; the direction line is white.
 
 ## 0.15.0
 

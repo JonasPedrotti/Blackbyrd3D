@@ -29,8 +29,8 @@ from .occ import (
     GC_MakeArcOfCircle, GC_MakeCircle,
     GeomAPI_Interpolate, GeomAPI_PointsToBSpline,
     Geom_BSplineCurve,
-    TColgp_Array1OfPnt, TColgp_HArray1OfPnt, TColStd_Array1OfReal,
-    TColStd_Array1OfInteger,
+    TColgp_Array1OfPnt, TColgp_HArray1OfPnt, TColgp_Array1OfVec,
+    TColStd_Array1OfReal, TColStd_Array1OfInteger, TColStd_HArray1OfBoolean,
     Bnd_Box, BRepCheck_Analyzer,
 )
 
@@ -194,14 +194,48 @@ def make_rectangle(corner1: Point, corner2: Point) -> TopoDS_Shape:
     return make_polyline(pts, closed=True)
 
 
-def make_interp_curve(points: list[Point], closed: bool = False) -> TopoDS_Shape:
-    """NURBS curve interpolated through the given points."""
+def _unit_or_none(v) -> Point | None:
+    if v is None:
+        return None
+    n = math.sqrt(sum(float(c) * c for c in v))
+    return None if n < 1e-12 else tuple(float(c) / n for c in v)
+
+
+def make_interp_curve(points: list[Point], closed: bool = False,
+                      start_tangent: Point | None = None,
+                      end_tangent: Point | None = None) -> TopoDS_Shape:
+    """NURBS curve interpolated through the given points, optionally leaving
+    the first point and arriving at the last one along given directions."""
     if len(points) < 2:
         raise GeometryError("Curve needs at least 2 points")
-    arr = TColgp_HArray1OfPnt(1, len(points))
+    n = len(points)
+    arr = TColgp_HArray1OfPnt(1, n)
     for i, p in enumerate(points, start=1):
         arr.SetValue(i, _pnt(p))
     interp = GeomAPI_Interpolate(arr, closed, tol() * 0.01)
+    t0, t1 = _unit_or_none(start_tangent), _unit_or_none(end_tangent)
+    if not closed and n == 2 and bool(t0) != bool(t1):
+        # OCCT leaves the free end with a zero tangent, a kink: mirror the
+        # given one across the chord instead, which makes a clean arc
+        c = _unit_or_none(tuple(b - a for a, b in zip(points[0], points[1])))
+        if c:
+            t = t0 or t1
+            k = 2 * sum(x * y for x, y in zip(t, c))
+            mirrored = tuple(k * y - x for x, y in zip(t, c))
+            t0, t1 = (t0, mirrored) if t0 else (mirrored, t1)
+    if not closed and (t0 or t1):
+        vecs = TColgp_Array1OfVec(1, n)
+        flags = TColStd_HArray1OfBoolean(1, n)
+        for i in range(1, n + 1):
+            vecs.SetValue(i, gp_Vec(0, 0, 0))
+            flags.SetValue(i, False)
+        if t0:
+            vecs.SetValue(1, _vec(t0))
+            flags.SetValue(1, True)
+        if t1:
+            vecs.SetValue(n, _vec(t1))
+            flags.SetValue(n, True)
+        interp.Load(vecs, flags, True)
     interp.Perform()
     if not interp.IsDone():
         raise GeometryError("Curve interpolation failed")
@@ -265,7 +299,9 @@ def make_nurbs_curve(control_points: list[Point], degree: int = 3,
 
 
 def make_control_curve(control_points: list[Point], degree: int = 3,
-                       closed: bool = False) -> TopoDS_Shape:
+                       closed: bool = False,
+                       start_tangent: Point | None = None,
+                       end_tangent: Point | None = None) -> TopoDS_Shape:
     """NURBS curve from explicit control points.
 
     Open, the knots are uniform and clamped, so the curve starts and ends on
@@ -275,6 +311,20 @@ def make_control_curve(control_points: list[Point], degree: int = 3,
     meeting itself at a corner. Repeating the first point as the last would
     also close it, and would put a kink exactly where the eye looks first.
     """
+    t0, t1 = _unit_or_none(start_tangent), _unit_or_none(end_tangent)
+    if not closed and (t0 or t1) and len(control_points) >= 2:
+        # a clamped curve leaves along its first leg of the control polygon,
+        # so a tangent is one extra pole on that line, a third of the way out
+        pts = [tuple(map(float, p)) for p in control_points]
+        if t0:
+            a, b = pts[0], pts[1]
+            d = math.dist(a, b) / 3
+            pts.insert(1, tuple(x + d * u for x, u in zip(a, t0)))
+        if t1:
+            a, b = pts[-1], pts[-2]
+            d = math.dist(a, b) / 3
+            pts.insert(len(pts) - 1, tuple(x - d * u for x, u in zip(a, t1)))
+        control_points = pts
     n = len(control_points)
     if n < 2:
         raise GeometryError("Need at least 2 control points")

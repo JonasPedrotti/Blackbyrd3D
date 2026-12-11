@@ -46,6 +46,8 @@ class PointReq(Req):
                                           # draw no line between them, for a
                                           # shape the ghost already draws and
                                           # that does not run through them
+    # the band shows a direction, not a leg: drawn white
+    rubber_tangent: bool = False
     allow_empty: bool = False             # Enter with no input -> None (done)
     extra_options: tuple = ()             # typed keywords returned verbatim
     choices: dict | None = None

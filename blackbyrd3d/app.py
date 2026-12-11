@@ -2386,7 +2386,7 @@ class MainWindow(QMainWindow):
         for vp in self.all_viewports():
             vp.set_readout_visible(vp is reading)
             vp.set_preview(segs if len(segs) else None, markers, labels,
-                           readout=readout)
+                           readout=readout, tangent=req.rubber_tangent)
             if sides is not None:
                 vp.set_frame_readout(
                     sides(cursor) if cursor is not None else None, cursor)
