@@ -2798,9 +2798,10 @@ class MainWindow(QMainWindow):
         # A drawing of our own says so straight away: reading and unpacking
         # it reports nothing until its objects come in, so a card held back
         # half a second never came at all and the window just sat there.
-        own = path.lower().endswith((".byrd", ".serp"))
+        # STEP too: OpenCascade reads it in one go and reports nothing.
+        quiet = path.lower().endswith((".byrd", ".serp", ".step", ".stp"))
         dlg = ProgressCard(self, f"Opening {os.path.basename(path)}",
-                           delay=0.0 if own else 0.5)
+                           delay=0.0 if quiet else 0.5)
 
         def report(fraction, message):
             dlg.setLabelText(message)

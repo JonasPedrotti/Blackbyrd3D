@@ -39,18 +39,60 @@ def test_the_instance_stays_and_insert_places_the_base_point(env):
     proc.provide_text("5,5,0")
     proc.provide_form({"name": "Crate"})
 
-    inst = [o for o in scene.all() if o.block_id]
-    assert len(inst) == 1 and len(scene.all()) == 1
-    mn, _ = g.bbox(inst[0].shape)
-    assert mn[0] == pytest.approx(5, abs=1e-6) and mn[1] == pytest.approx(5, abs=1e-6)
-    assert sel.ids == [inst[0].id]
+    # the picked objects are the instance, named as they were, one group
+    assert [o.name for o in scene.all()] == ["A", "B"]
+    assert all(o.block_id for o in scene.all())
+    assert len({o.group_id for o in scene.all()}) == 1
+    assert a.bbox()[0][0] == pytest.approx(5, abs=1e-6)
+    assert sorted(sel.ids) == sorted([a.id, b.id])
 
     proc.run("insert")
     proc.provide_text("Crate")
     proc.provide_text("100,0,0")
-    placed = [o for o in scene.all() if o.block_id][-1]
-    mn, _ = g.bbox(placed.shape)
-    assert mn[0] == pytest.approx(100, abs=1e-6) and mn[1] == pytest.approx(0, abs=1e-6)
+    placed = sel.objects()
+    assert sorted(o.name for o in placed) == ["A", "B"]
+    assert min(o.bbox()[0][0] for o in placed) == pytest.approx(100, abs=1e-6)
+    assert min(o.bbox()[0][1] for o in placed) == pytest.approx(0, abs=1e-6)
+
+
+def test_the_block_keeps_the_name_it_was_given(env):
+    scene, sel, _hist, _ctx, proc = env
+    a = scene.add(g.make_box((0, 0, 0), 1, 1, 1), name="A")
+    b = scene.add(g.make_box((2, 0, 0), 1, 1, 1), name="B")
+    _start(proc, a, b)
+    proc.provide_text("0,0,0")
+    proc.provide_form({"name": "Crate"})
+    assert [bd["name"] for bd in scene.block_defs.values()] == ["Crate"]
+    assert not any(o.name.endswith("01") for o in scene.all())
+
+
+def test_the_members_keep_their_meshes(env):
+    """Nothing is meshed again: the definition is handed what was drawn."""
+    scene, _sel, _hist, _ctx, proc = env
+    a = scene.add(g.make_box((5, 5, 0), 1, 1, 1), name="A")
+    drawn = a.mesh
+    _start(proc, a)
+    proc.provide_text("5,5,0")
+    proc.provide_form({"name": "Crate"})
+    obj = scene.get(a.id)
+    assert obj.block_member == 0
+    assert obj.mesh is drawn
+    base = scene.block_defs[obj.block_id]["shapes"][0]
+    assert scene.block_meshes.get(base) is not None
+    assert g.bbox(base)[0][0] == pytest.approx(0, abs=1e-6)
+
+
+def test_explodeblock_opens_a_block(env):
+    scene, _sel, _hist, _ctx, proc = env
+    a = scene.add(g.make_box((0, 0, 0), 1, 1, 1), name="A")
+    b = scene.add(g.make_box((2, 0, 0), 1, 1, 1), name="B")
+    _start(proc, a, b)
+    proc.provide_text("0,0,0")
+    proc.provide_form({"name": "Crate"})
+    proc.run("explodeblock")
+    proc.click_object(a.id)
+    proc.finish_selection()
+    assert not any(o.group_id for o in scene.all())
 
 
 def test_an_empty_name_takes_the_default(env):

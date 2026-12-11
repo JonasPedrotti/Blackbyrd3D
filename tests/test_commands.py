@@ -542,17 +542,17 @@ def test_group_lock_block(env):
     proc.finish_selection()
     proc.provide_text("0,0,0")
     proc.provide_text("Crate")
+    from blackbyrd3d.commands.organize import _instances
     assert len(scene.block_defs) == 1
-    instances = [o for o in scene.all() if o.block_id]
-    assert len(instances) == 1
+    assert list(_instances(scene.all()).values()) == [1]
 
     proc.run("insert")
     proc.provide_text("Crate")
     proc.provide_text("10,0,0")
-    instances = [o for o in scene.all() if o.block_id]
-    assert len(instances) == 2
-    mn, _ = g.bbox(instances[-1].shape)
-    assert mn[0] == pytest.approx(10, abs=1e-6)
+    assert list(_instances(scene.all()).values()) == [2]
+    placed = sel.objects()
+    assert len(placed) == 2
+    assert min(o.bbox()[0][0] for o in placed) == pytest.approx(10, abs=1e-6)
 
 
 def test_block_persistence(env, tmp_path):

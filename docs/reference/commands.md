@@ -229,13 +229,14 @@ Commands that need a file open a filtered chooser by default. Append
 | Command | Does |
 |---|---|
 | `audit` | Check every object's geometry for validity. |
-| `block` | Turn a selection into a block definition and one instance in its place: pick the objects, then the base point, then name it. The base point is where 'insert' later puts its point. |
+| `block` | Turn a selection into a block definition: pick the objects, then the base point, then name it. The objects stay where they are as its first instance, grouped; 'explodeblock' opens it again. The base point is where 'insert' later puts its point. |
 | `blocklist` (`blockmanager`) | List the block definitions with their instance counts. |
 | `breptomesh` (`meshify`) | Convert BREP objects into lightweight native meshes. |
 | `bringforward` (`bringforwards`) | Nudge the selected objects one step towards the front. |
 | `bringtofront` (`bf`) | Draw the selected objects on top of overlapping ones. |
 | `changelayer` (`tolayer`) | Move objects to a layer by name (created if missing). |
 | `count` | Count objects: totals by block, kind and layer (for takeoffs). |
+| `explodeblock` | Open the selected blocks one level: their own parts become loose objects, their sub-assemblies blocks of their own. Groups that are not blocks are left as they are. |
 | `getusertext` | Report the user text on the selected objects, as Rhino's GetUserText does: one key's value, or with Enter every key. |
 | `group` | Group objects so clicking one selects them all. |
 | `insert` | Insert an instance of a block definition at a point. |
@@ -251,7 +252,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `sendbackward` (`sendbackwards`) | Nudge the selected objects one step towards the back. |
 | `sendtoback` (`sb`) | Draw the selected objects behind overlapping ones. |
 | `setusertext` (`setattributeusertext`) | Set a key of user text on the selected objects, as Rhino's SetUserText does. |
-| `ungroup` | Take the outermost group off the selected objects. |
+| `ungroup` | Take the outermost group off the selected objects. Blocks open only when nothing but blocks is selected: picked beside other objects they stay closed, so a block is never exploded by accident. |
 | `unlockall` (`unlock`) | Unlock every locked object, and every locked item on every sheet, whichever space it is run from. A detail's view lock is not one of them: that is `detaillock`'s. |
 | `unlockselected` | Unlock the locked objects you pick and leave the rest locked. |
 | `what` | Report details of the selected objects. |

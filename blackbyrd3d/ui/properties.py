@@ -39,6 +39,7 @@ from ..core.layout import (DETAIL_VIEWS, PAPER_SIZES, SECTION_FILLS,
                            scale_presets, section_fills_of, sheet_label)
 from ..core.dimension import DimensionShape
 from ..core.level import LevelShape
+from ..core.scene import outer_group
 from ..core.text import TextShape
 from ..core.linetype import LINETYPES
 from ..utils.units import (TO_MM, format_paper_length, format_paper_size,
@@ -2151,10 +2152,31 @@ class PropertiesPanel(QWidget):
                     else "Dimension" if isinstance(obj.shape, DimensionShape)
                     else "Level" if isinstance(obj.shape, LevelShape)
                     else kind_label(obj.kind, obj.shape))
+            if self._block_name(objs):
+                return said("Block", obj.name, f"{kind} {where}")
             return said("Object", obj.name, f"{kind} {where}")
         kinds = [kind_label(o.kind, o.shape) for o in objs]
-        return said("Objects", f"{n} objects selected",
-                    f"{_kinds_text(kinds)} {where}", f"{n} objects")
+        detail = f"{_kinds_text(kinds)} {where}"
+        if self._whole_group(objs):
+            block = self._block_name(objs)
+            if block:
+                return said("Block", block, f"{n} objects · {detail}")
+            return said("Group", f"{n} objects", detail)
+        return said("Objects", f"{n} objects selected", detail,
+                    f"{n} objects")
+
+    def _whole_group(self, objs) -> bool:
+        """Whether `objs` are one group, all of it and nothing more."""
+        outer = {outer_group(o.group_id) for o in objs}
+        if len(outer) != 1 or None in outer:
+            return False
+        group = next(iter(outer))
+        return len(objs) == sum(1 for o in self.scene.all()
+                                if outer_group(o.group_id) == group)
+
+    def _block_name(self, objs) -> str | None:
+        bid = self.scene.placed_block(objs)
+        return self.scene.block_defs[bid]["name"] if bid else None
 
     def _describe_layers(self) -> Subject | None:
         """Counted as what is on the layer, in words the selection tab's

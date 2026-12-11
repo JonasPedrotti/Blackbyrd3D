@@ -359,6 +359,10 @@ def _block_defs_to_json(scene, blobs: dict, keep_meshes: bool) -> dict:
                  "shapes": [base64.b64encode(
                      geometry.shape_to_bytes(s)).decode("ascii")
                      for s in bd["shapes"]]}
+        for key in ("names", "colors"):
+            if bd.get(key):
+                entry[key] = [list(v) if isinstance(v, tuple) else v
+                              for v in bd[key]]
         meshes = {}
         for i, shape in enumerate(bd["shapes"]):
             mesh = scene.block_meshes.get(shape) if keep_meshes else None
@@ -841,6 +845,11 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None):
         shapes = [geometry.shape_from_bytes(base64.b64decode(s))
                   for s in bd["shapes"]]
         scene.block_defs[bid] = {"name": bd["name"], "shapes": shapes}
+        if bd.get("names"):
+            scene.block_defs[bid]["names"] = list(bd["names"])
+        if bd.get("colors"):
+            scene.block_defs[bid]["colors"] = [
+                tuple(c) if c else None for c in bd["colors"]]
         for i, name in (bd.get("meshes") or {}).items():
             if meshes_fit and 0 <= int(i) < len(shapes):
                 try:
