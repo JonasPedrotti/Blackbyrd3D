@@ -235,6 +235,37 @@ def test_open_after_saving_opens_the_file_and_is_remembered(
     assert PrintDialog(window).open_after.isChecked()
 
 
+def test_a_dxf_with_a_picture_beside_it_opens_the_dxf(
+        window, tmp_path, monkeypatch):
+    """A shaded detail goes out as a PNG beside the DXF; the DXF is still
+    the one file saved, so it is the file that opens, not the folder."""
+    from PySide6.QtGui import QImage
+
+    from blackbyrd3d.core.layout import DetailView
+    from blackbyrd3d.ui import print_dialog
+    lay = window.scene.layouts[0]
+    lay.details.append(DetailView(display_mode="shaded"))
+
+    def picture(_detail, px_w, px_h):
+        img = QImage(px_w, px_h, QImage.Format.Format_RGB32)
+        img.fill(0xFFFFFF)
+        return img
+    monkeypatch.setattr(window.viewport, "render_detail_image", picture)
+    opened = []
+    monkeypatch.setattr(print_dialog.QDesktopServices, "openUrl",
+                        lambda url: opened.append(url.toLocalFile()))
+    path = str(tmp_path / "cover.dxf")
+    monkeypatch.setattr(print_dialog.QFileDialog, "getSaveFileName",
+                        lambda *a, **k: (path, ""))
+    dialog = PrintDialog(window, _ids(window, "Cover"))
+    dialog.format.setCurrentText("DXF")
+    dialog.open_after.setChecked(True)
+    dialog._go()
+    assert len(dialog.written) == 2
+    assert [os.path.normcase(os.path.abspath(p)) for p in opened] == [
+        os.path.normcase(path)]
+
+
 @pytest.mark.parametrize("kind", ["PNG", "JPG"])
 def test_a_sheet_saves_as_an_image_at_its_paper_size(window, tmp_path, kind):
     from PySide6.QtGui import QImage

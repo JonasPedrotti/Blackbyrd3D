@@ -1566,9 +1566,10 @@ def cmd_exportdxf(ctx):
         path += ".dxf"
     if lay is not None:
         from ..fileio.dxf import export_layout_dxf
-        export_layout_dxf(_window(ctx), lay, path)
+        images = export_layout_dxf(_window(ctx), lay, path)[1:]
+        beside = f", {len(images)} image(s) beside it" if images else ""
         ctx.echo(f"Exported sheet '{lay.name}' to {path} (paper mm; "
-                 "VISIBLE/HIDDEN/ANNOT layers).")
+                 f"VISIBLE/HIDDEN/ANNOT/SHEET layers{beside}).")
     else:
         from .. import fileio
         fileio.export_file(ctx.scene, path)
