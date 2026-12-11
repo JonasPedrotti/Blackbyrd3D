@@ -106,6 +106,68 @@ def test_mixed_kinds_on_several_layers_are_counted():
                                         "2 solids, 1 curve on 2 layers")
 
 
+def test_a_whole_group_says_group():
+    scene, selection, props, _l, _g = _setup()
+    a = scene.add(g.make_box((0, 0, 0), 1, 1, 1))
+    b = scene.add(g.make_box((3, 0, 0), 1, 1, 1))
+    for o in (a, b):
+        o.group_id = "g1"
+
+    selection.set([a.id, b.id])
+
+    assert _head(props.object_head) == ("Group", "2 objects",
+                                        "Solids on Default")
+
+
+def test_part_of_a_group_is_only_objects():
+    scene, selection, props, _l, _g = _setup()
+    a = scene.add(g.make_box((0, 0, 0), 1, 1, 1))
+    b = scene.add(g.make_box((3, 0, 0), 1, 1, 1))
+    c = scene.add(g.make_box((6, 0, 0), 1, 1, 1))
+    for o in (a, b, c):
+        o.group_id = "g1"
+
+    selection.set([a.id, b.id])
+
+    assert _head(props.object_head)[0] == "Objects"
+
+
+def test_a_placed_block_says_block_and_its_name():
+    """A STEP assembly: its own parts at the top, a sub-assembly grouped
+    inside it, which is a block of its own."""
+    from blackbyrd3d.core.scene import GROUP_SEP
+    scene, selection, props, _l, _g = _setup()
+    scene.block_defs.update({"top": {"name": "Valve.asm", "shapes": []},
+                             "sub": {"name": "Flange.asm", "shapes": []}})
+    body = scene.add(g.make_box((0, 0, 0), 1, 1, 1))
+    body.group_id, body.block_id = "v", "top"
+    parts = [scene.add(g.make_box((3 * i, 0, 0), 1, 1, 1)) for i in (1, 2)]
+    for o in parts:
+        o.group_id, o.block_id = "v" + GROUP_SEP + "f", "sub"
+
+    selection.set([body.id, *(o.id for o in parts)])
+    assert _head(props.object_head) == ("Block", "Valve.asm",
+                                        "3 objects · Solids on Default")
+
+    for o in (body, *parts):
+        o.group_id = o.group_id.split(GROUP_SEP, 1)[1] if o is not body \
+            else None
+    selection.set([o.id for o in parts])
+    assert _head(props.object_head)[:2] == ("Block", "Flange.asm")
+
+
+def test_one_block_instance_says_block():
+    scene, selection, props, _l, _g = _setup()
+    scene.block_defs["b"] = {"name": "Chair", "shapes": []}
+    chair = scene.add(g.make_box((0, 0, 0), 1, 1, 1), name="Chair 01")
+    chair.block_id = "b"
+
+    selection.set([chair.id])
+
+    assert _head(props.object_head) == ("Block", "Chair 01",
+                                        "Solid on Default")
+
+
 def test_many_kinds_are_summed_up_after_three():
     from blackbyrd3d.ui import properties
 

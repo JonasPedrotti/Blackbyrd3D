@@ -9,7 +9,7 @@ import time
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
-    QHBoxLayout, QLabel, QPushButton, QSizePolicy, QWidget,
+    QApplication, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QWidget,
 )
 
 from .card_dialog import STYLE, CardDialog
@@ -154,3 +154,9 @@ class ProgressCard(CardDialog):
         if not self.isVisible() and \
                 time.monotonic() - self._started >= self._delay:
             self.show()
+            # Painted whole before the job goes on: the work that follows
+            # may hold the thread, and a card shown but never painted in
+            # full kept its see-through margin black for good, as later
+            # updates repaint only the label and the bar.
+            QApplication.processEvents()
+            self.repaint()

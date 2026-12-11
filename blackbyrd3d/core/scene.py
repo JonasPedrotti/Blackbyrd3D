@@ -403,6 +403,23 @@ class Scene:
         self.notify("objects")
         return obj
 
+    def placed_block(self, objs) -> str | None:
+        """The block id `objs` are one placed instance of, said by the
+        pieces directly in their outermost group: a group holding blocks
+        is not one, and a sub-assembly inside a block is a group of its
+        own block. None when they are no block."""
+        if not objs:
+            return None
+        depths = [len(group_chain(o.group_id)) for o in objs]
+        top = min(depths)
+        if top > 1:
+            return None
+        ids = {o.block_id for o, d in zip(objs, depths) if d == top}
+        if len(ids) != 1:
+            return None
+        bid = next(iter(ids))
+        return bid if bid in self.block_defs else None
+
     def instance_base(self, obj, shape=None):
         """(definition shape, placement matrix) when `obj` is a block
         instance sharing its definition's geometry, else None."""

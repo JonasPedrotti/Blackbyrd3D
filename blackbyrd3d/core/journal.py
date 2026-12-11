@@ -118,6 +118,18 @@ def fingerprint_size(shape, kind: str) -> float:
     return props.Mass()
 
 
+def _shared_key(obj):
+    """What an object's size depends on when it places a block's shared
+    geometry, else None."""
+    from . import blocks
+    if obj.block_member is None or not blocks.shareable(obj.shape):
+        return None
+    trsf = obj.shape.Location().Transformation()
+    if not blocks.keeps_sharing(trsf):
+        return None
+    return (blocks._identity(obj.shape), obj.kind)
+
+
 def file_stamp(path: str) -> dict:
     """Size and time of a file, to tell later whether it is still the
     file a line of the journal speaks of."""
@@ -396,6 +408,9 @@ class SessionJournal:
         self.flush()
         objs = []
         sizes = {}
+        # a block placed many times is measured once: turning and moving
+        # leave a volume and a length as they were
+        by_geometry = {}
         for o in self.scene.all():
             if not o.shape_ready:
                 # Measuring it would convert it: on a file whose hidden
@@ -407,10 +422,15 @@ class SessionJournal:
             if known is not None and known[0] is o.shape and known[1] == o.kind:
                 size = known[2]
             else:
-                try:
-                    size = fingerprint_size(o.shape, o.kind)
-                except Exception:                          # noqa: BLE001
-                    size = 0.0
+                shared = _shared_key(o)
+                size = by_geometry.get(shared) if shared else None
+                if size is None:
+                    try:
+                        size = fingerprint_size(o.shape, o.kind)
+                    except Exception:                      # noqa: BLE001
+                        size = 0.0
+                    if shared:
+                        by_geometry[shared] = size
             sizes[o.id] = (o.shape, o.kind, size)
             try:
                 mn, mx = o.bbox()

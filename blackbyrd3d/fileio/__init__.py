@@ -221,7 +221,18 @@ def _import_file(scene, path: str, ext: str, report, replace: bool = False,
         native.load_scene(scene, path, progress=report)
         return len(scene.all())
     if ext in (".step", ".stp"):
-        shapes = step.import_step(path, scene.units, notes)
+        from . import step_process
+        reading = report.part(0.0, 0.95)
+        if step_process.wanted(path):
+            kind, got = step_process.read(path, scene.units, notes, reading)
+            items, shapes = (got, None) if kind == "items" else (None, got)
+        else:
+            items = step.import_step_items(path, scene.units, notes, reading)
+            shapes = None
+        if items is not None:
+            return _add_items(scene, items, report.part(0.95, 1.0))
+        if shapes is None:
+            shapes = step.import_step(path, scene.units, notes, reading)
         base = os.path.splitext(os.path.basename(path))[0]
         for i, shape in enumerate(shapes, 1):
             name = base if len(shapes) == 1 else f"{base} {i:02d}"
@@ -381,7 +392,9 @@ def _add_items(scene, items: list, adding, layer_map=None,
         if block:
             scene.block_defs.setdefault(
                 block["id"], {"name": block["name"],
-                              "shapes": block["shapes"]})
+                              "shapes": block["shapes"],
+                              **{k: block[k] for k in ("names", "colors")
+                                 if block.get(k)}})
             added.block_id = block["id"]
             added.block_member = block.get("member")
         adding.tick(done / count, f"Adding object {done} of {count}")
@@ -640,8 +653,10 @@ def _export_shapes(scene, path, ext, objs, only_ids, thumbnail, stl_quality,
         return items if progress is None else _Reporting(items, progress)
 
     if ext in (".step", ".stp"):
-        n = step.export_step(counted([o.shape for o in objs]), path,
-                             scene.units)
+        n = step.export_step_tree(scene, objs, path)
+        if n is None:
+            n = step.export_step(counted([o.shape for o in objs]), path,
+                                 scene.units)
         return (f"{n} mesh object(s) left out: STEP cannot carry them"
                 if n else None)
     if ext == ".obj":

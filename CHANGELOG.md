@@ -21,6 +21,12 @@
 - **Opening shows the saved view at once.** No glimpse of the origin and
   no half drawn model: the loading card stays until the view is complete,
   and undoview no longer leads back to the origin.
+- **STEP assemblies as blocks.** Assemblies and sub-assemblies arrive as
+  nested blocks with their names and colours, and STEP export writes them
+  back as an assembly; big files read without the window freezing.
+- **Blocks and ungroup.** Properties says Block or Group; ungroup explodes
+  blocks only when nothing else is picked, explodeblock explodes just
+  blocks, and block is quick and keeps the name as typed.
 
 ## 0.15.0
 

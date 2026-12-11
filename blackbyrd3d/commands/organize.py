@@ -2,8 +2,13 @@
 
 import uuid
 
+import numpy as np
+from OCP.gp import gp_Trsf, gp_Vec
+
+from ..core import blocks
 from ..core import geometry as g
-from ..core.scene import grouped_in, ungrouped_once
+from ..core.scene import (group_chain, grouped_in, outer_group,
+                          ungrouped_once)
 from .base import (FormField, FormReq, NumberReq, OptionReq, PointReq,
                    SelectReq, TextReq, command)
 
@@ -26,16 +31,73 @@ def cmd_group(ctx):
 
 @command("ungroup")
 def cmd_ungroup(ctx):
-    """Take the outermost group off the selected objects."""
+    """Take the outermost group off the selected objects. Blocks open only
+    when nothing but blocks is selected: picked beside other objects they
+    stay closed, so a block is never exploded by accident."""
     objs = yield SelectReq("Select grouped objects to ungroup")
-    grouped = [o for o in objs if o.group_id]
+    parts = _by_outer_group(ctx.scene, objs)
+    placed = {gid for gid in parts if ctx.scene.placed_block(parts[gid])}
+    if placed and placed == set(parts):
+        opened = _explode(ctx, objs, placed)
+        ctx.echo(f"Exploded {len(placed)} block(s), {opened} object(s).")
+        return
+    grouped = [o for gid, members in parts.items()
+               if gid is not None and gid not in placed for o in members]
     # the outermost group ends; any inside it are groups of their own again
     with ctx.scene.batched():
         for o in grouped:
             ctx.scene.update(o.id, group_id=ungrouped_once(o.group_id))
     ctx.select_result(objs)
     ctx.flash(grouped)
-    ctx.echo(f"Ungrouped {len(grouped)} object(s).")
+    left = (f" {len(placed)} block(s) left closed: select only blocks to "
+            "explode them, or use 'explodeblock'." if placed else "")
+    ctx.echo(f"Ungrouped {len(grouped)} object(s).{left}")
+
+
+@command("explodeblock")
+def cmd_explodeblock(ctx):
+    """Open the selected blocks one level: their own parts become loose
+    objects, their sub-assemblies blocks of their own. Groups that are not
+    blocks are left as they are."""
+    objs = yield SelectReq("Select blocks to explode")
+    parts = _by_outer_group(ctx.scene, objs)
+    placed = {gid for gid in parts if ctx.scene.placed_block(parts[gid])}
+    if not placed:
+        ctx.echo("No block selected.")
+        return
+    opened = _explode(ctx, objs, placed)
+    ctx.echo(f"Exploded {len(placed)} block(s), {opened} object(s).")
+
+
+def _by_outer_group(scene, objs) -> dict:
+    """{outermost group: all of the scene's objects in it} for the groups
+    `objs` touch, and None: the picked objects in no group."""
+    wanted = {outer_group(o.group_id) for o in objs}
+    out = {gid: [] for gid in wanted if gid is not None}
+    for o in scene.all():
+        gid = outer_group(o.group_id)
+        if gid in out:
+            out[gid].append(o)
+    loose = [o for o in objs if not o.group_id]
+    if loose:
+        out[None] = loose
+    return out
+
+
+def _explode(ctx, objs, groups: set) -> int:
+    """Take the outermost group off the blocks in `groups`, all of each
+    however much of it was picked; the pieces directly in it leave the
+    block, those in a sub-assembly stay in theirs."""
+    opened = [o for o in ctx.scene.all() if outer_group(o.group_id) in groups]
+    with ctx.scene.batched():
+        for o in opened:
+            fields = {"group_id": ungrouped_once(o.group_id)}
+            if len(group_chain(o.group_id)) == 1:
+                fields.update(block_id=None, block_member=None)
+            ctx.scene.update(o.id, **fields)
+    ctx.select_result(objs)
+    ctx.flash(opened)
+    return len(opened)
 
 
 def _sheet_items(lay):
@@ -180,9 +242,10 @@ def _block_name_form(default: str) -> FormReq:
 
 @command("block")
 def cmd_block(ctx):
-    """Turn a selection into a block definition and one instance in its
-    place: pick the objects, then the base point, then name it. The base
-    point is where 'insert' later puts its point."""
+    """Turn a selection into a block definition: pick the objects, then
+    the base point, then name it. The objects stay where they are as its
+    first instance, grouped; 'explodeblock' opens it again. The base point
+    is where 'insert' later puts its point."""
     objs = yield SelectReq("Select objects for the block", min_count=1,
                            kinds=_BLOCK_KINDS, keep=True)
     base = yield PointReq("Block base point")
@@ -199,21 +262,40 @@ def cmd_block(ctx):
             break
         ctx.echo(f"A block named '{name}' already exists, choose another.")
         default = name
-    shapes = [o.shape for o in objs]
     origin = (-base[0], -base[1], -base[2])
     bid = uuid.uuid4().hex[:8]
-    layer_id = objs[0].layer_id
-    compound = g.make_compound(shapes)
+    gid = uuid.uuid4().hex[:8]
+    shapes = []
     with ctx.scene.batched():
-        defs[bid] = {"name": name,
-                     "shapes": [g.translate(s, origin) for s in shapes]}
-        for o in objs:
-            ctx.scene.remove(o.id)
-        inst = ctx.scene.add(compound, name=f"{name} 01", layer_id=layer_id)
-        ctx.scene.update(inst.id, block_id=bid)
-    ctx.select_result([inst])
+        # The picked objects become the instance, as they stand: the
+        # definition shares their geometry and their meshes, so nothing is
+        # copied or meshed again however big they are.
+        for index, o in enumerate(objs):
+            shape, member = _at_origin(ctx.scene, o, origin)
+            shapes.append(shape)
+            ctx.scene.update(o.id, block_id=bid,
+                             block_member=index if member else None,
+                             group_id=grouped_in(gid, o.group_id))
+        defs[bid] = {"name": name, "shapes": shapes,
+                     "names": [o.name for o in objs],
+                     "colors": [o.color for o in objs]}
+    ctx.select_result(objs)
     ctx.echo(f"Block '{name}' defined ({len(shapes)} shape(s)). Place more "
              "copies with 'insert'.")
+
+
+def _at_origin(scene, obj, origin):
+    """(obj's shape moved by `origin`, whether it shares obj's geometry).
+    A shared one takes obj's mesh along, moved the same way."""
+    shape = obj.shape
+    if not blocks.shareable(shape):
+        return g.translate(shape, origin), False
+    trsf = gp_Trsf()
+    trsf.SetTranslation(gp_Vec(*origin))
+    moved = blocks.moved(shape, trsf)
+    if obj.mesh_ready:
+        scene.block_meshes.put(moved, obj.mesh.shifted(origin))
+    return moved, True
 
 
 @command("insert")
@@ -230,24 +312,46 @@ def cmd_insert(ctx):
     point = yield PointReq("Insertion point")
     bid, bd = next((k, v) for k, v in defs.items()
                    if v["name"] == choice)
-    compound = g.make_compound(bd["shapes"])
-    placed = g.translate(compound, point)
-    count = _instances(ctx.scene.all()).get(bid, 0) + 1
-    inst = ctx.scene.add(placed, name=f"{choice} {count:02d}")
-    ctx.scene.update(inst.id, block_id=bid)
+    gid = uuid.uuid4().hex[:8]
+    matrix = np.eye(4)
+    matrix[:3, 3] = point
+    names = bd.get("names") or []
+    colors = bd.get("colors") or []
+    placed = []
+    with ctx.scene.batched():
+        for index, base in enumerate(bd["shapes"]):
+            shape = blocks.place(base, matrix)
+            member = index if shape is not None else None
+            if shape is None:
+                shape = g.translate(base, point)
+            # each piece named and coloured as it was in the definition
+            name = names[index] if index < len(names) else choice
+            inst = ctx.scene.add(shape, name=name or choice)
+            ctx.scene.update(
+                inst.id, block_id=bid, block_member=member, group_id=gid,
+                color=colors[index] if index < len(colors) else None)
+            placed.append(inst)
+    ctx.select_result(placed)
     ctx.echo(f"Inserted '{choice}' at {point}.")
 
 
 def _instances(objs) -> dict:
     """{block id: how many instances} among `objs`.
 
-    An instance brought in from Rhino is one object a member, held
-    together as a group, so it is the group that is counted once."""
-    seen = {}
+    An instance is one object a member, held together as a group, so it
+    is the group that is counted once: the shallowest one its block's
+    members share, as a member may sit in groups of its own inside it."""
+    chains = {}
     for o in objs:
         if o.block_id:
-            seen.setdefault(o.block_id, set()).add(o.group_id or o.id)
-    return {bid: len(keys) for bid, keys in seen.items()}
+            chains.setdefault(o.block_id, []).append(
+                (group_chain(o.group_id), o.id))
+    out = {}
+    for bid, found in chains.items():
+        depth = min(len(chain) for chain, _id in found)
+        out[bid] = len({tuple(chain[:depth]) if depth else oid
+                        for chain, oid in found})
+    return out
 
 
 @command("blocklist", aliases=("blockmanager",), mutates=False)
