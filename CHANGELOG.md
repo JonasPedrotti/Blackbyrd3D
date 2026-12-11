@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.0
 
 - **Byrdie's tips, reordered.** F1 to F9 shown as keys (with a cube to try
   the display modes on), plus tips for the view strip, the units and where
