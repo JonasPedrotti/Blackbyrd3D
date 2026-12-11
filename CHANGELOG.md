@@ -27,6 +27,9 @@
 - **Blocks and ungroup.** Properties says Block or Group; ungroup explodes
   blocks only when nothing else is picked, explodeblock explodes just
   blocks, and block is quick and keeps the name as typed.
+- **Rotate in the view plane, on Ctrl+D.** Reference points snapped off
+  the plane count by their projection, shown with a drop line, a circle,
+  the swept arc and the angle by the cursor, as in Rhino.
 
 ## 0.15.0
 

@@ -2365,6 +2365,19 @@ class MainWindow(QMainWindow):
         for at, text in req.marks or ():
             markers.append(at)
             labels.append(text)
+        if req.dots_fn is not None and cursor is not None:
+            try:
+                dots = list(req.dots_fn(cursor) or ())
+            except Exception:                              # noqa: BLE001
+                dots = []
+            markers += [tuple(d) for d in dots]
+            labels += [""] * len(dots)
+        readout = None
+        if req.readout_fn is not None and cursor is not None:
+            try:
+                readout = req.readout_fn(cursor)
+            except Exception:                              # noqa: BLE001
+                readout = None
         # in every pane, for the same reason the picked points already are:
         # world points with a line between them, and each pane knows how to
         # look at those from where it stands. Named on the primary alone, the
@@ -2372,7 +2385,8 @@ class MainWindow(QMainWindow):
         reading = source if source in self.all_viewports() else self._active_vp
         for vp in self.all_viewports():
             vp.set_readout_visible(vp is reading)
-            vp.set_preview(segs if len(segs) else None, markers, labels)
+            vp.set_preview(segs if len(segs) else None, markers, labels,
+                           readout=readout)
             if sides is not None:
                 vp.set_frame_readout(
                     sides(cursor) if cursor is not None else None, cursor)
