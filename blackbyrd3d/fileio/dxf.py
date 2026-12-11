@@ -20,7 +20,6 @@ from ..core import geometry, linetype
 from ..core.layers import PATH_SEPARATOR
 from ..core.dimension import (AngularDimensionShape, DimensionShape,
                               RadialDimensionShape)
-from ..core.layout import measured_text
 from ..core.tessellate import tessellate
 
 
@@ -1164,8 +1163,94 @@ def _dxf_pattern(entity) -> tuple:
     return name, turn, scale * pattern.row_spacing, definition, at
 
 
-def export_layout_dxf(window, layout, path: str):
-    """The composed sheet as 2D DXF at paper-mm coordinates."""
+def _clip_polyline(pts, x0, y0, x1, y1) -> list:
+    """The pieces of polyline `pts` inside the box, as point lists."""
+    pts = [(float(p[0]), float(p[1])) for p in pts]
+    if all(x0 <= x <= x1 and y0 <= y <= y1 for x, y in pts):
+        return [pts] if len(pts) > 1 else []
+    pieces, run = [], []
+    for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+        # Liang-Barsky
+        dx, dy = bx - ax, by - ay
+        t0, t1 = 0.0, 1.0
+        for p, q in ((-dx, ax - x0), (dx, x1 - ax),
+                     (-dy, ay - y0), (dy, y1 - ay)):
+            if abs(p) < 1e-15:
+                if q < 0:
+                    t0, t1 = 1.0, 0.0
+                    break
+                continue
+            t = q / p
+            if p < 0:
+                t0 = max(t0, t)
+            else:
+                t1 = min(t1, t)
+            if t0 > t1:
+                break
+        if t0 > t1:
+            if len(run) > 1:
+                pieces.append(run)
+            run = []
+            continue
+        a = (ax + dx * t0, ay + dy * t0)
+        b = (ax + dx * t1, ay + dy * t1)
+        if not run or run[-1] != a:
+            if len(run) > 1:
+                pieces.append(run)
+            run = [a]
+        run.append(b)
+        if t1 < 1.0:
+            if len(run) > 1:
+                pieces.append(run)
+            run = []
+    if len(run) > 1:
+        pieces.append(run)
+    return pieces
+
+
+def _detail_image(window, detail, path: str, msp, doc):
+    """A shaded or perspective detail as a PNG beside the DXF, placed as
+    an IMAGE over the detail's frame, as the PDF prints it."""
+    px_w = max(int(detail.w * 12), 64)      # ~300 dpi
+    px_h = max(int(detail.h * 12), 64)
+    img = window.viewport.render_detail_image(detail, px_w, px_h)
+    if img is None:
+        return None
+    stem = os.path.splitext(path)[0]
+    file = f"{stem}_{detail.id[:8]}.png"
+    if not img.save(file, "PNG"):
+        return None
+    image_def = doc.add_image_def(filename=os.path.basename(file),
+                                  size_in_pixel=(px_w, px_h))
+    msp.add_image(image_def, insert=(detail.x, detail.y),
+                  size_in_units=(detail.w, detail.h),
+                  dxfattribs={"layer": "IMAGE"})
+    return file
+
+
+def _add_box(msp, x, y, w, h, attribs):
+    msp.add_lwpolyline([(x, y), (x + w, y), (x + w, y + h), (x, y + h)],
+                       close=True, dxfattribs=dict(attribs))
+
+
+def _add_sheet_text(msp, x, y, em, text, attribs, centred=False):
+    """Sheet text given as the font's em, as the print letters it, written
+    at the height of its capitals, which is what DXF calls its height."""
+    from ezdxf.enums import TextEntityAlignment
+    from ..core.text import cap_height_ratio
+    if text:
+        msp.add_text(text, height=em * cap_height_ratio(),
+                     dxfattribs=dict(attribs)).set_placement(
+            (x, y), align=(TextEntityAlignment.BOTTOM_CENTER if centred
+                           else TextEntityAlignment.LEFT))
+
+
+def export_layout_dxf(window, layout, path: str) -> list:
+    """The composed sheet as 2D DXF at paper-mm coordinates. Returns the
+    files written: the DXF, then a PNG for each shaded or perspective
+    detail it places as an image."""
+    from ..ui import annot_paint
+
     doc = ezdxf.new("R2010", units=ezdxf_units.MM)
     msp = doc.modelspace()
     doc.layers.add("VISIBLE")
@@ -1178,40 +1263,54 @@ def export_layout_dxf(window, layout, path: str):
     # paper geometry on its own layer, so a border can be turned off without
     # losing the drawing it frames
     doc.layers.add("PAPER")
+    doc.layers.add("SHEET")
+    doc.layers.add("IMAGE")
+    written = [path]
+
+    _add_box(msp, 0.0, 0.0, layout.paper_w, layout.paper_h,
+             {"layer": "SHEET"})
 
     lv = window.viewport.layout_view
     for detail in layout.details:
-        if detail.display_mode in ("shaded", "ghosted", "plaster", "plastercolor"):
-            continue
-        data = lv._detail_hlr(detail)
-        cx = detail.x + detail.w / 2
-        cy = detail.y + detail.h / 2
-        s = 1.0 / detail.scale_denom
+        x0, y0 = detail.x, detail.y
+        x1, y1 = detail.x + detail.w, detail.y + detail.h
+        if detail.display_mode in ("shaded", "ghosted", "plaster",
+                                   "plastercolor"):
+            file = _detail_image(window, detail, path, msp, doc)
+            if file:
+                written.append(file)
+        else:
+            data = lv._detail_hlr(detail)
+            cx = detail.x + detail.w / 2
+            cy = detail.y + detail.h / 2
+            s = 1.0 / detail.scale_denom
 
-        def to_paper(poly):
-            return [(cx + p[0] * s, cy + p[1] * s) for p in poly[:, :2]]
+            def add(poly, attribs):
+                paper = [(cx + p[0] * s, cy + p[1] * s) for p in poly]
+                for piece in _clip_polyline(paper, x0, y0, x1, y1):
+                    msp.add_lwpolyline(piece, dxfattribs=dict(attribs))
 
-        # Visible edges plot at their layer's print width. DXF lineweight is in
-        # 1/100mm; a layer left at the device default sets none, so the plot
-        # stays the way it has always drawn (by-layer default).
-        groups = data.get("visible_groups")
-        if groups is None:
-            groups = [(0.0, "Continuous", data["visible"])]
-        for width_mm, _name, polys in groups:
-            attribs = {"layer": "VISIBLE"}
-            if width_mm > 0:
-                attribs["lineweight"] = round(width_mm * 100)
-            for poly in polys:
-                msp.add_lwpolyline(to_paper(poly), dxfattribs=dict(attribs))
-        if detail.display_mode == "hidden":
-            for poly in data["hidden"]:
-                msp.add_lwpolyline(to_paper(poly),
-                                   dxfattribs={"layer": "HIDDEN"})
-        msp.add_lwpolyline(
-            [(detail.x, detail.y), (detail.x + detail.w, detail.y),
-             (detail.x + detail.w, detail.y + detail.h),
-             (detail.x, detail.y + detail.h)],
-            close=True, dxfattribs={"layer": "ANNOT"})
+            # Visible edges plot at their layer's print width. DXF
+            # lineweight is in 1/100mm; a layer left at the device default
+            # sets none, so the plot stays the way it has always drawn.
+            groups = data.get("visible_groups")
+            if groups is None:
+                groups = [(0.0, "Continuous", data["visible"])]
+            for width_mm, _name, polys in groups:
+                attribs = {"layer": "VISIBLE"}
+                if width_mm > 0:
+                    attribs["lineweight"] = round(width_mm * 100)
+                for poly in polys:
+                    add(poly, attribs)
+            if detail.display_mode == "hidden":
+                for poly in data["hidden"]:
+                    add(poly, {"layer": "HIDDEN"})
+        if detail.show_border:
+            _add_box(msp, x0, y0, detail.w, detail.h, {"layer": "ANNOT"})
+        if detail.show_label:
+            _add_sheet_text(msp, x0 + 1.5, y0 + 1.5, 2.6,
+                            detail.scale_text(window.scene.units),
+                            {"layer": "ANNOT"})
 
     # geometry drawn on the paper itself: already in paper millimetres, which
     # is what a 2D DXF wants, so it goes out as it is
@@ -1229,21 +1328,60 @@ def export_layout_dxf(window, layout, path: str):
     for note in layout.notes:
         msp.add_text(note.text, height=note.height, dxfattribs={
             "layer": "ANNOT"}).set_placement((note.x, note.y))
-    for dim in layout.dims:
-        a = np.array([dim.x1, dim.y1])
-        b = np.array([dim.x2, dim.y2])
-        d = b - a
-        length = np.linalg.norm(d)
-        if length < 1e-9:
-            continue
-        d = d / length
-        nvec = np.array([-d[1], d[0]])
-        ao, bo = a + nvec * dim.offset, b + nvec * dim.offset
-        for p, q in ((a, ao), (b, bo), (ao, bo)):
+    from ..core.layout import font_size, resolve_associative
+    scene = window.scene
+    resolve_associative(layout)
+
+    def add_parts(parts):
+        if parts is None:
+            return
+        segs, texts = parts
+        for p, q in segs:
             msp.add_line((p[0], p[1]), (q[0], q[1]),
                          dxfattribs={"layer": "ANNOT"})
-        text = dim.text or measured_text(dim, length, window.scene)
-        mid = (a + b) / 2 + nvec * (dim.offset + 2)
-        msp.add_text(text, height=3.2, dxfattribs={
-            "layer": "ANNOT"}).set_placement((mid[0], mid[1]))
+        for tx, ty, height, text in texts:
+            _add_sheet_text(msp, tx, ty, font_size(height, scene), text,
+                            {"layer": "ANNOT"})
+
+    for leader in layout.leaders:
+        add_parts(annot_paint.leader_parts(leader))
+    for dim in layout.dims:
+        parts = annot_paint.lin_dim_parts(dim, scene)
+        if parts is None:
+            continue
+        segs, (mx, my, height, text) = parts
+        add_parts((segs, []))
+        _add_sheet_text(msp, mx, my, font_size(height, scene), text,
+                        {"layer": "ANNOT"}, centred=True)
+    for dim in layout.rdims:
+        add_parts(annot_paint.radial_dim_parts(dim, scene))
+    for dim in layout.adims:
+        add_parts(annot_paint.angular_dim_parts(dim))
+
+    index = next((i + 1 for i, l in enumerate(scene.layouts)
+                  if l.id == layout.id), 1)
+    for parts in (annot_paint.title_block_parts(
+                      layout, index, max(len(scene.layouts), 1), scene),
+                  annot_paint.revision_table_parts(layout)):
+        if parts is None:
+            continue
+        (bx, by, bw, bh), rules, texts = parts
+        _add_box(msp, bx, by, bw, bh, {"layer": "SHEET"})
+        for a, b in rules:
+            msp.add_line(a, b, dxfattribs={"layer": "SHEET"})
+        for tx, ty, em, text in texts:
+            _add_sheet_text(msp, tx, ty, em, text, {"layer": "SHEET"})
+    for bar in getattr(layout, "scale_bars", []):
+        segments, texts = annot_paint.scale_bar_parts(bar[0], bar[1],
+                                                      bar[2], scene)
+        for sx, sy, sw, sh, filled in segments:
+            _add_box(msp, sx, sy, sw, sh, {"layer": "ANNOT"})
+            if filled:
+                hatch = msp.add_hatch(dxfattribs={"layer": "ANNOT"})
+                hatch.paths.add_polyline_path(
+                    [(sx, sy), (sx + sw, sy), (sx + sw, sy + sh),
+                     (sx, sy + sh)], is_closed=True)
+        for tx, ty, em, text in texts:
+            _add_sheet_text(msp, tx, ty, em, text, {"layer": "ANNOT"})
     doc.saveas(path)
+    return written

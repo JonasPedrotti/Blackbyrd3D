@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Sheets as DXF like the print.** The paper edge, title block, scale
+  labels, leaders and every dimension go out, lines stop at the detail
+  frame, and a shaded or perspective detail is placed as a picture.
+
 ## 0.16.0
 
 - **Byrdie's tips, reordered.** F1 to F9 shown as keys (with a cube to try

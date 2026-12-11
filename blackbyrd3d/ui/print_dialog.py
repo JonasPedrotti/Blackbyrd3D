@@ -243,6 +243,7 @@ class PrintDialog(CardDialog):
             return []
         kind = self.format.currentText()
         files = self.files_for(path, sheets)
+        extras = []
         try:
             if kind == "PDF":
                 from ..fileio.pdf import export_layouts_pdf
@@ -251,15 +252,16 @@ class PrintDialog(CardDialog):
                 for i, (file, (lay,)) in enumerate(files):
                     tell = self._sheet_progress(progress, i, len(files), lay)
                     tell(0.0)
-                    self._export_one(kind, lay, file, tell)
+                    extras += self._export_one(kind, lay, file, tell)
         except Cancelled:
-            for file, _ in files:
+            for file in [f for f, _ in files] + extras:
                 try:
                     os.remove(file)
                 except OSError:
                     pass
             raise
-        self.written = [file for file, _ in files]
+        self.sheet_files = [file for file, _ in files]
+        self.written = self.sheet_files + extras
         return self.written
 
     @staticmethod
@@ -269,7 +271,8 @@ class PrintDialog(CardDialog):
                 raise Cancelled(lay.name)
         return tell
 
-    def _export_one(self, kind, lay, file, tell):
+    def _export_one(self, kind, lay, file, tell) -> list:
+        """Write one sheet. Returns any files written beside it."""
         if kind in ("PNG", "JPG"):
             from ..fileio.pdf import export_layout_image
             export_layout_image(self.window, lay, file, tell)
@@ -278,7 +281,8 @@ class PrintDialog(CardDialog):
             export_layout_svg(self.window, lay, file)
         else:
             from ..fileio.dxf import export_layout_dxf
-            export_layout_dxf(self.window, lay, file)
+            return export_layout_dxf(self.window, lay, file)[1:]
+        return []
 
     def print_pdf(self, path: str) -> int:
         """Write the ticked sheets to one PDF. Returns the pages."""
@@ -365,7 +369,10 @@ class PrintDialog(CardDialog):
             return
         self.remember(files[0])
         n = len(self.chosen())
-        where = files[0] if len(files) == 1 else os.path.dirname(files[0])
+        # the pictures a DXF places sit beside it and are no reason to open
+        # the folder instead of the file
+        sheets = self.sheet_files
+        where = sheets[0] if len(sheets) == 1 else os.path.dirname(sheets[0])
         self._echo(f"Saved {n} sheet{'s' if n != 1 else ''} to {where}.")
         if self.open_after.isChecked():
             QDesktopServices.openUrl(QUrl.fromLocalFile(where))
