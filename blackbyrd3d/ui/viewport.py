@@ -1981,6 +1981,7 @@ class Viewport(QOpenGLWidget):
             Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self._draw_span = None              # (from, to) of the open leg
         self._draw_frame = None             # (sides, corner) when it is a box
+        self._draw_text = None              # the command's own readout text
         self._choice_hover = None           # row the object chooser is on
         self._flashes: dict[str, float] = {}    # object id -> when it lit
         self._chooser = None                # the open chooser, if there is one
@@ -2771,7 +2772,8 @@ class Viewport(QOpenGLWidget):
             return
         snap = self._marked_snap() if self._readout_wanted else None
         snap_name = _snap_name(snap) if snap is not None else None
-        if not length and ghost is None and frame is None and not snap_name:
+        if (not length and ghost is None and frame is None and not snap_name
+                and not (self._draw_text and span)):
             if not self._draw_readout.isHidden():
                 self._draw_readout.setVisible(False)
             return
@@ -2804,12 +2806,14 @@ class Viewport(QOpenGLWidget):
             off = self._snap_off_axis() if snap is not None else None
             anchor = self._readout_anchor(
                 off[0] if off is not None
-                else span[1] if length else snap[0])
+                else span[1] if length or (self._draw_text and span)
+                else snap[0])
             if anchor is None:              # cursor point behind the camera
                 self._draw_readout.setVisible(False)
                 return
             cx, cy = anchor
-            text = self._readout_length(length) if length else ""
+            text = (self._draw_text if self._draw_text
+                    else self._readout_length(length) if length else "")
         if snap_name:
             text = f"{snap_name}\n{text}" if text else snap_name
         self._draw_readout.setText(text)
@@ -6176,9 +6180,12 @@ class Viewport(QOpenGLWidget):
                                      False, anchor=self._frame_anchor)
 
     def set_preview(self, segments: np.ndarray | None,
-                    markers: list | None = None, labels: list | None = None):
+                    markers: list | None = None, labels: list | None = None,
+                    readout: str | None = None):
         """Segments: (K,2,3) rubber-band lines; markers: picked points;
-        labels: text by each marker, "" for none."""
+        labels: text by each marker, "" for none; readout: text written at
+        the end of the last segment in place of its length."""
+        self._draw_text = readout if segments is not None else None
         if segments is None or len(segments) == 0:
             self._preview_data = np.zeros((0, 3))
             self._draw_span = None

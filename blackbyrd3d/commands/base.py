@@ -84,6 +84,11 @@ class PointReq(Req):
     # point -> [[points], ...]: construction lines drawn with the cursor,
     # like the band but of the command's own shape.
     guide_fn: object = None
+    # point -> text the tooltip shows by the cursor instead of a length,
+    # such as the angle turned so far
+    readout_fn: object = None
+    # point -> [points]: dots drawn with the cursor, like the picked ones
+    dots_fn: object = None
     # [(point, label), ...]: points picked earlier, shown with their label
     # whatever the band is doing, as Orient numbers its references.
     marks: list | None = None

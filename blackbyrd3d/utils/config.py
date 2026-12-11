@@ -73,11 +73,12 @@ DEFAULT_SHORTCUTS = {
     "Ctrl+T": "trim",
     "Ctrl+J": "join",
     "Ctrl+W": "zoomwindow",
+    "Ctrl+D": "rotate",
     "Home": "undoview",
     "End": "redoview",
     "Ctrl+Shift+E": "zoomextents",
 }
-SHORTCUT_DEFAULTS_VERSION = 3
+SHORTCUT_DEFAULTS_VERSION = 4
 _FKEYS_BEFORE_V3 = {"F5": "isometric", "F7": "grid",
                     "F8": "ortho", "F9": "gridsnap"}
 

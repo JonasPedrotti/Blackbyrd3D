@@ -763,7 +763,23 @@ def cmd_rotate(ctx):
     if objs is None:
         return
     center = yield PointReq("Center of rotation")
+    # the plane of the view the center was picked in: reference points
+    # snapped off it count by their shadow on it, as in Rhino
     axis = _normal(ctx)
+    n = np.asarray(axis, float)
+    n = n / (np.linalg.norm(n) or 1.0)
+    c = np.asarray(center, float)
+
+    def _flat(p):
+        v = np.asarray(p, float) - c
+        return c + v - np.dot(v, n) * n
+
+    def _drop(p, flat):
+        """The line from a snapped point down to the plane, if it is off it."""
+        if float(np.linalg.norm(np.asarray(p, float) - flat)) < 1e-9:
+            return []
+        return [[tuple(flat), tuple(p)]]
+
     def _typed_turn(a):
         if not isinstance(a, float):
             return None                 # a reference point turns nothing yet
@@ -771,20 +787,42 @@ def cmd_rotate(ctx):
                            lambda s: g.rotate(s, center, axis, a),
                            action=("rotate", center, axis, a))
 
+    def _arc(start, by):
+        """Points round the center from `start`, `by` radians."""
+        side = np.cross(n, start)
+        steps = max(2, int(360 * abs(by) / (2 * math.pi)) + 2)
+        return [tuple(c + math.cos(t) * start + math.sin(t) * side)
+                for t in np.linspace(0.0, by, steps)]
+
+    def _radius_guide(p):
+        f = _flat(p)
+        lines = [[tuple(c), tuple(f)]]
+        if float(np.linalg.norm(f - c)) > 1e-9:
+            lines.append(_arc(f - c, 2 * math.pi))
+        # the drop last: the tooltip sits at its end, by the cursor
+        return lines + _drop(p, f)
+
+    def _radius(p):
+        return ctx.scene.format_length(float(np.linalg.norm(_flat(p) - c)))
+
+    # Unsnapped the cursor stays on the CPlane, as everywhere else, and is
+    # dropped onto the plane through the center from there.
     ref = yield PointReq("Angle in degrees, or first reference point",
-                         rubber_from=center, allow_number=True,
-                         preview_fn=_typed_turn)
+                         rubber_pts=[center], rubber_band=False,
+                         guide_fn=_radius_guide, readout_fn=_radius,
+                         dots_fn=lambda p: [_flat(p)],
+                         allow_number=True, preview_fn=_typed_turn)
     if isinstance(ref, float):
         angle = ref
     else:
-        v1 = np.subtract(ref, center)
+        ref_flat = _flat(ref)
+        v1 = ref_flat - c
         if np.linalg.norm(v1) < 1e-12:
-            ctx.echo("Reference point is on the center — cancelled.")
+            ctx.echo("Reference point is on the center axis, cancelled.")
             return
 
         def _angle(p):
-            v2 = np.subtract(p, center)
-            n = np.asarray(axis, float)
+            v2 = _flat(p) - c
             return math.degrees(math.atan2(
                 float(np.dot(np.cross(v1, v2), n)), float(np.dot(v1, v2))))
 
@@ -794,9 +832,38 @@ def cmd_rotate(ctx):
                                lambda s: g.rotate(s, center, axis, a),
                                action=("rotate", center, axis, a))
 
+        def _turned_to(a):
+            t = math.radians(a)
+            return tuple(c + math.cos(t) * v1 + math.sin(t) * np.cross(n, v1))
+
+        heading = v1 / np.linalg.norm(v1)
+
+        def _arc_start(p):
+            """Where the arc leaves the reference, at the cursor's radius."""
+            return c + heading * float(np.linalg.norm(_flat(p) - c))
+
+        def _swept_guide(p):
+            f = _flat(p)
+            to = f - c
+            r = float(np.linalg.norm(to))
+            # the reference runs on out to the arc when that is further
+            reach = max(r, float(np.linalg.norm(v1)))
+            lines = [[tuple(c), tuple(c + heading * reach)]]
+            if r > 1e-9:
+                lines.append(_arc(heading * r,
+                                  math.radians(_angle(p))))
+            # the cursor's own lines last: the tooltip sits at their end
+            lines.append([tuple(c), tuple(f)])
+            return lines + _drop(p, f)
+
         p2 = yield PointReq("Angle, or second reference point",
-                            rubber_from=center, allow_number=True,
-                            preview_fn=_preview,
+                            # the point clicked, wherever it was snapped
+                            rubber_pts=[tuple(ref), center],
+                            rubber_band=False, guide_fn=_swept_guide,
+                            readout_fn=lambda p: f"{_angle(p):.2f}°",
+                            dots_fn=lambda p: [_arc_start(p), _flat(p)],
+                            typed_at=_turned_to,
+                            allow_number=True, preview_fn=_preview,
                             draft_fn=_drafted(ctx, held, _preview))
         angle = p2 if isinstance(p2, float) else _angle(p2)
     _do(ctx, held, objs, lambda s: g.rotate(s, center, axis, angle),

@@ -293,3 +293,23 @@ def test_display_key_keeps_a_line_waiting_for_its_next_point(open_window):
     assert processor.busy and processor.active is active
     processor.provide_text("10,0,0")
     assert len(window.scene.all()) == 1
+
+
+def test_ctrl_d_starts_rotate(open_window):
+    window = open_window()
+    press(window, "Ctrl+D")
+    assert window.processor.active is not None
+    assert window.processor.active.name == "rotate"
+
+
+@pytest.mark.parametrize("stored, becomes", [
+    ({}, "rotate"), ({"Ctrl+D": "line"}, "line"),
+], ids=["gets-rotate", "own-choice-stays"])
+def test_old_settings_get_ctrl_d_on_rotate_unless_it_was_bound(
+        tmp_path, stored, becomes):
+    from blackbyrd3d.utils.config import Config
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"shortcut_defaults_version": 3,
+                                "shortcuts": stored}),
+                    encoding="utf-8")
+    assert Config(str(path)).get("shortcuts", "Ctrl+D") == becomes
