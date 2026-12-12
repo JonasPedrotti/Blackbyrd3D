@@ -5,12 +5,15 @@
 - **Mate puts parts together.** Click a face of one part and a face of
   another and the part slides there as if pulled by a magnet: flat faces
   lie on each other, round ones share an axis. Flip and Offset adjust it,
-  nothing is kept as a relation.
+  the gap is dragged or typed, nothing is kept as a relation.
 - **Structure panel edits.** Rows show what they hold by icon, drag and
   drop or the arrows move objects, groups and blocks into each other and
   in order, and objects and blocks are renamed in place; Properties
   changes the layer and colour of several objects and renames a block.
   Enter at the block base point takes the origin.
+- **Rhino files open again in the installed app.** The build had picked
+  up rhino3dm 9, which renamed what says an object is on a layout page,
+  so opening a .3dm failed.
 
 ## 0.16.1
 
