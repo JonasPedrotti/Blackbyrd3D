@@ -115,6 +115,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `showedgesremove` | Take objects out of the ones ShowEdges is highlighting. |
 | `snap` | Turn object snaps on or off. |
 | `spacemouse` (`3dmouse`) | SpaceMouse status, on/off toggle, and a live axis readout for checking the motion mapping. |
+| `spacemousemode` (`3dmousemode`) | Switch whether the SpaceMouse moves the selection: on, a selection is moved and turned by the puck and the view only when nothing is selected; off, the puck always moves the view. Can be put on a SpaceMouse button. |
 | `surfaceedges` | Show or hide the outlines of faces. Curves and text are unaffected. |
 | `technical` (`tech`) | Hidden-line technical display (parallel projection linework). |
 | `tolerance` | Show or set the document's absolute modelling tolerance. |

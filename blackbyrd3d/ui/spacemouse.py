@@ -45,6 +45,13 @@ steers the eye instead.
 Buttons run commands (config ``spacemouse.buttons``; defaults:
 0 = zoomextents, 1 = perspective). In a paper layout, slide pans the
 sheet and push/pull zooms it.
+
+With something selected the puck moves the selection instead, as in
+Solid Edge (config ``spacemouse.selection``, on by default): slide, lift
+and push move it along the view, tilt, twist and roll turn it about the
+gumball's pivot. The panes draw it moved while the puck is held, and it
+is changed, as one undo step, once the puck is back at rest. The mouse
+keeps orbiting the view meanwhile.
 """
 
 from __future__ import annotations
@@ -55,6 +62,7 @@ import struct
 import sys
 import time
 
+import numpy as np
 from PySide6.QtCore import QObject, QSocketNotifier, QTimer
 
 SPNAV_SOCKET = os.environ.get("SPNAV_SOCKET", "/var/run/spnav.sock")
@@ -82,6 +90,8 @@ AXES = (("pan_x", 0, "Pan left/right"),
         ("zoom", 2, "Zoom"),
         ("tilt", 3, "Tilt"),
         ("twist", 4, "Twist"))
+_ORBIT_RAD = 0.008       # radians per orbit pixel, as Camera.orbit turns
+
 _LEGACY_INVERT = {"pan_x": "invert_pan", "pan_y": "invert_pan",
                   "zoom": "invert_zoom", "tilt": "invert_orbit",
                   "twist": "invert_orbit"}
@@ -131,6 +141,70 @@ def navigation(held, cfg, driver: bool = False) -> dict:
     return {k: val * settings[k]["speed"]
             * (-1.0 if settings[k]["invert"] != camera else 1.0)
             for k, val in out.items()}
+
+
+def object_motion(held, cfg, driver: bool = False) -> dict:
+    """What the held deflection asks of a selection: navigation's axes,
+    always following the hand, and roll, which a turntable view has no
+    use for but a part being turned does."""
+    nav = navigation(held, cfg, driver)
+    if not driver and cfg.get("spacemouse", "moves",
+                              default="object") == "camera":
+        nav = {k: -v for k, v in nav.items()}
+    on = driver or cfg.get("spacemouse", "axes", "tilt", "on", default=True)
+    nav["roll"] = _shape(held[5] / _FULL) if on else 0.0
+    return nav
+
+
+def moves_selection(cfg) -> bool:
+    return bool(cfg.get("spacemouse", "selection", default=True))
+
+
+def _turn(axis, angle: float) -> np.ndarray:
+    """A 3x3 rotation by `angle` radians about the unit `axis`."""
+    a = np.asarray(axis, float)
+    k = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]])
+    return np.eye(3) + np.sin(angle) * k + (1 - np.cos(angle)) * (k @ k)
+
+
+def carry_step(nav: dict, camera, pivot, k: float, viewport_h: int):
+    """The 4x4 one tick of the puck moves a selection by, in world space,
+    turning about `pivot`.
+
+    Each axis does to the selection what it would do to the whole model
+    as a view move, so the part follows the hand the way the model does:
+    slide and lift along the screen, push away from the eye, tilt about
+    the screen's horizontal, twist about its vertical, roll about the
+    line of sight.
+    """
+    right, up = camera.right_up()
+    fwd = np.cross(up, right)
+    pivot = np.asarray(pivot, float)
+    if camera.projection == "parallel":
+        depth = camera.distance
+    else:
+        depth = max(float(np.dot(pivot - camera.position, fwd)), 1e-6)
+    per_px = 2.0 * depth * np.tan(np.radians(camera.fov) / 2) / max(
+        viewport_h, 1)
+    shift = (nav["pan_x"] * right + nav["pan_y"] * up
+             + nav["zoom"] * fwd) * _PAN_PX * k * per_px
+    angle = _ORBIT_PX * _ORBIT_RAD * k
+    rot = (_turn(fwd, nav.get("roll", 0.0) * angle)
+           @ _turn(up, nav["twist"] * angle)
+           @ _turn(right, nav["tilt"] * angle))
+    m = np.eye(4)
+    m[:3, :3] = rot
+    m[:3, 3] = pivot - rot @ pivot + shift
+    return m
+
+
+def rigid(m) -> np.ndarray:
+    """`m` with its turn made a clean rotation again: many small steps
+    multiplied together drift from one."""
+    u, _s, vt = np.linalg.svd(m[:3, :3])
+    out = np.array(m, float)
+    out[:3, :3] = u @ vt
+    return out
 
 
 # The axes whose sign the move to object mode turned round; twist already
@@ -299,6 +373,8 @@ class SpaceMouseNavigator(QObject):
         self._tick_timer.timeout.connect(self._tick)
         self.diag_until = 0.0
         self._diag_last = 0.0
+        # the selection the puck is carrying, while it is off rest
+        self._carry = None
         # quiet retry so plugging in later just works
         self._retry = QTimer(self)
         self._retry.setInterval(5000)
@@ -491,16 +567,18 @@ class SpaceMouseNavigator(QObject):
         self._held_at = time.monotonic()
         if time.time() < self.diag_until:
             self._diag()
-        if any(navigation(self.held, self.cfg, self.driver).values()):
+        if any(object_motion(self.held, self.cfg, self.driver).values()):
             if not self._tick_timer.isActive():
                 self._last_tick = time.monotonic()
                 self._tick_timer.start()
         else:
             self._tick_timer.stop()
+            self.land()
 
     def _rest(self):
         self.held = [0.0] * 6
         self._tick_timer.stop()
+        self.land()
 
     def _diag(self):
         now = time.time()
@@ -523,14 +601,18 @@ class SpaceMouseNavigator(QObject):
         self.move(dt)
 
     def move(self, dt: float):
-        """Move the active view by the held deflection over dt seconds."""
-        nav = navigation(self.held, self.cfg, self.driver)
-        if not any(nav.values()):
+        """Move the active view, or the selection, by the held deflection
+        over dt seconds."""
+        if not any(object_motion(self.held, self.cfg, self.driver).values()):
             return
+        nav = navigation(self.held, self.cfg, self.driver)
         sens = 1.0 if self.driver else float(
             self.cfg.get("spacemouse", "sensitivity", default=1.0))
         k = sens * dt
         vp = self.window.active_viewport
+        if self._carry is not None or self._carries(vp):
+            self._carry_by(vp, k)
+            return
         if vp.space != "model":
             lv = vp.layout_view
             per_mm = _PAN_PX * k / max(lv.px_per_mm, 1e-6)
@@ -554,6 +636,83 @@ class SpaceMouseNavigator(QObject):
             cam.orbit(nav["twist"] * _ORBIT_PX * k,
                       nav["tilt"] * _ORBIT_PX * k)
         vp.update()
+
+    # ------------------------------------------------------- the selection
+
+    def _carries(self, vp) -> bool:
+        """Whether the puck moves the selection rather than the view: on
+        in the settings, whole objects picked, in a model pane, and
+        nothing else under way that holds them."""
+        if not moves_selection(self.cfg) or vp.space != "model":
+            return False
+        if getattr(vp, "_detail_eye", lambda: None)() is not None:
+            return False
+        sel = self.window.selection
+        if not sel.ids or sel.subobjects or sel.cloud_points:
+            return False
+        if getattr(sel, "live_preview", None):
+            return False
+        processor = getattr(self.window, "processor", None)
+        return not (processor is not None and processor.busy)
+
+    def _carry_by(self, vp, k: float):
+        sel = self.window.selection
+        carry = self._carry
+        if carry is not None and set(sel.ids) != set(carry["originals"]):
+            self.land()
+            return
+        if carry is None:
+            objs = sel.objects()
+            boxes = np.array([o.bbox() for o in objs], float)
+            middle = (boxes[:, 0].min(axis=0) + boxes[:, 1].max(axis=0)) / 2
+            pivot = getattr(sel, "gumball_pivot", None)
+            if pivot is not None and pivot[0] == frozenset(sel.ids):
+                middle = np.asarray(pivot[1], float)
+            self.window.history.checkpoint("spacemouse move")
+            carry = self._carry = {
+                "originals": {o.id: o.shape for o in objs},
+                "pivot": middle, "matrix": np.eye(4)}
+        nav = object_motion(self.held, self.cfg, self.driver)
+        step = carry_step(nav, vp.camera, carry["pivot"], k, vp.height())
+        carry["matrix"] = step @ carry["matrix"]
+        carry["pivot"] = step[:3, :3] @ carry["pivot"] + step[:3, 3]
+        matrix = carry["matrix"]
+        sel.live_preview = {oid: matrix for oid in carry["originals"]}
+        self._repaint()
+
+    def land(self):
+        """Give the carried selection the move it was drawn with."""
+        carry, self._carry = self._carry, None
+        if carry is None:
+            return
+        sel = self.window.selection
+        sel.live_preview = None
+        matrix = rigid(carry["matrix"])
+        scene = self.window.scene
+        if np.allclose(matrix, np.eye(4), atol=1e-9):
+            self.window.history.discard_checkpoint()
+        else:
+            from ..core import geometry as g
+            with scene.batched():
+                for oid, original in carry["originals"].items():
+                    if scene.get(oid) is None:
+                        continue
+                    try:
+                        scene.replace_shape(oid, g.apply_matrix(original,
+                                                                matrix))
+                    except g.GeometryError:
+                        pass
+            pivot = getattr(sel, "gumball_pivot", None)
+            if pivot is not None:
+                at = matrix[:3, :3] @ np.asarray(pivot[1], float) \
+                    + matrix[:3, 3]
+                sel.gumball_pivot = (pivot[0], tuple(float(c) for c in at))
+        self._repaint()
+
+    def _repaint(self):
+        panes = getattr(self.window, "all_viewports", None)
+        for pane in (panes() if panes else [self.window.active_viewport]):
+            pane.update()
 
     def _button(self, num):
         cmds = self.cfg.get("spacemouse", "buttons",

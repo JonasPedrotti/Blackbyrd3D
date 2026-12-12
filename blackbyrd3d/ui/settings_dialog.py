@@ -273,6 +273,16 @@ class SettingsDialog(CardDialog):
             bool(self.cfg.get("spacemouse", "enabled", default=True)))
         self.cb_sm_enabled.toggled.connect(self._mouse_changed)
         layout.addWidget(self.cb_sm_enabled)
+        self.cb_sm_selection = QCheckBox(
+            "Move the selection when something is selected")
+        self.cb_sm_selection.setToolTip(
+            "Slide, lift and push move it, tilt, twist and roll turn it "
+            "about the gumball. With nothing selected the puck moves the "
+            "view.")
+        self.cb_sm_selection.setChecked(
+            bool(self.cfg.get("spacemouse", "selection", default=True)))
+        self.cb_sm_selection.toggled.connect(self._mouse_changed)
+        layout.addWidget(self.cb_sm_selection)
         sm = getattr(self.window, "spacemouse", None)
         driver = bool(sm and sm.driver)
 
@@ -383,6 +393,8 @@ class SettingsDialog(CardDialog):
         self.cfg.set("mouse", "orbit_speed", self.sl_orbit.value() / 100.0)
         self.cfg.set("mouse", "zoom_speed", self.sl_zoom.value() / 100.0)
         self.cfg.set("spacemouse", "enabled", self.cb_sm_enabled.isChecked())
+        self.cfg.set("spacemouse", "selection",
+                     self.cb_sm_selection.isChecked())
         self.cfg.set("spacemouse", "sensitivity", self.sl_sm.value() / 100.0)
         self.cfg.set("spacemouse", "axes", {
             name: {"on": on.isChecked(), "speed": speed.value() / 100.0,
