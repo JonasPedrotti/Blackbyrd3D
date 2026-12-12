@@ -55,6 +55,19 @@ def test_the_instance_stays_and_insert_places_the_base_point(env):
     assert min(o.bbox()[0][1] for o in placed) == pytest.approx(0, abs=1e-6)
 
 
+def test_enter_at_the_base_point_takes_the_origin(env):
+    scene, _sel, _hist, _ctx, proc = env
+    a = scene.add(g.make_box((5, 5, 0), 1, 1, 1), name="A")
+    _start(proc, a)
+    proc.provide_text("")
+    proc.provide_form({"name": "Crate"})
+    proc.run("insert")
+    proc.provide_text("Crate")
+    proc.provide_text("100,0,0")
+    placed = [o for o in scene.all() if o.id != a.id]
+    assert placed[0].bbox()[0][0] == pytest.approx(105, abs=1e-6)
+
+
 def test_the_block_keeps_the_name_it_was_given(env):
     scene, sel, _hist, _ctx, proc = env
     a = scene.add(g.make_box((0, 0, 0), 1, 1, 1), name="A")

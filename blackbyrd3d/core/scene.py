@@ -689,6 +689,34 @@ class Scene:
     def all(self) -> list[SceneObject]:
         return [self.objects[i] for i in self._order]
 
+    def block_name_free(self, block_id: str, name: str) -> bool:
+        """Whether this block may take the name: no other has it."""
+        name = name.strip().lower()
+        return bool(name) and block_id in self.block_defs and not any(
+            v["name"].lower() == name for k, v in self.block_defs.items()
+            if k != block_id)
+
+    def rename_block(self, block_id: str, name: str) -> bool:
+        """Give a block definition a new name, which every placed copy
+        shows. False when another block already has that name."""
+        name = name.strip()
+        if not self.block_name_free(block_id, name):
+            return False
+        if self.block_defs[block_id]["name"] != name:
+            self.block_defs[block_id] = {**self.block_defs[block_id],
+                                         "name": name}
+            self.notify("objects")
+        return True
+
+    def set_order(self, ids):
+        """Put the objects in this order: every id the scene holds, once."""
+        ids = list(ids)
+        if sorted(ids) != sorted(self._order):
+            raise ValueError("an order must name every object once")
+        if ids != self._order:
+            self._order = ids
+            self.notify("objects")
+
     def visible_objects(self) -> list[SceneObject]:
         """What is drawn, picked and snapped to, including a temporary pick.
 

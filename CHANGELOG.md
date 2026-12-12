@@ -6,6 +6,11 @@
   another and the part slides there as if pulled by a magnet: flat faces
   lie on each other, round ones share an axis. Flip and Offset adjust it,
   nothing is kept as a relation.
+- **Structure panel edits.** Rows show what they hold by icon, drag and
+  drop or the arrows move objects, groups and blocks into each other and
+  in order, and objects and blocks are renamed in place; Properties
+  changes the layer and colour of several objects and renames a block.
+  Enter at the block base point takes the origin.
 
 ## 0.16.1
 

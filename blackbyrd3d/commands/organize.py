@@ -245,10 +245,10 @@ def cmd_block(ctx):
     """Turn a selection into a block definition: pick the objects, then
     the base point, then name it. The objects stay where they are as its
     first instance, grouped; 'explodeblock' opens it again. The base point
-    is where 'insert' later puts its point."""
+    is where 'insert' later puts its point; Enter takes the origin."""
     objs = yield SelectReq("Select objects for the block", min_count=1,
                            kinds=_BLOCK_KINDS, keep=True)
-    base = yield PointReq("Block base point")
+    base = yield PointReq("Block base point", default=(0.0, 0.0, 0.0))
     defs = ctx.scene.block_defs
     n = len(defs) + 1
     while any(bd["name"].lower() == f"block {n}" for bd in defs.values()):
