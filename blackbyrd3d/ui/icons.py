@@ -1529,6 +1529,19 @@ def _page(p):
     p.drawLine(QPointF(5.5, 11.5), QPointF(10.5, 11.5))
 
 
+def _tree(p):
+    """Structure: a box with two more hung under it."""
+    p.save()
+    p.setBrush(QBrush(_FILL))
+    p.drawRect(QRectF(2.5, 1.5, 6, 4))
+    for y in (6.5, 11):
+        p.drawRect(QRectF(8.5, y, 6, 3.5))
+    p.restore()
+    p.drawPolyline([QPointF(5.5, 5.5), QPointF(5.5, 12.75),
+                    QPointF(8.5, 12.75)])
+    p.drawLine(QPointF(5.5, 8.25), QPointF(8.5, 8.25))
+
+
 def sheet_mark() -> QIcon:
     """A sheet's tab mark in Properties: the Sheets list's own glyph."""
     return QIcon(_mark_pixmap(_page))
@@ -1545,8 +1558,10 @@ def view_mark() -> QIcon:
 
 
 def panel_icon(name: str) -> QPixmap:
-    """The mark at the left of a panel's title: "properties", "layers" or
-    "sheets"."""
+    """The mark at the left of a panel's title: "properties", "layers",
+    "sheets" or "structure"."""
+    if name == "structure":
+        return _mark_pixmap(_tree)
     if name == "sheets":
         return _mark_pixmap(_page)
     if name == "layers":

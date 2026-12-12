@@ -39,6 +39,7 @@ from .ui.layers_panel import LayersPanel
 from .ui.properties import PropertiesPanel, SubjectTitleBar
 from .ui.dock_title import TabbedTitleBar
 from .ui.sheets_panel import SheetsPanel
+from .ui.structure_panel import StructurePanel
 from .ui.view_strip import ViewStrip, strip_over
 from .ui.icons import panel_icon
 from .ui.viewport import Viewport, set_default_gl_format
@@ -241,8 +242,12 @@ class MainWindow(QMainWindow):
                                         delete_sheet=self.delete_layout)
         self.sheets_panel.openRequested.connect(self.switch_space)
         self.sheets_panel.printRequested.connect(self.print_sheets)
+        self.structure_panel = StructurePanel(
+            self.scene, self.history, self.selection,
+            run_command=lambda name: self.run_command(name))
         self._lists = QStackedWidget()
         self._lists.addWidget(self.layers_panel)
+        self._lists.addWidget(self.structure_panel)
         self._lists.addWidget(self.sheets_panel)
         self._layer_dock = QDockWidget("Layers", self)
         self._layer_dock.setObjectName("layersDock")
@@ -252,6 +257,7 @@ class MainWindow(QMainWindow):
                            self._layer_dock)
         self._lists_title = TabbedTitleBar(
             [(panel_icon("layers"), "Layers"),
+             (panel_icon("structure"), "Structure"),
              (panel_icon("sheets"), "Sheets")],
             self._lists, self._layer_dock)
         self._layer_dock.setTitleBarWidget(self._lists_title)
@@ -742,6 +748,12 @@ class MainWindow(QMainWindow):
             self.switch_space(space)
             return True
         return placed
+
+    def show_structure(self):
+        """The Structure tab of the list dock, brought into view."""
+        self._layer_dock.show()
+        self._layer_dock.raise_()
+        self._lists_title.show_page(self._lists.indexOf(self.structure_panel))
 
     def show_ai_panel(self):
         """Reveal the conversation without changing the input destination."""

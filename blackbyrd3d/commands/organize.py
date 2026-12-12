@@ -354,7 +354,22 @@ def _instances(objs) -> dict:
     return out
 
 
-@command("blocklist", aliases=("blockmanager",), mutates=False)
+@command("structure", aliases=("blockmanager", "blocktree"), mutates=False,
+         space="any")
+def cmd_structure(ctx):
+    """Open the Structure panel: the drawing's blocks and groups as a tree,
+    sub-assemblies inside their assemblies. A click on a row selects it,
+    the eye and the padlock hide and lock it, the row menu zooms,
+    isolates, explodes a block or selects all its copies."""
+    window = getattr(ctx, "window", None)
+    if window is None or not hasattr(window, "show_structure"):
+        ctx.echo("The Structure panel needs the app window.")
+    else:
+        window.show_structure()
+    yield from ()
+
+
+@command("blocklist", mutates=False)
 def cmd_blocklist(ctx):
     """List the block definitions with their instance counts."""
     defs = ctx.scene.block_defs
