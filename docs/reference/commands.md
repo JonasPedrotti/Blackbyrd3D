@@ -230,7 +230,7 @@ Commands that need a file open a filtered chooser by default. Append
 | Command | Does |
 |---|---|
 | `audit` | Check every object's geometry for validity. |
-| `block` | Turn a selection into a block definition: pick the objects, then the base point, then name it. The objects stay where they are as its first instance, grouped; 'explodeblock' opens it again. The base point is where 'insert' later puts its point. |
+| `block` | Turn a selection into a block definition: pick the objects, then the base point, then name it. The objects stay where they are as its first instance, grouped; 'explodeblock' opens it again. The base point is where 'insert' later puts its point; Enter takes the origin. |
 | `blocklist` | List the block definitions with their instance counts. |
 | `breptomesh` (`meshify`) | Convert BREP objects into lightweight native meshes. |
 | `bringforward` (`bringforwards`) | Nudge the selected objects one step towards the front. |
