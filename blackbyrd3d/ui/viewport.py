@@ -4217,6 +4217,8 @@ class Viewport(QOpenGLWidget):
         """
         self._batch_draws += 1
         picked = {sub[0] for sub in self.selection.subobjects}
+        # a batch draws where the mesh is, not where a live matrix carries it
+        picked.update(self._live_preview())
         looks = {}
         items, run, run_look = [], [], None
         built = []

@@ -361,6 +361,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `arraypath` (`arraycrv`) | Copies along a curve; Freeform, Roadlike or no rotation. |
 | `arraypolar` | Copies in a ring around a center, over a set angle. |
 | `copy` (`co`, `cp`) | Copy objects or held parts from one point to others; Vertical copies along the CPlane normal only. |
+| `mate` | Bring one part to another by two faces, without keeping a relation: click a face of the part to move, then a face of the part it goes to, and it slides there as if pulled by a magnet. Two flat faces end up lying on each other, two round ones (cylinders, cones) on one axis. The part moves as little as it takes, so a flat mate and a round one after it hold together. Flip turns it the other way round, Offset leaves a gap between flat faces. The whole group or block instance the face is in moves along. |
 | `mirror` (`mi`) | Mirror objects across a line picked in the CPlane; Copy keeps the original. |
 | `move` (`m`) | Move objects or held parts from one point to another; Vertical moves along the CPlane normal only. |
 | `orient` (`o2`) | Remap objects from two reference points to two target points (rotation + translation, Scale=Yes matches the point spacing). |

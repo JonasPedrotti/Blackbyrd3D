@@ -3003,6 +3003,28 @@ def face_point_normal(face):
     return (p.X(), p.Y(), p.Z()), normal
 
 
+def mate_frame(face):
+    """What a face offers to mate against: ("plane", point, outward
+    normal) for a flat face, ("axis", point on the axis near the face,
+    axis direction) for a cylinder or cone, else None."""
+    import numpy as np
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_SurfaceType as T
+    surf = BRepAdaptor_Surface(face)
+    kind = surf.GetType()
+    p, n = face_point_normal(face)
+    if kind == T.GeomAbs_Plane:
+        return "plane", p, face_normal(face)
+    if kind in (T.GeomAbs_Cylinder, T.GeomAbs_Cone):
+        ax = (surf.Cylinder() if kind == T.GeomAbs_Cylinder
+              else surf.Cone()).Axis()
+        o, d = ax.Location(), ax.Direction()
+        o, d = np.array([o.X(), o.Y(), o.Z()]), np.array([d.X(), d.Y(), d.Z()])
+        foot = o + float(np.dot(np.asarray(p) - o, d)) * d
+        return "axis", tuple(foot), tuple(d)
+    return None
+
+
 def push_pull(shape, face_index: int, distance: float) -> TopoDS_Shape:
     """SketchUp-style push/pull: extrude a planar face of a solid outward
     (positive) or carve it inward (negative). A surface has no inside to

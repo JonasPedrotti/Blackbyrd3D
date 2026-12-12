@@ -3,7 +3,7 @@
 from ..core import geometry as g
 from ..core.tessellate import copies_of
 from .base import (
-    IntReq, NumberReq, OptionReq, PointReq, SelectReq, command,
+    IntReq, LengthReq, NumberReq, OptionReq, PointReq, SelectReq, command,
 )
 
 
@@ -1463,6 +1463,244 @@ def cmd_orient3pt(ctx):
     made = _place(ctx, objs, _matrix(t3), copy)
     verb = "Oriented a copy of" if copy else "Oriented"
     ctx.echo(f"{verb} {len(made)} object(s) onto the target frame.")
+
+
+def _mate_pick(ctx, prompt, marked=()):
+    """(object, face index, mate frame) of the face clicked, or None."""
+    picked = yield SelectReq(prompt, kinds=("solid", "surface"), max_count=1,
+                             allow_preselected=False, want_face=True,
+                             gumball=False, marked=tuple(marked))
+    obj = picked[0]
+    idx = ctx.pick_faces.get(obj.id)
+    if idx is None:
+        ctx.echo("Click on a face.")
+        return None
+    frame = g.mate_frame(g.faces_of(obj.shape)[idx])
+    if frame is None:
+        ctx.echo("Pick a flat face or a round one (cylinder or cone).")
+        return None
+    return obj, idx, frame
+
+
+def mate_matrix(moving, target, flip=False, offset=0.0):
+    """4x4 moving the part whose face is `moving` onto the face `target`,
+    both mate frames of the same kind, as little as it takes: flat faces
+    turned to lie on each other `offset` apart, round ones onto one axis."""
+    import numpy as np
+    kind, p1, n1 = moving
+    _kind, p2, n2 = target
+    p1, n1 = np.asarray(p1, float), np.asarray(n1, float)
+    p2, n2 = np.asarray(p2, float), np.asarray(n2, float)
+    if kind == "plane":
+        aim = n2 if flip else -n2
+        rot = _rotation_between(n1, aim)
+        shift = float(np.dot(p2 + offset * n2 - p1, n2)) * n2
+        return _similarity(rot, 1.0, p1, p1 + shift)
+    aim = n2 if (float(np.dot(n1, n2)) >= 0) != flip else -n2
+    rot = _rotation_between(n1, aim)
+    w = p2 - p1
+    w -= float(np.dot(w, n2)) * n2
+    return _similarity(rot, 1.0, p1, p1 + w)
+
+
+def glide_pose(before, after, pivot, k):
+    """The pose a fraction `k` of the way from `before` to `after` (4x4
+    each): the pivot on a straight line, the turn about one axis."""
+    import numpy as np
+    r0, r1 = before[:3, :3], after[:3, :3]
+    rel = r1 @ r0.T
+    angle = float(np.arccos(np.clip((np.trace(rel) - 1) / 2, -1.0, 1.0)))
+    axis = np.array([rel[2, 1] - rel[1, 2], rel[0, 2] - rel[2, 0],
+                     rel[1, 0] - rel[0, 1]])
+    if np.linalg.norm(axis) < 1e-9 and angle > 1.0:
+        # half a turn: the axis is what (rel + I) / 2 keeps
+        sym = (rel + np.eye(3)) / 2
+        axis = sym[:, int(np.argmax(np.linalg.norm(sym, axis=0)))]
+    turn = (np.eye(3) if angle < 1e-12
+            else _axis_rotation(axis, k * angle))
+    rot = turn @ r0
+    pivot = np.asarray(pivot, float)
+    c0 = r0 @ pivot + before[:3, 3]
+    c1 = r1 @ pivot + after[:3, 3]
+    m = np.eye(4)
+    m[:3, :3] = rot
+    m[:3, 3] = c0 + k * (c1 - c0) - rot @ pivot
+    return m
+
+
+def _axis_rotation(axis, angle):
+    import math
+
+    import numpy as np
+    k = np.asarray(axis, float) / np.linalg.norm(axis)
+    kx = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+    return (np.eye(3) + math.sin(angle) * kx
+            + (1 - math.cos(angle)) * (kx @ kx))
+
+
+class _Glide:
+    """Parts drawn sliding into place as if a magnet pulled them, faster
+    the closer they get. The scene holds where they end up from the start,
+    only the picture moves, so Enter halfway through is already right.
+
+    A part keeps being drawn with the mesh it had until its new one is
+    made, and every part of a group is made at its own pace: each is
+    carried from the pose its drawn mesh stands in, so the group turns
+    as one."""
+    SECONDS = 0.36
+
+    def __init__(self, ctx, ids, pivot):
+        import numpy as np
+        self.ctx, self.ids, self.pivot = ctx, list(ids), pivot
+        self.before = self.after = np.eye(4)
+        self.meshed = {i: np.eye(4) for i in self.ids}
+        self.t0 = 0.0
+        self.timer = None
+
+    def _k(self):
+        import time
+        t = (time.monotonic() - self.t0) / self.SECONDS
+        return t * t
+
+    def shown(self):
+        """The pose the parts are drawn in now."""
+        if self.timer is None or not self.timer.isActive():
+            return self.after
+        return glide_pose(self.before, self.after, self.pivot,
+                          min(1.0, self._k()))
+
+    def place(self, after, shapes):
+        """Put the parts in the scene where `after` takes them (`shapes`
+        by id), and glide the picture there from where it is now."""
+        import time
+        scene = self.ctx.scene
+        for i, shape in shapes.items():
+            obj = scene.get(i)
+            if obj is not None and obj.mesh_ready:
+                self.meshed[i] = self.after
+            scene.replace_shape(i, shape)
+        self.before, self.after = self.shown(), after
+        window = getattr(self.ctx, "window", None)
+        if window is None:
+            return
+        if self.timer is None:
+            from PySide6.QtCore import QTimer
+            self.timer = QTimer(window)
+            self.timer.setInterval(16)
+            self.timer.timeout.connect(self._tick)
+        self.t0 = time.monotonic()
+        self.timer.start()
+        self._tick()
+
+    def _tick(self):
+        import numpy as np
+        k = self._k()
+        now = glide_pose(self.before, self.after, self.pivot, min(1.0, k))
+        scene = self.ctx.scene
+        live, waiting = {}, False
+        for i in self.ids:
+            obj = scene.get(i)
+            if obj is None:
+                continue
+            pose = self.after if obj.mesh_ready else self.meshed[i]
+            waiting = waiting or not obj.mesh_ready
+            drawn = now @ np.linalg.inv(pose)
+            if not np.allclose(drawn, np.eye(4), atol=1e-12):
+                live[i] = drawn
+        # a part never drawn is never meshed: stop waiting for it
+        if k >= 1.0 and (not waiting or k > 100):
+            self.stop()
+            return
+        self.ctx.selection.live_preview = live or None
+        self._repaint()
+
+    def stop(self):
+        if self.timer is not None:
+            self.timer.stop()
+        self.ctx.selection.live_preview = None
+        self._repaint()
+
+    def _repaint(self):
+        window = getattr(self.ctx, "window", None)
+        panes = getattr(window, "all_viewports", None)
+        for pane in (panes() if panes else []):
+            pane.update()
+
+
+@command("mate")
+def cmd_mate(ctx):
+    """Bring one part to another by two faces, without keeping a relation:
+    click a face of the part to move, then a face of the part it goes to,
+    and it slides there as if pulled by a magnet. Two flat faces end up
+    lying on each other, two round ones (cylinders, cones) on one axis.
+    The part moves as little as it takes, so a flat mate and a round one
+    after it hold together. Flip turns it the other way round, Offset
+    leaves a gap between flat faces. The whole group or block instance the
+    face is in moves along."""
+    first = yield from _mate_pick(ctx, "Click the face of the part to move")
+    if first is None:
+        return
+    obj, idx, moving = first
+    ids = ctx.scene.expand_group_ids([obj.id])
+    picked = [(obj.id, "face", idx)]
+    second = yield from _mate_pick(ctx, "Click the face to put it against",
+                                   marked=picked)
+    if second is None:
+        ctx.selection.set_subobjects([])
+        return
+    target_obj, target_idx, target = second
+    if target_obj.id in ids:
+        ctx.selection.set_subobjects([])
+        ctx.echo("Both faces are on the same part. Pick a face of another "
+                 "part second.")
+        return
+    if moving[0] != target[0]:
+        ctx.selection.set_subobjects([])
+        ctx.echo("Pick two flat faces or two round faces.")
+        return
+    picked.append((target_obj.id, "face", target_idx))
+    parts = [ctx.scene.get(i) for i in ids]
+    originals = {o.id: o.shape for o in parts}
+    flip, offset = False, 0.0
+    glide = _Glide(ctx, ids, moving[1])
+
+    def _apply():
+        m = mate_matrix(moving, target, flip, offset)
+        glide.place(m, {i: g.apply_matrix(shape, m)
+                        for i, shape in originals.items()})
+        ctx.selection.set_subobjects(picked)
+
+    done = False
+    try:
+        _apply()
+        flat = moving[0] == "plane"
+        options = ["Flip", "Offset", "Done"] if flat else ["Flip", "Done"]
+        while True:
+            what = (f"Faces on each other (Offset="
+                    f"{ctx.scene.format_length(offset)})" if flat
+                    else "Axes lined up")
+            choice = yield OptionReq(f"{what}, Enter when done",
+                                     options=options, default="Done")
+            if choice == "Done":
+                break
+            if choice == "Flip":
+                flip = not flip
+            elif choice == "Offset":
+                value = yield LengthReq("Gap between the faces",
+                                        default=offset)
+                if value is not None:
+                    offset = float(value)
+            _apply()
+        done = True
+    finally:
+        ctx.selection.set_subobjects([])
+        if not done:
+            glide.stop()
+            for i, shape in originals.items():
+                if ctx.scene.get(i) is not None:
+                    ctx.scene.replace_shape(i, shape)
+    ctx.select_result(parts)
+    ctx.echo(f"Mated {len(parts)} object(s).")
 
 
 @command("rotate3d", aliases=("ro3",))
