@@ -354,6 +354,9 @@ class SelectReq(Req):
     # False keeps the gumball off what is picked, for picks that are only
     # the start of the command
     gumball: bool = True
+    # Sub-objects held lit while this prompt is up, as (id, kind, index):
+    # a face picked before stays gold while the next one is chosen.
+    marked: tuple = ()
 
 
 def _is_length(text: str, units: str) -> bool:
@@ -1318,6 +1321,8 @@ class CommandProcessor:
             self.ctx.pick_edges = {}
             if req.want_face:
                 self.ctx.selection.clear()
+            if req.marked:
+                self.ctx.selection.set_subobjects(req.marked)
             if req.shown and not req.allow_preselected:
                 self._show_picks()
             if (req.allow_preselected and self.ctx.selection.ids):

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Mate puts parts together.** Click a face of one part and a face of
+  another and the part slides there as if pulled by a magnet: flat faces
+  lie on each other, round ones share an axis. Flip and Offset adjust it,
+  nothing is kept as a relation.
+
 ## 0.16.1
 
 - **Update notes say what is new.** The welcome band lists the new
