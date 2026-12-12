@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Update notes say what is new.** The welcome band lists the new
+  release's features that fit and "and N more"; the update popup lists
+  the first five.
 - **Detail display in Properties.** A picked detail offers every display
   mode (Technical, Hidden, Wireframe, Shaded, Plaster) in a list, and
   switches for its border and scale label.

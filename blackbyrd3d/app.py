@@ -4144,7 +4144,8 @@ class MainWindow(QMainWindow):
             from .ui.update_prompt import UpdatePrompt
             box = self._update_box = UpdatePrompt(self)
             box.downloadRequested.connect(self._download_update)
-        box.set_release(rel["version"], __version__, installs=installs)
+        box.set_release(rel["version"], __version__, installs=installs,
+                        highlights=rel.get("highlights"))
         box.show()
 
     def _download_update(self):

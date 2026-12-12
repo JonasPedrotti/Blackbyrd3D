@@ -7,6 +7,23 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy
 
 from .card_dialog import CardDialog
 
+# the most features the popup lists before "and N more"
+_LISTED = 5
+
+
+def more_text(left: int) -> str:
+    return f"and {left} more"
+
+
+def fit_highlights(words: list[str], fits) -> tuple[list[str], int]:
+    """(the most leading words `fits` takes, how many are left over).
+    `fits(shown, left)` says whether that many words, and "and N more"
+    after them when any are left, find room."""
+    for count in range(len(words), 0, -1):
+        if fits(words[:count], len(words) - count):
+            return words[:count], len(words) - count
+    return [], len(words)
+
 
 class UpdatePrompt(CardDialog):
     """Not modal, it blocks nothing. Only shown without the welcome screen,
@@ -24,6 +41,12 @@ class UpdatePrompt(CardDialog):
         self.body.setObjectName("body")
         self.body.setWordWrap(True)
         col.addWidget(self.body)
+        self.features = QLabel(card)
+        self.features.setObjectName("body")
+        self.features.setWordWrap(True)
+        self.features.setTextFormat(Qt.TextFormat.RichText)
+        self.features.hide()
+        col.addWidget(self.features)
         col.addSpacing(14)
 
         row = QHBoxLayout()
@@ -43,7 +66,8 @@ class UpdatePrompt(CardDialog):
         self.cancel.clicked.connect(self.reject)
 
     def set_release(self, version: str, current: str,
-                    installs: bool = False):
+                    installs: bool = False,
+                    highlights: list[str] | None = None):
         self.heading.setText(f"Blackbyrd3D {version} is available")
         if installs:
             self.download.setText("Update now")
@@ -52,3 +76,18 @@ class UpdatePrompt(CardDialog):
         else:
             self.download.setText("Download now")
             self.body.setText(f"You have version {current}.")
+        self._show_features(highlights or [])
+
+    def _show_features(self, words: list[str]):
+        """The new release's features, the first few and how many more."""
+        import html
+        shown, left = fit_highlights(
+            words, lambda shown, _left: len(shown) <= _LISTED)
+        if not shown:
+            self.features.hide()
+            return
+        lines = [f"• {html.escape(w)}" for w in shown]
+        if left:
+            lines.append(f"<i>{more_text(left)}</i>")
+        self.features.setText("New in it:<br>" + "<br>".join(lines))
+        self.features.show()
