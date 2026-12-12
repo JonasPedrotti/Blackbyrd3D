@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.1
 
 - **Update notes say what is new.** The welcome band lists the new
   release's features that fit and "and N more"; the update popup lists
