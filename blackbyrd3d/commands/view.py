@@ -356,6 +356,26 @@ def cmd_spacemouse(ctx):
                  "Sensitivity and inversion live in Settings > Mouse.")
 
 
+@command("spacemousemode", aliases=("3dmousemode",), mutates=False,
+         space="any")
+def cmd_spacemousemode(ctx):
+    """Switch whether the SpaceMouse moves the selection: on, a selection
+    is moved and turned by the puck and the view only when nothing is
+    selected; off, the puck always moves the view. Can be put on a
+    SpaceMouse button."""
+    win = ctx.window
+    cfg = getattr(win, "cfg", None)
+    if cfg is None:
+        ctx.echo("SpaceMouse support needs the GUI.")
+    else:
+        from ..ui.spacemouse import moves_selection
+        new = not moves_selection(cfg)
+        cfg.set("spacemouse", "selection", new)
+        ctx.echo("SpaceMouse moves the selection when something is "
+                 "selected." if new else "SpaceMouse moves the view only.")
+    yield from ()
+
+
 @command("zoom", aliases=("z",), mutates=False, space="any")
 def cmd_zoom(ctx):
     """Zoom the active view: Selected, Extents, a picked Window, In, Out."""

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **SpaceMouse moves the selection.** With something selected the puck
+  moves and turns it about the gumball pivot, as in Solid Edge, and the
+  mouse keeps orbiting meanwhile; with nothing selected it moves the view.
+  Off in Settings > Mouse or with `spacemousemode`.
 - **Structure panel.** A tab between Layers and Sheets shows blocks and
   groups as a tree, assemblies from STEP with their sub-assemblies; a row
   selects, hides or locks what it holds, and `structure` opens it.

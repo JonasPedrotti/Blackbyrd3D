@@ -454,6 +454,8 @@ class Gumball:
             return False
         if self.drag is not None:            # a drag stays live to its end
             return True
+        if getattr(vp.selection, "live_preview", None):
+            return False                     # the SpaceMouse is carrying it
         return (bool(vp.selection.ids)
                 or self._tf_target() is not None
                 or self._cv_target() is not None
