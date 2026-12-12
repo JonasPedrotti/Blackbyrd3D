@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 from . import theme
 from .card_dialog import STYLE as CARD_STYLE, CardDialog
 from .splash import splash_mark_pixmap, wordmark_pixmap
+from .update_prompt import fit_highlights, more_text
 
 _GITHUB = "https://github.com/JonasPedrotti/Blackbyrd3D"
 _DOCS = "https://github.com/JonasPedrotti/Blackbyrd3D/tree/main/docs"
@@ -412,14 +413,17 @@ class WelcomeScreen(CardDialog):
             self.column.insertWidget(2, band)
             band.show()
         band.button.setText("Update now" if installs else "Download now")
-        words = self._fitting(band, f"Blackbyrd3D {version} is available:    ",
-                              highlights or [])
+        words, left = self._fitting(
+            band, f"Blackbyrd3D {version} is available:    ",
+            highlights or [])
         if words:
+            more = (f" · <span style='color:#a0a1a6'>{more_text(left)}"
+                    "</span>" if left else "")
             band.text.setText(
                 f"<b style='color:{theme.ACCENT}'>Blackbyrd3D "
                 f"{html.escape(version)} is available:</b>"
                 + "&nbsp;" * 4 + " · ".join(f"<b style='color:#e8e8ea'>{html.escape(w)}</b>"
-                             for w in words))
+                             for w in words) + more)
         else:
             band.text.setText(
                 f"<b style='color:{theme.ACCENT}'>Blackbyrd3D "
@@ -433,8 +437,10 @@ class WelcomeScreen(CardDialog):
         self._refit()
         return band
 
-    def _fitting(self, band, lead: str, words: list[str]) -> list[str]:
-        """As many of the words as keep the band to one line."""
+    def _fitting(self, band, lead: str,
+                 words: list[str]) -> tuple[list[str], int]:
+        """As many of the words as keep the band to one line, "and N more"
+        included, and how many are left out."""
         font = QFont(band.text.font())
         font.setBold(True)
         fm = QFontMetrics(font)
@@ -442,12 +448,12 @@ class WelcomeScreen(CardDialog):
         room = (self.column.contentsRect().width() - margins.left()
                 - margins.right() - band.layout().spacing()
                 - band.button.sizeHint().width() - 8)
-        fit: list[str] = []
-        for w in words:
-            if fm.horizontalAdvance(lead + " · ".join(fit + [w])) > room:
-                break
-            fit.append(w)
-        return fit
+        def fits(shown, left):
+            text = lead + " · ".join(shown + ([more_text(left)] if left
+                                              else []))
+            return fm.horizontalAdvance(text) <= room
+
+        return fit_highlights(words, fits)
 
     def _refit(self):
         self.setMinimumSize(0, 0)
