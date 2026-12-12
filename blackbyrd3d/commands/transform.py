@@ -3,7 +3,7 @@
 from ..core import geometry as g
 from ..core.tessellate import copies_of
 from .base import (
-    IntReq, LengthReq, NumberReq, OptionReq, PointReq, SelectReq, command,
+    IntReq, NumberReq, OptionReq, PointReq, SelectReq, command,
 )
 
 
@@ -1686,10 +1686,29 @@ def cmd_mate(ctx):
             if choice == "Flip":
                 flip = not flip
             elif choice == "Offset":
-                value = yield LengthReq("Gap between the faces",
-                                        default=offset)
-                if value is not None:
-                    offset = float(value)
+                base = tuple(float(c) for c in target[1])
+                normal = tuple(float(c) for c in target[2])
+
+                def _gap(p):
+                    return sum((a - b) * n for a, b, n in
+                               zip(p, base, normal))
+
+                def _gap_ghost(p):
+                    m = mate_matrix(moving, target, flip, _gap(p))
+                    try:
+                        return g.make_compound(
+                            [g.apply_matrix(s, m)
+                             for s in originals.values()])
+                    except Exception:                 # noqa: BLE001
+                        return None
+
+                pt = yield PointReq(
+                    "Gap between the faces (click, or type a number)",
+                    number_from=(base, normal), axis_lock=(base, normal),
+                    rubber_from=base, preview_fn=_gap_ghost,
+                    allow_empty=True)
+                if pt is not None:
+                    offset = _gap(pt)
             _apply()
         done = True
     finally:

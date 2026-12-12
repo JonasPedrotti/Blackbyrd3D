@@ -2583,7 +2583,11 @@ def on_a_page(attrs) -> bool:
     in the model: a title block, a note, a detail viewport, in paper
     millimetres. Those come in as sheets (`read_pages`), never into the
     model, where they would sit at paper coordinates."""
-    return attrs.ActiveSpace == r3.ActiveSpace.PageSpace
+    # rhino3dm 9 renamed ObjectAttributes.ActiveSpace to Space
+    space = getattr(attrs, "Space", None)
+    if space is None:
+        space = getattr(attrs, "ActiveSpace", None)
+    return space == r3.ActiveSpace.PageSpace
 
 
 def worth_deferring(geo, meta: dict) -> bool:

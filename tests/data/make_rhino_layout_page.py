@@ -27,7 +27,8 @@ page = next(v for v in model.Views if v.Name == "Page 1")
 def on_page(layer=0):
     a = r3.ObjectAttributes()
     a.LayerIndex = layer
-    a.ActiveSpace = r3.ActiveSpace.PageSpace
+    setattr(a, "Space" if hasattr(a, "Space") else "ActiveSpace",
+            r3.ActiveSpace.PageSpace)
     a.ViewportId = page.Viewport.Id
     return a
 
@@ -66,6 +67,7 @@ path = HERE / "rhino_layout_page.3dm"
 assert model.Write(str(path), 7)
 back = r3.File3dm.Read(str(path))
 on = [o for o in back.Objects
-      if str(o.Attributes.ActiveSpace).endswith("PageSpace")]
+      if str(getattr(o.Attributes, "Space", None)
+             or o.Attributes.ActiveSpace).endswith("PageSpace")]
 print(path.name, len(back.Objects), "objects,", len(on), "on pages:",
       sorted(type(o.Geometry).__name__ for o in on))
