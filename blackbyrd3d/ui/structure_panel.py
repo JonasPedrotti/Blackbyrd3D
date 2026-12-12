@@ -10,7 +10,7 @@ selects what the row stands for, the way a click in a pane would.
 from __future__ import annotations
 
 from PySide6.QtCore import QRect, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QPainter
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView, QHeaderView, QLineEdit, QMenu, QStyle,
     QStyleOptionViewItem, QStyledItemDelegate, QTreeWidget, QTreeWidgetItem,
@@ -18,7 +18,9 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.scene import GROUP_SEP, group_chain
-from . import theme
+from . import icons, theme
+from .click_to_rename import ClickToRename
+from .list_buttons import button_row
 from .layers_panel import _INHERITED_ROLE, _SwitchDelegate
 
 _NAME_COL = 0
@@ -29,16 +31,16 @@ _SWITCH_COLS = (_VISIBLE_COL, _LOCK_COL)
 _KEY_ROLE = Qt.ItemDataRole.UserRole
 _COUNT_ROLE = Qt.ItemDataRole.UserRole + 10
 
-_LOOSE = "loose"
-
 
 class _Node:
-    """One group in the tree: the groups inside it and its own objects."""
+    """One group in the tree: the groups inside it and its own objects,
+    and both in drawing order as `entries`."""
 
     def __init__(self, key: str):
         self.key = key
         self.kids: dict[str, _Node] = {}
         self.objs: list = []
+        self.entries: list = []
         self.block_id: str | None = None
         self.label = "Group"
 
@@ -49,28 +51,34 @@ class _Node:
         return out
 
 
-def build_tree(scene) -> tuple[list[_Node], list]:
-    """(the top-level groups, the objects in no group), each in drawing
+def tree_chain(obj) -> list[str]:
+    """The groups an object sits in, as the tree nests them."""
+    chain = group_chain(obj.group_id)
+    if not chain and obj.block_id:
+        # a block placed without a group of its own is one all the same
+        chain = [f"block-{obj.id}"]
+    return chain
+
+
+def build_tree(scene) -> list:
+    """The top-level rows, groups and objects in no group, in drawing
     order, every group named after the block it places."""
     top: dict[str, _Node] = {}
-    loose = []
+    entries = []
     for o in scene.all():
-        chain = group_chain(o.group_id)
-        if not chain and o.block_id:
-            # a block placed without a group of its own is one all the same
-            chain = [f"block-{o.id}"]
-        if not chain:
-            loose.append(o)
-            continue
-        level = top
+        chain = tree_chain(o)
+        level, out = top, entries
         node = None
         for depth in range(len(chain)):
             key = GROUP_SEP.join(chain[:depth + 1])
             node = level.get(key)
             if node is None:
                 node = level[key] = _Node(key)
-            level = node.kids
-        node.objs.append(o)
+                out.append(node)
+            level, out = node.kids, node.entries
+        if node is not None:
+            node.objs.append(o)
+        out.append(o)
     roots = list(top.values())
     seen: dict[str, int] = {}
     stack = list(reversed(roots))
@@ -80,7 +88,8 @@ def build_tree(scene) -> tuple[list[_Node], list]:
         order.append(node)
         stack.extend(reversed(list(node.kids.values())))
     for node in order:
-        ids = {o.block_id for o in node.objs}
+        # a loose part dropped into a placed block leaves it one
+        ids = {o.block_id for o in node.objs} - {None}
         if len(ids) == 1:
             bid = next(iter(ids))
             if bid in scene.block_defs:
@@ -95,7 +104,7 @@ def build_tree(scene) -> tuple[list[_Node], list]:
             numbered[node.block_id] = numbered.get(node.block_id, 0) + 1
             name = f"{name} #{numbered[node.block_id]}"
         node.label = name
-    return roots, loose
+    return entries
 
 
 def _object_label(obj) -> str:
@@ -110,6 +119,19 @@ class _NameDelegate(QStyledItemDelegate):
         size.setHeight(theme.LIST_ROW_HEIGHT)
         return size
 
+    def createEditor(self, parent, option, index):
+        editor = super().createEditor(parent, option, index)
+        # the global input padding leaves too thin a strip in a row
+        editor.setStyleSheet("QLineEdit { padding: 0px 4px; }")
+        return editor
+
+    def updateEditorGeometry(self, editor, option, index):
+        super().updateEditorGeometry(editor, option, index)
+        rect = editor.geometry()
+        rect.setTop(option.rect.top())
+        rect.setHeight(option.rect.height())
+        editor.setGeometry(rect)
+
     def paint(self, painter, option, index):
         n = index.data(_COUNT_ROLE)
         if not n:
@@ -121,6 +143,7 @@ class _NameDelegate(QStyledItemDelegate):
             else QApplication.style()
         back = QStyleOptionViewItem(opt)
         back.text = ""
+        back.icon = QIcon()
         style.drawControl(QStyle.ControlElement.CE_ItemViewItem, back,
                           painter, opt.widget)
         rect = option.rect
@@ -144,7 +167,19 @@ class _NameDelegate(QStyledItemDelegate):
 
 
 class _StructureTree(QTreeWidget):
-    """A click on a switch flips it and leaves the selection as it was."""
+    """A click on a switch flips it and leaves the selection as it was.
+    A drop moves the picked rows in the drawing, not just in the tree:
+    `on_drop` does that and the tree is drawn again from the scene."""
+
+    on_drop = None
+
+    def dropEvent(self, event):
+        target = self.itemAt(event.position().toPoint())
+        where = self.dropIndicatorPosition()
+        if self.on_drop is not None:
+            self.on_drop(self.selectedItems(), target, where)
+        event.setDropAction(Qt.DropAction.IgnoreAction)
+        event.accept()
 
     def mouseReleaseEvent(self, event):
         index = self.indexAt(event.position().toPoint())
@@ -194,13 +229,19 @@ class StructurePanel(QWidget):
         self.tree.setStyleSheet("QTreeWidget { border: none; }")
         self.tree.setSelectionMode(
             QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.tree.setDragDropMode(
+            QAbstractItemView.DragDropMode.InternalMove)
+        self.tree.setDropIndicatorShown(True)
+        self.tree.on_drop = self._dropped
         header = self.tree.header()
         header.setStretchLastSection(False)
         header.setMinimumSectionSize(24)
         header.setSectionResizeMode(_NAME_COL, QHeaderView.ResizeMode.Stretch)
         for column in _SWITCH_COLS:
             header.resizeSection(column, 26)
-        self.tree.setItemDelegateForColumn(_NAME_COL, _NameDelegate(self.tree))
+        names = _NameDelegate(self.tree)
+        names.closeEditor.connect(lambda *_: self._editor_closed())
+        self.tree.setItemDelegateForColumn(_NAME_COL, names)
         self.tree.setItemDelegateForColumn(
             _VISIBLE_COL, _SwitchDelegate("visible", self.tree))
         self.tree.setItemDelegateForColumn(
@@ -210,6 +251,7 @@ class StructurePanel(QWidget):
         self.tree.itemChanged.connect(self._item_changed)
         self.tree.itemSelectionChanged.connect(self._picked_in_tree)
         self.tree.itemDoubleClicked.connect(self._double_clicked)
+        ClickToRename(self.tree, _NAME_COL, self.edit_name)
         self.tree.itemExpanded.connect(
             lambda item: self._expanded.add(self._key(item)))
         self.tree.itemCollapsed.connect(
@@ -220,6 +262,11 @@ class StructurePanel(QWidget):
         layout.setSpacing(2)
         layout.addWidget(self.search)
         layout.addWidget(self.tree, 1)
+        layout.addLayout(button_row(
+            (("up", "Move the selected rows up the list",
+              lambda: self.move_step(-1)),
+             ("down", "Move the selected rows down the list",
+              lambda: self.move_step(1))),))
 
         scene.add_listener(self._scene_changed, kinds=("objects", "layers"))
         selection.add_listener(self._selection_changed)
@@ -229,8 +276,8 @@ class StructurePanel(QWidget):
 
     def _structure_signature(self):
         scene = self.scene
-        return (tuple((o.id, o.name, o.group_id, o.block_id, o.visible,
-                       o.locked, o.layer_id) for o in scene.all()),
+        return (tuple((o.id, o.name, o.kind, o.group_id, o.block_id,
+                       o.visible, o.locked, o.layer_id) for o in scene.all()),
                 tuple((k, v["name"]) for k, v in scene.block_defs.items()),
                 tuple((la.id, la.visible, la.locked, la.parent)
                       for la in scene.layers.all()))
@@ -252,13 +299,8 @@ class StructurePanel(QWidget):
             self._signature = self._structure_signature()
             self.tree.clear()
             self._nodes = {}
-            roots, loose = build_tree(self.scene)
-            for node in roots:
-                self._add_node(node, None)
-            if loose:
-                item = self._row(_LOOSE, "Loose objects", loose, None)
-                for o in loose:
-                    self._add_object(o, item)
+            for entry in build_tree(self.scene):
+                self._add_entry(entry, None)
             for item in self._all_items():
                 item.setExpanded(self._key(item) in self._expanded)
             self._show_selection()
@@ -300,6 +342,8 @@ class StructurePanel(QWidget):
         objs = node.all_objs()
         item = self._row(node.key, node.label, objs, parent)
         self._nodes[node.key] = node
+        item.setIcon(_NAME_COL, icons.kind_icon(
+            "block" if node.block_id is not None else "group"))
         if node.block_id is not None:
             font = item.font(_NAME_COL)
             font.setBold(True)
@@ -308,22 +352,31 @@ class StructurePanel(QWidget):
                             + self.scene.block_defs[node.block_id]["name"])
         else:
             item.setToolTip(_NAME_COL, "Group")
-        for kid in node.kids.values():
-            self._add_node(kid, item)
-        for o in node.objs:
-            self._add_object(o, item)
+        for entry in node.entries:
+            self._add_entry(entry, item)
         return item
+
+    def _add_entry(self, entry, parent):
+        if isinstance(entry, _Node):
+            return self._add_node(entry, parent)
+        return self._add_object(entry, parent)
 
     def _add_object(self, obj, parent):
         item = QTreeWidgetItem([_object_label(obj), "", ""])
         item.setData(_NAME_COL, _KEY_ROLE, "o:" + obj.id)
+        # an object takes no drop: one lands above or below it
+        item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsDropEnabled)
+        item.setIcon(_NAME_COL, icons.kind_icon(obj.kind))
         item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
         item.setToolTip(_NAME_COL, f"{obj.kind.capitalize()}, double-click "
                                    "to rename")
         self._set_switches(item, [obj])
         if not self.scene.layers.is_visible(obj.layer_id):
             item.setForeground(_NAME_COL, QColor(theme.TEXT_MUTED))
-        parent.addChild(item)
+        if parent is None:
+            self.tree.addTopLevelItem(item)
+        else:
+            parent.addChild(item)
         return item
 
     def _all_items(self):
@@ -370,9 +423,6 @@ class StructurePanel(QWidget):
         if key.startswith("o:"):
             obj = self.scene.get(key[2:])
             return [obj] if obj is not None else []
-        if key == _LOOSE:
-            return [o for o in self.scene.all() if not o.group_id
-                    and not o.block_id]
         node = self._nodes.get(key)
         return node.all_objs() if node is not None else []
 
@@ -465,22 +515,143 @@ class StructurePanel(QWidget):
         self.scene.update_many(ids, **{field: on})
 
     def _double_clicked(self, item, column):
-        if column != _NAME_COL or not self._key(item).startswith("o:"):
+        if column == _NAME_COL:
+            self.edit_name(item)
+
+    def _block_of(self, item) -> str | None:
+        node = self._nodes.get(self._key(item))
+        return node.block_id if node is not None else None
+
+    def edit_name(self, item):
+        """Open an object's or a block's name for typing. A block row is
+        the definition's name, without the copy's number."""
+        block = self._block_of(item)
+        if not self._key(item).startswith("o:") and block is None:
             return
         self._updating = True
         try:
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsEditable)
+            if block is not None:
+                item.setText(_NAME_COL, self.scene.block_defs[block]["name"])
         finally:
             self._updating = False
         self.tree.editItem(item, _NAME_COL)
 
+    def _editor_closed(self):
+        # a block row given up on gets its copy's number back
+        QTimer.singleShot(0, self.rebuild)
+
     def _renamed(self, item):
-        obj = self.scene.get(self._key(item)[2:])
         text = item.text(_NAME_COL).strip()
+        block = self._block_of(item)
+        if block is not None:
+            if text != self.scene.block_defs[block]["name"]                     and self.scene.block_name_free(block, text):
+                self.history.checkpoint("rename block")
+                self.scene.rename_block(block, text)
+            return
+        obj = self.scene.get(self._key(item)[2:])
         if obj is None or not text or text == obj.name:
             return
         self.history.checkpoint("rename")
         self.scene.update(obj.id, name=text)
+
+    # -- moving rows --
+
+    def _dropped(self, items, target, where):
+        Pos = QAbstractItemView.DropIndicatorPosition
+        if target is None or where == Pos.OnViewport:
+            self.move_rows(items, None)
+        elif where == Pos.OnItem:
+            self.move_rows(items, target)
+        elif where == Pos.AboveItem:
+            self.move_rows(items, target.parent(), before=target)
+        else:
+            self.move_rows(items, target.parent(), after=target)
+
+    def move_step(self, step: int):
+        """Move the picked rows one place up (-1) or down (1) among the
+        rows beside them."""
+        picked = self.tree.selectedItems()
+        if not picked:
+            return
+        parent = picked[0].parent()
+        if parent is None:
+            rows = [self.tree.topLevelItem(i)
+                    for i in range(self.tree.topLevelItemCount())]
+        else:
+            rows = [parent.child(i) for i in range(parent.childCount())]
+        moving = [r for r in rows if r in picked]
+        if len(moving) != len(picked):
+            return
+        if step < 0:
+            i = rows.index(moving[0])
+            if i > 0:
+                self.move_rows(moving, parent, before=rows[i - 1])
+        else:
+            i = rows.index(moving[-1])
+            if i + 1 < len(rows):
+                self.move_rows(moving, parent, after=rows[i + 1])
+
+    def move_rows(self, items, parent, before=None, after=None):
+        """Move rows into `parent` (a group or block row, None for the top),
+        before or after one of its rows or else at its end: the objects
+        change group and drawing order, in one step to undo."""
+        if parent is not None and self._key(parent).startswith("o:"):
+            parent = parent.parent()
+        items = [it for it in items if not _inside_any(it, items)]
+        if not items or _inside_any(parent, items, itself=True):
+            return
+        anchor = before or after
+        if anchor is not None and _inside_any(anchor, items, itself=True):
+            return
+        if parent is None:
+            chain, block = [], None
+        else:
+            node = self._nodes[self._key(parent)]
+            chain, block = node.key.split(GROUP_SEP), node.block_id
+        fields = {}
+        for item in items:
+            key = self._key(item)
+            if key.startswith("o:"):
+                obj = self.scene.get(key[2:])
+                fields[obj.id] = {
+                    "group_id": GROUP_SEP.join(chain) or None,
+                    "block_id": obj.block_id if obj.block_id == block
+                    else None}
+                continue
+            node = self._nodes[key]
+            depth = len(node.key.split(GROUP_SEP))
+            for obj in node.all_objs():
+                new = chain + tree_chain(obj)[depth - 1:]
+                fields[obj.id] = {"group_id": None
+                                  if new == [f"block-{obj.id}"]
+                                  else GROUP_SEP.join(new)}
+        order = [o.id for o in self.scene.all()]
+        moving = [i for i in order if i in fields]
+        rest = [i for i in order if i not in fields]
+        if anchor is not None:
+            ids = {o.id for o in self.objects_of(anchor)}
+            spots = [n for n, i in enumerate(rest) if i in ids]
+            at = spots[0] if before is not None else spots[-1] + 1
+        elif parent is not None:
+            ids = {o.id for o in self.objects_of(parent)} - set(fields)
+            spots = [n for n, i in enumerate(rest) if i in ids]
+            at = spots[-1] + 1 if spots else len(rest)
+        else:
+            at = len(rest)
+        changes = {i: f for i, f in fields.items()
+                   if any(getattr(self.scene.get(i), k) != v
+                          for k, v in f.items())}
+        new_order = rest[:at] + moving + rest[at:]
+        if not changes and new_order == order:
+            return
+        if parent is not None:
+            self._expanded.add(self._key(parent))
+        self.history.checkpoint("move in structure")
+        with self.scene.batched():
+            for obj_id, f in changes.items():
+                self.scene.update(obj_id, **f)
+            self.scene.set_order(new_order)
 
     # -- the row menu --
 
@@ -493,6 +664,8 @@ class StructurePanel(QWidget):
             item.setSelected(True)
         menu = QMenu(self)
         node = self._nodes.get(self._key(item))
+        if self._key(item).startswith("o:") or self._block_of(item):
+            menu.addAction("Rename", lambda: self.edit_name(item))
         if self.run_command is not None:
             menu.addAction("Zoom to selection",
                            lambda: self.run_command("zoomselected"))
@@ -521,6 +694,16 @@ class StructurePanel(QWidget):
             self._updating = False
         self._picked_in_tree()
         self._selection_changed()
+
+
+def _inside_any(item, items, itself=False) -> bool:
+    """Whether a row lies under one of `items`, or is one if `itself`."""
+    node = item if itself else (item.parent() if item is not None else None)
+    while node is not None:
+        if node in items:
+            return True
+        node = node.parent()
+    return False
 
 
 def _unhide(item):

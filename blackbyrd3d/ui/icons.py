@@ -1825,6 +1825,127 @@ def list_icon(name: str) -> QIcon:
     return QIcon(_Drawn(_LIST_GLYPHS[name], _MARK, 1.3))
 
 
+# -- structure rows ---------------------------------------------------------
+# What a row of the Structure panel holds, drawn in the 16x16 mark box.
+
+def _kind_point(p):
+    for a, b in ((2, 5), (11, 14)):
+        p.drawLine(QPointF(a, 8), QPointF(b, 8))
+        p.drawLine(QPointF(8, a), QPointF(8, b))
+    _dot(p, 8, 8, r=2)
+
+
+def _kind_curve(p):
+    path = QPainterPath(QPointF(2.5, 13))
+    path.cubicTo(8, 15, 6, 2, 13.5, 3)
+    p.drawPath(path)
+    _dot(p, 2.5, 13, r=1.3)
+    _dot(p, 13.5, 3, r=1.3)
+
+
+def _kind_surface(p):
+    path = QPainterPath(QPointF(2, 12))
+    path.cubicTo(5, 10, 7, 13, 10, 12)
+    path.lineTo(14, 5)
+    path.cubicTo(11, 6, 9, 3, 6, 5)
+    path.closeSubpath()
+    p.fillPath(path, _FILL)
+    p.drawPath(path)
+
+
+def _cube(p, ink=None):
+    if ink is not None:
+        pen = QPen(p.pen())
+        pen.setColor(ink)
+        p.setPen(pen)
+    outline = QPainterPath(QPointF(2.5, 5.5))
+    for c in ((5.5, 2.5), (13.5, 2.5), (13.5, 10.5), (10.5, 13.5),
+              (2.5, 13.5)):
+        outline.lineTo(*c)
+    outline.closeSubpath()
+    p.fillPath(outline, _FILL)
+    p.drawPath(outline)
+    p.drawLine(QPointF(2.5, 5.5), QPointF(10.5, 5.5))
+    p.drawLine(QPointF(10.5, 5.5), QPointF(13.5, 2.5))
+    p.drawLine(QPointF(10.5, 5.5), QPointF(10.5, 13.5))
+
+
+def _kind_solid(p):
+    _cube(p)
+
+
+def _kind_block(p):
+    _cube(p, _ACCENT)
+
+
+def _kind_mesh(p):
+    rim = [QPointF(8, 2), QPointF(13.2, 5), QPointF(13.2, 11),
+           QPointF(8, 14), QPointF(2.8, 11), QPointF(2.8, 5)]
+    p.fillPath(_ring_path(rim), _FILL)
+    p.drawPath(_ring_path(rim))
+    for corner in rim:
+        p.drawLine(QPointF(8, 8.5), corner)
+
+
+def _ring_path(points):
+    path = QPainterPath(points[0])
+    for c in points[1:]:
+        path.lineTo(c)
+    path.closeSubpath()
+    return path
+
+
+def _kind_pointcloud(p):
+    for x, y in ((3, 11), (5.5, 5), (8, 9), (11, 4), (12.5, 11.5),
+                 (7.5, 13.5), (10, 7.5), (3.5, 7.5)):
+        _dot(p, x, y, r=1.1, color=_STROKE)
+
+
+def _kind_group(p):
+    back, front = QPainterPath(), QPainterPath()
+    back.addRoundedRect(QRectF(2.5, 2.5, 8, 8), 1.5, 1.5)
+    front.addRoundedRect(QRectF(5.5, 5.5, 8, 8), 1.5, 1.5)
+    p.drawPath(back.subtracted(front))
+    p.fillPath(front, _FILL)
+    p.drawPath(front)
+
+
+def _kind_picture(p):
+    p.fillRect(QRectF(2.5, 3.5, 11, 9), _FILL)
+    p.drawRect(QRectF(2.5, 3.5, 11, 9))
+    p.drawPolyline(QPolygonF([QPointF(2.5, 12), QPointF(6.5, 7.5),
+                              QPointF(9, 10), QPointF(10.5, 8.5),
+                              QPointF(13.5, 11.5)]))
+    _dot(p, 10.5, 6, r=1.1)
+
+
+def _kind_hatch(p):
+    p.drawRect(QRectF(2.5, 2.5, 11, 11))
+    p.save()
+    p.setClipRect(QRectF(2.5, 2.5, 11, 11))
+    p.setPen(QPen(_FADED, 1))
+    for x in range(-8, 16, 4):
+        p.drawLine(QPointF(x, 14), QPointF(x + 12, 2))
+    p.restore()
+
+
+_KIND_GLYPHS = {
+    "point": _kind_point, "curve": _kind_curve, "surface": _kind_surface,
+    "solid": _kind_solid, "mesh": _kind_mesh,
+    "pointcloud": _kind_pointcloud, "block": _kind_block,
+    "group": _kind_group, "picture": _kind_picture, "hatch": _kind_hatch,
+    "compound": _kind_group,
+}
+
+
+@functools.cache
+def kind_icon(kind: str) -> QIcon:
+    """A Structure row's mark: what an object is ("point", "curve",
+    "surface", "solid", "mesh", "pointcloud", ...), or "block" or
+    "group" for a row that holds others."""
+    return QIcon(_Drawn(_KIND_GLYPHS.get(kind, _kind_group), _MARK, 1.25))
+
+
 def swatch(rgb) -> QIcon:
     """A small rounded square of colour, for a drop-down entry that is a
     colour: the Ink and Layer colour of a hatch, or one picked for it."""

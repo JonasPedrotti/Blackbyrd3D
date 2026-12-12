@@ -39,7 +39,7 @@ from ..core.layout import (DETAIL_MODES, DETAIL_VIEWS, PAPER_SIZES, SECTION_FILL
                            scale_presets, section_fills_of, sheet_label)
 from ..core.dimension import DimensionShape
 from ..core.level import LevelShape
-from ..core.scene import outer_group
+from ..core.scene import group_chain, outer_group
 from ..core.text import TextShape
 from ..core.linetype import LINETYPES
 from ..utils.units import (TO_MM, format_paper_length, format_paper_size,
@@ -1822,6 +1822,29 @@ class PropertiesPanel(QWidget):
         objs = self.selection.objects()
         return objs[0] if len(objs) == 1 else None
 
+    def _picked_block(self) -> str | None:
+        """The block whose placed copy is picked, as a click on it picks
+        it: its own parts the outermost of what is picked."""
+        many = self._many_model()
+        if not many:
+            return None
+
+        def depth(o):
+            return len(group_chain(o.group_id)) or (1 if o.block_id else 0)
+
+        top = min(depth(o) for o in many)
+        ids = {o.block_id for o in many if depth(o) == top}
+        block = ids.pop() if len(ids) == 1 else None
+        return block if block in self.scene.block_defs else None
+
+    def _many_model(self) -> list:
+        """The model objects picked when there are several, for the rows
+        that change them all at once: layer and colour."""
+        if self._paper_picks():
+            return []
+        objs = self.selection.objects()
+        return objs if len(objs) > 1 else []
+
     def _sheet_picks(self, kind: str) -> list:
         """What is picked on the sheet of one kind: "object" or "detail".
 
@@ -3096,7 +3119,28 @@ class PropertiesPanel(QWidget):
         for layer in self.scene.layers.all():
             self.layer_combo.addItem(layer.name, layer.id)
 
-        if obj is None:
+        many = self._many_model()
+        if many:
+            self._blank_editors()
+            self.user_text.show_for(None)
+            self.measure_label.setText(f"{len(many)} objects")
+            block = self._picked_block()
+            if block is not None:
+                self.name_edit.setEnabled(True)
+                self.name_edit.setText(self.scene.block_defs[block]["name"])
+                self.name_edit.setCursorPosition(0)
+            layers = {o.layer_id for o in many}
+            self.layer_combo.setEnabled(True)
+            self.layer_combo.setCurrentIndex(
+                self.layer_combo.findData(layers.pop())
+                if len(layers) == 1 else -1)
+            self.color_widget.setEnabled(True)
+            inks = {self._ink_of(o) for o in many}
+            if len(inks) == 1:
+                self._show_swatch(inks.pop())
+            self.color_reset.setEnabled(
+                any(o.color is not None for o in many))
+        elif obj is None:
             self._blank_editors()
             self.layer_combo.setEnabled(False)
             self.user_text.show_for(None)
@@ -4007,7 +4051,10 @@ class PropertiesPanel(QWidget):
     def _pick_color(self):
         obj, _paper = self._current()
         if obj is None:
-            return
+            many = self._many_model()
+            if not many:
+                return
+            obj = many[0]
         from PySide6.QtGui import QColor
         from .color_picker import get_color
         current = QColor.fromRgbF(*self._ink_of(obj))
@@ -4018,6 +4065,7 @@ class PropertiesPanel(QWidget):
     def _set_color(self, rgb):
         obj, paper = self._current()
         if obj is None:
+            self._change_many("object colour", color=tuple(rgb))
             return
         if paper:
             self._paper_edit("object colour", obj, color=tuple(rgb))
@@ -4027,7 +4075,10 @@ class PropertiesPanel(QWidget):
 
     def _reset_color(self):
         obj, paper = self._current()
-        if obj is None or obj.color is None:
+        if obj is None:
+            self._change_many("object colour", color=None)
+            return
+        if obj.color is None:
             return
         if paper:
             self._paper_edit("object colour", obj, color=None)
@@ -4182,6 +4233,17 @@ class PropertiesPanel(QWidget):
             return
         obj, paper = self._current()
         name = self.name_edit.text().strip()
+        block = self._picked_block() if obj is None else None
+        if block is not None:
+            if name == self.scene.block_defs[block]["name"]:
+                return
+            if self.scene.block_name_free(block, name):
+                self.history.checkpoint("rename block")
+                self.scene.rename_block(block, name)
+            else:
+                # empty, or another block's name
+                self.name_edit.setText(self.scene.block_defs[block]["name"])
+            return
         if obj is None or not name or name == obj.name:
             return
         if paper:
@@ -4194,12 +4256,25 @@ class PropertiesPanel(QWidget):
         if self._updating:
             return
         obj, paper = self._current()
+        if obj is None and not paper:
+            layer_id = self.layer_combo.currentData()
+            if layer_id:
+                self._change_many("change layer", layer_id=layer_id)
+            return
         if obj is None or paper:            # paper geometry has no layer
             return
         layer_id = self.layer_combo.currentData()
         if layer_id and layer_id != obj.layer_id:
             self.history.checkpoint("change layer")
             self.scene.update(obj.id, layer_id=layer_id)
+
+    def _change_many(self, label, **fields):
+        many = self._many_model()
+        changed = [o.id for o in many
+                   if any(getattr(o, k) != v for k, v in fields.items())]
+        if changed:
+            self.history.checkpoint(label)
+            self.scene.update_many(changed, **fields)
 
     def _change_linetype(self):
         if self._updating:

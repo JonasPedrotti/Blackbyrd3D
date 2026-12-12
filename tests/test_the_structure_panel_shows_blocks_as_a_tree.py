@@ -59,10 +59,10 @@ def _row(panel, text):
 def test_assemblies_nest_and_copies_are_numbered():
     _scene, _selection, panel, _objs = _assembly()
     assert _tree(panel) == [
-        ("Base", [("Screw #1", [("Shank 1", [])]),
-                  ("Screw #2", [("Shank 2", [])]),
-                  ("Plate", [])]),
-        ("Loose objects", [("Curve", [])]),
+        ("Base", [("Plate", []),
+                  ("Screw #1", [("Shank 1", [])]),
+                  ("Screw #2", [("Shank 2", [])])]),
+        ("Curve", []),
     ]
 
 
@@ -132,3 +132,101 @@ def test_structure_and_blockmanager_open_the_panel():
     assert resolve("structure").name == "structure"
     assert resolve("blockmanager").name == "structure"
     assert resolve("blocklist").name == "blocklist"
+
+
+def test_a_block_row_lets_properties_change_layer_and_colour_of_all():
+    from blackbyrd3d.ui.properties import PropertiesPanel
+    scene, selection, panel, objs = _assembly()
+    other = scene.layers.create("Other")
+    props = PropertiesPanel(scene, selection, panel.history)
+    _row(panel, "Screw #1").setSelected(True)
+    _row(panel, "Screw #2").setSelected(True)
+    assert props.layer_combo.isEnabled()
+    props.layer_combo.setCurrentIndex(props.layer_combo.findData(other.id))
+    props._set_color((1.0, 0.0, 0.0))
+    for key in ("screw1", "screw2"):
+        assert scene.get(objs[key].id).layer_id == other.id
+        assert scene.get(objs[key].id).color == (1.0, 0.0, 0.0)
+    assert scene.get(objs["plate"].id).layer_id != other.id
+    props._reset_color()
+    assert scene.get(objs["screw1"].id).color is None
+
+
+def test_rename_from_the_row_menu_opens_the_name():
+    _scene, _selection, panel, _objs = _assembly()
+    row = _row(panel, "Plate")
+    panel.edit_name(row)
+    assert panel.tree.isPersistentEditorOpen(row, 0) or \
+        panel.tree.state() == panel.tree.State.EditingState
+    group = _row(panel, "Base")
+    assert not group.flags() & Qt.ItemFlag.ItemIsEditable
+
+
+def test_a_dropped_object_joins_the_group_and_undo_takes_it_back():
+    scene, _selection, panel, objs = _assembly()
+    panel.move_rows([_row(panel, "Curve")], _row(panel, "Screw #1"))
+    curve = scene.get(objs["curve"].id)
+    assert curve.group_id == "A" + GROUP_SEP + "S1"
+    assert ("Screw #1", [("Shank 1", []), ("Curve", [])]) in _tree(panel)[0][1]
+    panel.history.undo()
+    assert scene.get(objs["curve"].id).group_id is None
+    assert _tree(panel)[-1] == ("Curve", [])
+
+
+def test_a_part_dragged_out_of_a_block_is_its_own_object():
+    scene, _selection, panel, objs = _assembly()
+    panel.move_rows([_row(panel, "Plate")], None)
+    plate = scene.get(objs["plate"].id)
+    assert plate.group_id is None and plate.block_id is None
+    # the base's own part gone, what is left is a group of screws
+    assert [row[0] for row in _tree(panel)] == ["Group", "Curve", "Plate"]
+
+
+def test_a_block_moves_with_all_it_holds():
+    scene, _selection, panel, objs = _assembly()
+    panel.move_rows([_row(panel, "Screw #2")], None,
+                    before=_row(panel, "Base"))
+    assert scene.get(objs["screw2"].id).group_id == "S2"
+    assert scene.get(objs["screw2"].id).block_id == "screw"
+    assert [row[0] for row in _tree(panel)] == ["Screw #1", "Base", "Curve"]
+
+
+def test_the_arrows_change_the_order():
+    _scene, _selection, panel, _objs = _assembly()
+    _row(panel, "Curve").setSelected(True)
+    panel.move_step(-1)
+    assert [row[0] for row in _tree(panel)] == ["Curve", "Base"]
+    _row(panel, "Base").setSelected(True)
+    panel.move_step(-1)
+    assert [row[0] for row in _tree(panel)] == ["Curve", "Base"]
+
+
+def test_a_block_is_renamed_in_the_tree_for_every_copy():
+    scene, _selection, panel, _objs = _assembly()
+    row = _row(panel, "Screw #2")
+    panel.edit_name(row)
+    assert row.text(0) == "Screw"
+    row.setText(0, "Bolt")
+    QApplication.processEvents()
+    assert scene.block_defs["screw"]["name"] == "Bolt"
+    assert _row(panel, "Bolt #1") and _row(panel, "Bolt #2")
+    panel.history.undo()
+    assert scene.block_defs["screw"]["name"] == "Screw"
+
+
+def test_a_block_takes_no_name_another_block_has():
+    scene, _selection, _panel, _objs = _assembly()
+    assert not scene.rename_block("screw", "Base")
+    assert scene.block_defs["screw"]["name"] == "Screw"
+
+
+def test_properties_renames_the_picked_block():
+    from blackbyrd3d.ui.properties import PropertiesPanel
+    scene, selection, panel, _objs = _assembly()
+    props = PropertiesPanel(scene, selection, panel.history)
+    _row(panel, "Base").setSelected(True)
+    assert props.name_edit.isEnabled()
+    assert props.name_edit.text() == "Base"
+    props.name_edit.setText("Frame")
+    props._rename()
+    assert scene.block_defs["base"]["name"] == "Frame"
