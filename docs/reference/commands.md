@@ -230,7 +230,7 @@ Commands that need a file open a filtered chooser by default. Append
 |---|---|
 | `audit` | Check every object's geometry for validity. |
 | `block` | Turn a selection into a block definition: pick the objects, then the base point, then name it. The objects stay where they are as its first instance, grouped; 'explodeblock' opens it again. The base point is where 'insert' later puts its point. |
-| `blocklist` (`blockmanager`) | List the block definitions with their instance counts. |
+| `blocklist` | List the block definitions with their instance counts. |
 | `breptomesh` (`meshify`) | Convert BREP objects into lightweight native meshes. |
 | `bringforward` (`bringforwards`) | Nudge the selected objects one step towards the front. |
 | `bringtofront` (`bf`) | Draw the selected objects on top of overlapping ones. |
@@ -252,6 +252,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `sendbackward` (`sendbackwards`) | Nudge the selected objects one step towards the back. |
 | `sendtoback` (`sb`) | Draw the selected objects behind overlapping ones. |
 | `setusertext` (`setattributeusertext`) | Set a key of user text on the selected objects, as Rhino's SetUserText does. |
+| `structure` (`blockmanager`, `blocktree`) | Open the Structure panel: the drawing's blocks and groups as a tree, sub-assemblies inside their assemblies. A click on a row selects it, the eye and the padlock hide and lock it, the row menu zooms, isolates, explodes a block or selects all its copies. |
 | `ungroup` | Take the outermost group off the selected objects. Blocks open only when nothing but blocks is selected: picked beside other objects they stay closed, so a block is never exploded by accident. |
 | `unlockall` (`unlock`) | Unlock every locked object, and every locked item on every sheet, whichever space it is run from. A detail's view lock is not one of them: that is `detaillock`'s. |
 | `unlockselected` | Unlock the locked objects you pick and leave the rest locked. |

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Structure panel.** A tab between Layers and Sheets shows blocks and
+  groups as a tree, assemblies from STEP with their sub-assemblies; a row
+  selects, hides or locks what it holds, and `structure` opens it.
 - **Sheets as DXF like the print.** The paper edge, title block, scale
   labels, leaders and every dimension go out, lines stop at the detail
   frame, and a shaded or perspective detail is placed as a picture.
