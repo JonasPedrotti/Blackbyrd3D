@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Detail display in Properties.** A picked detail offers every display
+  mode (Technical, Hidden, Wireframe, Shaded, Plaster) in a list, and
+  switches for its border and scale label.
 - **Sheets as DXF like the print.** The paper edge, title block, scale
   labels, leaders and every dimension go out, lines stop at the detail
   frame, and a shaded or perspective detail is placed as a picture.

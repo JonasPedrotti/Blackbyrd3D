@@ -7,9 +7,10 @@ import numpy as np
 from ..core import clipping
 from ..core import geometry as g
 from ..core.layout import (
-    DETAIL_VIEWS, PAPER_SIZES, DetailView, Layout, LinearDim, TextNote,
-    annotation_style, default_note_height, format_scale, hatch_patterns_of,
-    parse_scale, pattern_label, pattern_named, unique_layout_name,
+    DETAIL_MODES, DETAIL_VIEWS, PAPER_SIZES, DetailView, Layout, LinearDim,
+    TextNote, annotation_style, default_note_height, format_scale,
+    hatch_patterns_of, parse_scale, pattern_label, pattern_named,
+    unique_layout_name,
 )
 from ..utils.units import TO_MM, format_paper_size, paper_units
 # a detail view named "front" should look where the front view looks
@@ -292,8 +293,7 @@ def cmd_detailmode(ctx):
         yield  # pragma: no cover
     mode = yield OptionReq(
         "Display mode",
-        options=["Technical", "Hidden", "Wireframe", "Shaded", "Plaster",
-                 "PlasterColor"],
+        options=list(DETAIL_MODES),
         default="Hidden")
     detail.display_mode = mode.lower()
     ctx.viewport.layout_view._hlr_cache.pop(detail.id, None)
