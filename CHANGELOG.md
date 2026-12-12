@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Detail display in Properties.** A picked detail offers every display
+  mode (Technical, Hidden, Wireframe, Shaded, Plaster) in a list, and
+  switches for its border and scale label.
 - **SpaceMouse moves the selection.** With something selected the puck
   moves and turns it about the gumball pivot, as in Solid Edge, and the
   mouse keeps orbiting meanwhile; with nothing selected it moves the view.

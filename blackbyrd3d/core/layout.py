@@ -734,6 +734,12 @@ DETAIL_VIEWS = ("Top", "Front", "Right", "Left", "Back", "Bottom",
                 "Isometric", "Perspective")
 
 
+# How a detail can draw the model, as Properties and `detailmode` offer
+# it; a display_mode is the name lowercased.
+DETAIL_MODES = ("Technical", "Hidden", "Wireframe", "Shaded", "Plaster",
+                "PlasterColor")
+
+
 def detail_view_name(detail) -> str | None:
     """The named view a detail looks along, or None when it was aimed by
     hand."""

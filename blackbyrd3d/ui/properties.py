@@ -32,7 +32,7 @@ from ..core.layers import (HATCH_BACKGROUND_NONE, HATCH_INK,
                            HATCH_LAYER_COLOR, MAX_CUT_LINE_WIDTH,
                            MIN_HATCH_SPACING, PATH_SEPARATOR,
                            hatch_token_rgb, section_fill_dict)
-from ..core.layout import (DETAIL_VIEWS, PAPER_SIZES, SECTION_FILLS,
+from ..core.layout import (DETAIL_MODES, DETAIL_VIEWS, PAPER_SIZES, SECTION_FILLS,
                            DetailView, PaperObject, TextNote,
                            detail_aimed_at, detail_view_name,
                            hatch_patterns_of, parse_scale, pattern_label,
@@ -1420,12 +1420,31 @@ class PropertiesPanel(QWidget):
             "is. Its frame still moves and resizes.")
         self.detail_locked.clicked.connect(self._change_detail_lock)
         form.addRow("Lock", self.detail_locked)
-        # a line drawing's dashed hidden edges, on or off (Hidden/Technical)
-        self.detail_hidden_lines = QCheckBox("Show hidden lines dashed")
-        self.detail_hidden_lines.setObjectName("detail_hidden_lines")
-        self.detail_hidden_lines.clicked.connect(
-            self._change_detail_hidden_lines)
-        form.addRow("Hidden lines", self.detail_hidden_lines)
+        # how the detail draws the model, as `detailmode` sets it
+        self.detail_mode_combo = QComboBox()
+        self.detail_mode_combo.setObjectName("detail_mode")
+        self.detail_mode_combo.addItems(list(DETAIL_MODES))
+        self.detail_mode_combo.setToolTip(
+            "Technical: lines, hidden edges left out. Hidden: lines, hidden "
+            "edges dashed. Wireframe, Shaded, Plaster and PlasterColor draw "
+            "the model as the viewport does.")
+        self.detail_mode_combo.currentTextChanged.connect(
+            self._change_detail_mode)
+        form.addRow("Display", self.detail_mode_combo)
+        # the frame round the detail and its scale in the corner
+        self.detail_show_row = QWidget()
+        show_line = QHBoxLayout(self.detail_show_row)
+        show_line.setContentsMargins(0, 0, 0, 0)
+        self.detail_border = QCheckBox("Border")
+        self.detail_border.setObjectName("detail_border")
+        self.detail_border.clicked.connect(self._change_detail_border)
+        self.detail_label = QCheckBox("Scale label")
+        self.detail_label.setObjectName("detail_label")
+        self.detail_label.clicked.connect(self._change_detail_label)
+        show_line.addWidget(self.detail_border)
+        show_line.addWidget(self.detail_label)
+        show_line.addStretch(1)
+        form.addRow("Show", self.detail_show_row)
         # a detail only: the layers it leaves out (#38)
         self.detail_layers = _DetailLayers(self._set_detail_layers)
         form.addRow("Hidden here", self.detail_layers)
@@ -1961,7 +1980,7 @@ class PropertiesPanel(QWidget):
             self._show_scale(detail)
             self._show_detail_view(detail)
             self._show_detail_lock(detail)
-            self._show_detail_hidden_lines(detail)
+            self._show_detail_look(detail)
             self._show_detail_layers(detail)
             self._show_detail_clips(detail)
         self._show_hatch()
@@ -3053,7 +3072,8 @@ class PropertiesPanel(QWidget):
         self.form.setRowVisible(self.scale_combo, detail)
         self.form.setRowVisible(self.detail_view_combo, detail)
         self.form.setRowVisible(self.detail_locked, detail)
-        self.form.setRowVisible(self.detail_hidden_lines, detail)
+        self.form.setRowVisible(self.detail_mode_combo, detail)
+        self.form.setRowVisible(self.detail_show_row, detail)
         # one detail's own; refresh shows it again for a single detail
         self.form.setRowVisible(self.detail_layers, False)
         self.form.setRowVisible(self.detail_clips, False)
@@ -3309,26 +3329,38 @@ class PropertiesPanel(QWidget):
         self.detail_view_combo.setEnabled(not detail.locked)
         self.scale_combo.setEnabled(not detail.locked)
 
-    def _show_detail_hidden_lines(self, detail: DetailView):
-        """Offered for a detail drawn as lines; a shaded or wireframe one
-        draws its model in 3D and has no hidden lines to show."""
-        lines = detail.display_mode in ("hidden", "technical")
-        with QSignalBlocker(self.detail_hidden_lines):
-            self.detail_hidden_lines.setChecked(
-                detail.display_mode == "hidden")
-        self.detail_hidden_lines.setEnabled(lines)
-        self.detail_hidden_lines.setToolTip(
-            "Draws the edges behind the model's faces as dashed lines."
-            if lines else "Only a detail drawn as Hidden or Technical "
-            "has hidden lines. Run detailmode to change it.")
+    def _show_detail_look(self, detail: DetailView):
+        mode = next((m for m in DETAIL_MODES
+                     if m.lower() == detail.display_mode), None)
+        with QSignalBlocker(self.detail_mode_combo):
+            if mode is None:       # a mode only a script sets, shown as is
+                self.detail_mode_combo.setCurrentIndex(-1)
+            else:
+                self.detail_mode_combo.setCurrentText(mode)
+        with QSignalBlocker(self.detail_border):
+            self.detail_border.setChecked(detail.show_border)
+        with QSignalBlocker(self.detail_label):
+            self.detail_label.setChecked(detail.show_label)
 
-    def _change_detail_hidden_lines(self, on: bool):
+    def _change_detail_mode(self, name: str):
         detail = self._detail_pick()
-        if self._updating or detail is None                 or detail.display_mode not in ("hidden", "technical"):
+        if self._updating or detail is None or not name:
             return
-        mode = "hidden" if on else "technical"
-        if detail.display_mode != mode:
-            self._paper_edit("detail hidden lines", detail, display_mode=mode)
+        if detail.display_mode != name.lower():
+            self._paper_edit("detail display", detail,
+                             display_mode=name.lower())
+
+    def _change_detail_border(self, on: bool):
+        detail = self._detail_pick()
+        if self._updating or detail is None or detail.show_border == bool(on):
+            return
+        self._paper_edit("detail border", detail, show_border=bool(on))
+
+    def _change_detail_label(self, on: bool):
+        detail = self._detail_pick()
+        if self._updating or detail is None or detail.show_label == bool(on):
+            return
+        self._paper_edit("detail label", detail, show_label=bool(on))
 
     def _change_detail_lock(self, on: bool):
         detail = self._detail_pick()
