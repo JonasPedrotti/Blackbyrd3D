@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Paste 2D geometry onto a sheet.** Curves, points, text and hatches
+  copied or cut in the model and pasted on a sheet land there, their lower
+  left corner on the paper's. Level text becomes the sheet's own editable
+  text, and a sheet full of geometry pans, zooms and picks fast.
 - **Mate puts parts together.** Click a face of one part and a face of
   another and the part slides there as if pulled by a magnet: flat faces
   lie on each other, round ones share an axis. Flip and Offset adjust it,

@@ -162,6 +162,14 @@ def _drawing_of(lay):
     drawn = []
     lv._draw_segs = lambda mvp, segs, color, width: drawn.append(
         (segs, color, width))
+
+    def batches(groups, mvp):
+        import numpy as np
+        for key, members in groups.items():
+            color, lineweight = key[-2:]
+            drawn.append((np.concatenate(members), color,
+                          max(1.0, lineweight * lv.px_per_mm)))
+    lv._draw_sheet_batches = batches
     lv._paint_objects(lay, lv._paper_mvp())
     return drawn
 

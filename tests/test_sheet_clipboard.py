@@ -203,3 +203,66 @@ def test_copying_nothing_leaves_the_clipboard_alone(sheets):
     w._copy_selected()                   # nothing picked: not a way to empty it
     w._paste()
     assert len(one.objects) == 2
+
+
+# -- flat model geometry pasted onto a sheet ------------------------------------
+
+def test_flat_curves_copied_in_the_model_land_on_the_sheet(sheets):
+    """At the paper's lower left corner, not wherever they lay in the
+    model, which may be far off the paper."""
+    w, _lv, one, _two, _box, said = sheets
+    w.viewport.set_space("model")
+    line = w.scene.add(g.make_line((5000.0, 3000.0, 7.0),
+                                   (5040.0, 3020.0, 7.0)))
+    w.selection.set([line.id])
+    w._cut_selected()
+    w.switch_space(one.id)
+    w.viewport.layout_view.entered_detail = None
+    w._paste()
+    assert line.id not in w.scene.objects
+    assert len(one.objects) == 2
+    lo, hi = g.bbox(one.objects[-1].shape)
+    assert lo == pytest.approx((0.0, 0.0, 0.0), abs=1e-6)
+    assert hi == pytest.approx((40.0, 20.0, 0.0),
+                               abs=1e-6)
+    assert w.viewport.layout_view.selected == [("object", one.objects[-1])]
+    assert one.name in said[-1]
+    w.history.undo()
+    assert len(w.scene.layouts[0].objects) == 1
+
+
+def test_a_copy_holding_a_solid_still_goes_to_the_model(sheets):
+    w, _lv, one, _two, box, _said = sheets
+    w.viewport.set_space("model")
+    line = w.scene.add(g.make_line((0.0, 0.0, 0.0), (10.0, 0.0, 0.0)))
+    w.selection.set([box.id, line.id])
+    w._copy_selected()
+    w.switch_space(one.id)
+    w.viewport.layout_view.entered_detail = None
+    w._paste()
+    assert len(w.scene.all()) == 4
+    assert len(one.objects) == 1
+
+
+def test_level_text_becomes_the_sheets_own_text(sheets):
+    """Not the outlines of its letters: those are thousands of polylines a
+    line of text, unfilled, and cannot be edited as text."""
+    from blackbyrd3d.core.text_object import TextShape
+    w, _lv, one, _two, _box, _said = sheets
+    w.viewport.set_space("model")
+    text = w.scene.add(TextShape("PLAN", 5.0, origin=(800.0, 600.0, 0.0)))
+    turned = w.scene.add(g.rotate(TextShape("SIDE", 5.0), (0, 0, 0),
+                                  (0, 0, 1), 90.0))
+    w.selection.set([text.id, turned.id])
+    w._copy_selected()
+    w.switch_space(one.id)
+    w.viewport.layout_view.entered_detail = None
+    notes_before = len(one.notes)
+    w._paste()
+    note = one.notes[-1]
+    assert len(one.notes) == notes_before + 1
+    assert (note.text, note.height) == ("PLAN", 5.0)
+    assert note.x > 0.0 and note.y > 0.0
+    # turned text stays geometry, where it reads as it did
+    assert len(one.objects) == 2
+    assert isinstance(one.objects[-1].shape, TextShape)

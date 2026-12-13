@@ -2599,6 +2599,9 @@ class MainWindow(QMainWindow):
         if kind == "sheet":
             self._paste_on_sheet(items)
             return
+        live = {la.id: la for la in self.scene.layers.all()}
+        if self._paste_flat_on_sheet(items, live.get):
+            return
         from .fileio.progress import Cancelled
         try:
             with self._paste_card("Pasting",
@@ -2664,6 +2667,11 @@ class MainWindow(QMainWindow):
                     return
                 items = shared_clipboard.model_items(
                     record, progress.part(0.0, 0.6))
+                layers = self.scene.layers
+                if self._paste_flat_on_sheet(
+                        items, lambda where: where and layers.find_by_path(
+                            where["path"])):
+                    return
                 # read just now, so nothing else holds them: no copy needed
                 self._paste_in_model(items, progress.part(0.6, 1.0),
                                      layer_for=shared_clipboard.layer_for,
@@ -2735,6 +2743,46 @@ class MainWindow(QMainWindow):
         said = f" ({'; '.join(notes)})" if notes else ""
         self.ctx.echo(f"Pasted {len(pasted)} object(s) from Rhino"
                       f"{where}{said}.")
+
+    def _paste_flat_on_sheet(self, items, layer_of) -> bool:
+        """Flat curves, points, text and hatches pasted while a sheet shows
+        land on that sheet as paper geometry, their lower left corner on the
+        paper's, so they never turn up far off it. Level text becomes the
+        sheet's own text, filled and editable, rather than the outlines of
+        its letters. False, and nothing done, when anything is 3D or no
+        sheet is showing."""
+        lv = self.viewport.layout_view
+        lay = lv.layout if self.viewport.space != "model" else None
+        if lay is None or lv.entered_detail or not items or not all(
+                _flat_2d(shape) for _, shape, _ in items):
+            return False
+        import numpy as np
+        from .core import geometry as g
+        boxes = np.asarray([g.bbox(shape) for _, shape, _ in items], float)
+        low = boxes[:, 0].min(axis=0)
+        offset = (-low[0], -low[1], -low[2])
+        self.history.checkpoint("paste")
+        pasted = []
+        for name, shape, ref in items:
+            note = _sheet_note_for(shape, offset)
+            if note is not None:
+                lay.notes.append(note)
+                pasted.append(("note", note))
+                continue
+            paper = lay.add(g.translate(shape, offset), name=name or None)
+            layer = layer_of(ref)
+            if layer is not None:
+                paper.color = layer.color
+                paper.linetype = layer.linetype
+                if layer.print_width > 0:
+                    paper.lineweight = layer.print_width
+            pasted.append(("object", paper))
+        lv.selected = pasted
+        lv.corners = []
+        self.scene.notify("layouts")
+        self.viewport.update()
+        self.ctx.echo(f"Pasted {len(pasted)} object(s) onto {lay.name}.")
+        return True
 
     def _paste_on_sheet(self, items):
         """Put copied sheet items onto whichever sheet is showing."""
@@ -4683,6 +4731,43 @@ def _many_faces_in(items) -> bool:
             if faces > _BIG_PASTE_FACES:
                 return True
     return False
+
+
+def _flat_2d(shape) -> bool:
+    """A curve, point, text or hatch lying flat, parallel to the XY plane."""
+    from .core import geometry as g
+    from .core.hatch import HatchShape
+    from .core.text_object import TextShape
+    if not isinstance(shape, (HatchShape, TextShape)) and \
+            g.shape_kind(shape) not in ("curve", "point"):
+        return False
+    lo, hi = g.bbox(shape)
+    return abs(hi[2] - lo[2]) <= 1e-6 * max(1.0, hi[0] - lo[0], hi[1] - lo[1])
+
+
+def _sheet_note_for(shape, offset):
+    """The sheet text a model text becomes, moved by `offset`, or None for
+    anything but text reading level and unmirrored: a sheet's text has no
+    turn of its own, and leaving one out would move the letters."""
+    import numpy as np
+    from .core.layout import TextNote
+    from .core.text_object import TextShape
+    if not isinstance(shape, TextShape):
+        return None
+    frame = shape.frame
+    x_axis, y_axis = frame[:3, 0], frame[:3, 1]
+    size = float(np.linalg.norm(x_axis))
+    if (size < 1e-12
+            or not np.allclose(x_axis, (size, 0.0, 0.0), atol=1e-9 * size)
+            or not np.allclose(y_axis, (0.0, size, 0.0), atol=1e-9 * size)):
+        return None
+    x, y, _z = shape.origin
+    return TextNote(x=x + offset[0], y=y + offset[1], text=shape.text,
+                    height=shape.height * size,
+                    font_family=shape.font_family,
+                    font_style=shape.font_style, alignment=shape.alignment,
+                    vertical=shape.vertical, background=shape.background,
+                    margin=shape.margin)
 
 
 def _rhino_clipboard_format(mime) -> str | None:
