@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.0
 
 - **Byrdie explains Structure.** A new tip points at the Structure tab,
   where blocks and groups are shown as a tree.
