@@ -18,6 +18,7 @@ import pytest
 import blackbyrd3d.commands  # registers the commands  # noqa: F401
 from blackbyrd3d.commands.base import PointReq
 from blackbyrd3d.core import geometry as g
+from tests.conftest import shown
 
 
 def _box(scene):
@@ -69,7 +70,7 @@ def _start(proc, command, *answers):
 
 
 def _preview(proc, cursor):
-    ghost = proc.preview_for(cursor)
+    ghost = shown(proc, proc.preview_for(cursor))
     assert ghost is not None, "the pending subobject edit has no parent ghost"
     assert g.is_valid(ghost), "the preview must be drawable valid geometry"
     return ghost
