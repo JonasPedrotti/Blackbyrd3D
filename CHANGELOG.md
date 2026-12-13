@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Selblock.** The new command selects every block instance at once. A
+  question with many answers, like the block list of 'insert', no longer
+  stretches the window across the screens.
 - **Paste 2D geometry onto a sheet.** Curves, points, text and hatches
   copied or cut in the model and pasted on a sheet land there, their lower
   left corner on the paper's. Level text becomes the sheet's own editable

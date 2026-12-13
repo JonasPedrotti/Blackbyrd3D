@@ -165,6 +165,14 @@ def cmd_selpointcloud(ctx):
     yield from ()
 
 
+@command("selblock", aliases=("selblocks", "selblockinstance"), mutates=False)
+def cmd_selblock(ctx):
+    """Select every block instance."""
+    defs = ctx.scene.block_defs
+    _select_where(ctx, lambda o: o.block_id in defs, "block object(s)")
+    yield from ()
+
+
 @command("sellayer", mutates=False)
 def cmd_sellayer(ctx):
     """Select every object on a layer."""
