@@ -120,6 +120,15 @@ class TextShape(TopoDS_Compound):
         side, as a fraction of the cap height."""
         return self._margin
 
+    @property
+    def frame_reach(self) -> float:
+        """How far `frame_box` can reach past the drawn lettering: its
+        background, and the font's boxes round the ink, with room to spare.
+        Known without measuring the frame, which on a drawing of hundreds
+        of texts read from a file takes seconds."""
+        return self._height * (0.5 + (self._margin if self._background
+                                      else 0.))
+
     def _look(self):
         return dict(background=self._background, margin=self._margin)
 
@@ -188,7 +197,7 @@ class TextShape(TopoDS_Compound):
         frame[:3, :3] /= height_scale
         values = self._typography()
         values["height"] *= height_scale
-        brep = geometry.apply_matrix(self._brep, matrix)
+        brep = geometry.placed(self._brep, matrix)
         result = self._same_letters(
             self._from_geometry(values, frame, brep, self._look()))
         # The shape of the lettering has not changed, only where it is:
@@ -203,6 +212,7 @@ class TextShape(TopoDS_Compound):
             shift = matrix[:3, 3]
             result._bbox = tuple(tuple(float(v) for v in np.add(corner, shift))
                                  for corner in self._bbox)
+        result.moved_from = geometry.made_from(self, matrix)
         return result
 
     def copy(self):

@@ -212,7 +212,9 @@ class StructurePanel(QWidget):
         self._in_item_change = False
         self._expanded: set[str] = set()
         self._signature = None
+        self._quick = None                  # see _quick_signature
         self._nodes: dict[str, _Node] = {}
+        self._top_rows = None
 
         self.search = QLineEdit()
         self.search.setPlaceholderText("Filter by name")
@@ -282,9 +284,26 @@ class StructurePanel(QWidget):
                 tuple((la.id, la.visible, la.locked, la.parent)
                       for la in scene.layers.all()))
 
+    def _quick_signature(self) -> tuple:
+        """What can only stay put while the tree's signature does: walking
+        every object for that took a quarter of a second after each move
+        of a sixteen thousand object plan, which changes nothing here."""
+        from ..core.scene import SceneObject
+        scene = self.scene
+        order = getattr(scene, "_order", None)
+        return (SceneObject.structure_epoch, id(order),
+                len(order) if order is not None else None,
+                tuple((k, v["name"]) for k, v in scene.block_defs.items()),
+                tuple((la.id, la.visible, la.locked, la.parent)
+                      for la in scene.layers.all()))
+
     def _scene_changed(self):
         """A gumball drag notifies on every step and changes nothing here,
         so the tree is only drawn again when what it shows has changed."""
+        quick = self._quick_signature()
+        if quick == self._quick:
+            return
+        self._quick = quick
         if self._structure_signature() != self._signature:
             self.rebuild()
 
@@ -297,8 +316,10 @@ class StructurePanel(QWidget):
         try:
             scroll = self.tree.verticalScrollBar().value()
             self._signature = self._structure_signature()
+            self._quick = self._quick_signature()
             self.tree.clear()
             self._nodes = {}
+            self._top_rows = None
             for entry in build_tree(self.scene):
                 self._add_entry(entry, None)
             for item in self._all_items():
@@ -481,8 +502,16 @@ class StructurePanel(QWidget):
                 for i in range(item.childCount()):
                     walk(item.child(i))
 
-        for i in range(self.tree.topLevelItemCount()):
-            walk(self.tree.topLevelItem(i))
+        if self._top_rows is None:
+            # the rows at the top and what each holds, worked out once a
+            # tree: asked of every row, it was most of a click on a big one
+            self._top_rows = [
+                (item, frozenset(o.id for o in self.objects_of(item)))
+                for item in (self.tree.topLevelItem(i) for i in
+                             range(self.tree.topLevelItemCount()))]
+        for item, ids in self._top_rows:
+            if ids and not ids.isdisjoint(picked):
+                walk(item)
         if first is not None:
             self.tree.scrollToItem(first)
 

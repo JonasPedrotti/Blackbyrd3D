@@ -11,6 +11,15 @@
   in order, and objects and blocks are renamed in place; Properties
   changes the layer and colour of several objects and renames a block.
   Enter at the block base point takes the origin.
+- **Big drawings turn and pick faster.** Orbiting, panning and zooming a
+  drawing of forty thousand objects takes an eighth of the time it did per
+  frame, and a click selects in a tenth of the time, the first one too.
+  Text and hatches are drawn together with their alike neighbours. Big
+  files open faster, a box pick, a move and a turn of thousands of objects
+  take a fraction of a second where they took seconds or minutes, Move and
+  Rotate follow the cursor smoothly, and autosave no longer freezes the
+  window. A click on a curve in a group picks the group without showing
+  that curve's points.
 - **Rhino files open again in the installed app.** The build had picked
   up rhino3dm 9, which renamed what says an object is on a layout page,
   so opening a .3dm failed.

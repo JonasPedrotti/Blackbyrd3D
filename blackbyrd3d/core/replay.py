@@ -213,6 +213,11 @@ class Replayer:
             if x in self.scene.objects:
                 self.scene.replace_shape(
                     x, geometry.shape_from_bytes(base64.b64decode(b64)))
+        for oid, values in e.get("mv", []):
+            x = self.idmap.get(oid, oid)
+            if x in self.scene.objects:
+                self.scene.replace_shape(x, _moved(self.scene.get(x).shape,
+                                                   values))
         for oid in e.get("gone", []):
             x = self.idmap.get(oid, oid)
             if x in self.scene.objects:
@@ -297,3 +302,18 @@ class Replayer:
             aim = e.get("aim")
             self.ctx.replay_aim = (
                 (tuple(aim[0]), tuple(aim[1])) if aim else None)
+
+
+def _moved(shape, values):
+    """`shape` moved as a journal's "mv" recorded: a kernel shape under
+    that location, text and hatches transformed by it."""
+    from OCP.gp import gp_Trsf
+    from . import blocks
+    if not blocks.shareable(shape):
+        import numpy as np
+        m = np.eye(4)
+        m[:3] = np.asarray(values, float).reshape(3, 4)
+        return geometry.apply_matrix(shape, m)
+    trsf = gp_Trsf()
+    trsf.SetValues(*values)
+    return blocks.moved(shape, trsf)

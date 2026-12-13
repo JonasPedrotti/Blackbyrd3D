@@ -34,7 +34,7 @@ def _geometry(shape):
 
 def _state(scene, selection, history):
     return (scene.revision,
-            tuple((obj.id, g.shape_to_bytes(obj.shape)) for obj in scene.all()),
+            tuple((obj.id, id(obj.shape), _geometry(obj.shape)) for obj in scene.all()),
             tuple(selection.ids), tuple(selection.subobjects),
             len(history._undo), len(history._redo))
 
@@ -293,7 +293,7 @@ def test_repeated_copies_keep_original_sources_metadata_and_undo_redo(env, verti
     untouched = scene.add(g.make_box((50, 40, 30), 2, 3, 4), name="Leave this")
     sources = [box, curve]
     originals = {obj.id: obj.shape for obj in scene.all()}
-    original_bytes = {obj.id: g.shape_to_bytes(obj.shape) for obj in scene.all()}
+    original_geometry = {obj.id: _geometry(obj.shape) for obj in scene.all()}
     selection.set([obj.id for obj in sources])
     assert proc.run("copy")
     proc.provide(BASE)
@@ -321,8 +321,9 @@ def test_repeated_copies_keep_original_sources_metadata_and_undo_redo(env, verti
             _assert_translated(copy.shape, originals[source.id], offset)
             for field in ("layer_id", "color", "material", "annotation", "group_id"):
                 assert getattr(copy, field) == getattr(source, field)
-        for obj_id, shape_bytes in original_bytes.items():
-            assert g.shape_to_bytes(scene.get(obj_id).shape) == shape_bytes
+        for obj_id, geometry in original_geometry.items():
+            assert scene.get(obj_id).shape is originals[obj_id]
+            assert _geometry(scene.get(obj_id).shape) == geometry
         assert proc.busy
     proc.provide_text("")
     assert not proc.busy

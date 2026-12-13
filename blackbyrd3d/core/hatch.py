@@ -197,10 +197,12 @@ class HatchShape(TopoDS_Compound):
         new = np.eye(4)
         new[:3, 0], new[:3, 1], new[:3, 2] = xn, yn, np.cross(xn, yn)
         new[:3, 3] = (m @ np.append(frame[:3, 3], 1.0))[:3]
-        region = geometry.apply_matrix(self._region, m)
+        region = geometry.placed(self._region, m)
         spacing = self._spacing * math.sqrt(sx * sy)
-        return self._from_parts(region, self._pattern, self._angle, spacing,
-                                new, self._definition)
+        out = self._from_parts(region, self._pattern, self._angle, spacing,
+                               new, self._definition)
+        out.moved_from = geometry.made_from(self, m)
+        return out
 
     def copy(self):
         return self._from_parts(geometry.copy_shape(self._region),

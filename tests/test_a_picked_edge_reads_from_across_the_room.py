@@ -182,7 +182,7 @@ def test_every_pane_learns_of_the_drag_through_the_selection(rig):
     _rec, view, obj = rig
     import numpy as _np
     gb = view.gumball
-    src = inspect.getsource(gb.begin_drag)
+    src = inspect.getsource(gb._begin_drag)
     assert "selection.rebuilding = self.rebuilding_id()" in src
     view.selection.rebuilding = obj.id
     gb.drag = {"fillet": (obj.id, [0]), "originals": {},

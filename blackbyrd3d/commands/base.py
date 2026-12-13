@@ -1192,7 +1192,10 @@ class CommandProcessor:
                 and not self._journal_priming):
             self.journal.value(value, self.ctx)
         try:
-            self.request = self.gen.send(value)
+            # one notification for whatever this step changes: one per
+            # object moved made moving a plan of thousands take minutes
+            with self.ctx.scene.batched():
+                self.request = self.gen.send(value)
         except StopIteration:
             self._finish(success=True)
             return
@@ -1369,6 +1372,8 @@ class CommandProcessor:
         self.gen = None
         self.request = None
         self.active = None
+        # what a move or a turn showed carried by a matrix, however it ended
+        self.ctx.selection.live_preview = None
         self._end_form()
         made = [i for i in self.ctx.result_ids if i in self.ctx.scene.objects]
         held = [e for e in self.ctx.result_subobjects

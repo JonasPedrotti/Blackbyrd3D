@@ -11,7 +11,7 @@ import struct
 import warnings
 import weakref
 
-from . import occ
+from . import blocks, occ
 from .tolerance import tight, tol
 from .occ import (
     gp_Pnt, gp_Vec, gp_Dir, gp_Ax1, gp_Ax2, gp_Trsf, gp_GTrsf, gp_Circ,
@@ -630,31 +630,53 @@ def apply_matrix(shape, matrix):
     means what it says. Block instances in a .3dm are routinely scaled
     unevenly, so this is a road well travelled.
     """
+    return mover(matrix)(shape)
+
+
+def mover(matrix):
+    """A function applying `matrix` to a shape, as apply_matrix does, with
+    what it needs worked out once: a move of a floor plan applies one
+    matrix to sixteen thousand shapes."""
     import numpy as np
-    from .mesh import MeshShape
-    from .pointcloud import PointCloudShape
-    from .text_object import TextShape
-    from .hatch import HatchShape
-    from .dimension import DimensionShape
-    from .level import LevelShape
     m = np.asarray(matrix, float)
-    if isinstance(shape, (MeshShape, PointCloudShape, TextShape, HatchShape,
-                          DimensionShape, LevelShape)):
-        return shape.transformed(m)
-    a = m[:3, :3]
-    # a similarity is a rotation times a single scale, so A@A.T is that
-    # scale squared on the diagonal and nothing anywhere else
-    square = a @ a.T
-    if np.allclose(square, np.eye(3) * square[0, 0], atol=1e-9):
-        trsf = gp_Trsf()
-        trsf.SetValues(m[0, 0], m[0, 1], m[0, 2], m[0, 3],
-                       m[1, 0], m[1, 1], m[1, 2], m[1, 3],
-                       m[2, 0], m[2, 1], m[2, 2], m[2, 3])
-        return _apply_trsf(shape, trsf)
-    gt = gp_GTrsf()
-    gt.SetVectorialPart(gp_Mat(*a.flatten()))
-    gt.SetTranslationPart(gp_XYZ(*m[:3, 3]))
-    return _gtransform(shape, gt)
+    own_way = _self_transforming()[0]
+    found = _similarity_of(m)
+    if found is None:
+        gt = gp_GTrsf()
+        gt.SetVectorialPart(gp_Mat(*m[:3, :3].flatten()))
+        gt.SetTranslationPart(gp_XYZ(*m[:3, 3]))
+
+        def move(shape):
+            if isinstance(shape, own_way):
+                return shape.transformed(m)
+            return _gtransform(shape, gt)
+        return move
+    trsf, rigid, location = found
+    # a curve turned or moved keeps its geometry under a new location (see
+    # _apply_trsf), asked for here with no more than that to ask
+    curves = ({occ.EDGE: occ.TopoDS.Edge_s, occ.WIRE: occ.TopoDS.Wire_s}
+              if rigid else {})
+
+    def move(shape):
+        if isinstance(shape, own_way):
+            return shape.transformed(m)
+        cast = (curves.get(shape.ShapeType())
+                if type(shape) in _OCC_SHAPES else None)
+        if cast is not None:
+            return cast(shape.Moved(location))
+        return _apply_trsf(shape, trsf, rigid=rigid, location=location)
+    return move
+
+
+def placed(shape, matrix):
+    """`shape` under `matrix`, its geometry shared under a new location
+    when the matrix only turns and moves: for geometry nobody edits on its
+    own, as a text's outlines, which were copied whole on every move."""
+    import numpy as np
+    found = _similarity_of(np.asarray(matrix, float))
+    if found is not None and found[1] and blocks.shareable(shape):
+        return blocks.moved(shape, found[0], found[2])
+    return apply_matrix(shape, matrix)
 
 
 def curve_endpoints(shape) -> tuple[Point, Point]:
@@ -6045,16 +6067,95 @@ def merge_planar_regions(faces: list) -> TopoDS_Shape:
 
 # --- transforms -------------------------------------------------------------
 
-def _apply_trsf(shape, trsf: gp_Trsf, copy: bool = True) -> TopoDS_Shape:
-    from .text_object import TextShape
-    from .hatch import HatchShape
-    from .dimension import DimensionShape
-    from .level import LevelShape
-    if isinstance(shape, (TextShape, HatchShape, DimensionShape, LevelShape)):
+_SELF_TRANSFORMING = None
+
+
+def _self_transforming() -> tuple:
+    """(every shape type that transforms itself, those of them that are not
+    meshes), imported once: imported on every call they were a fifth of
+    moving sixteen thousand curves."""
+    global _SELF_TRANSFORMING
+    if _SELF_TRANSFORMING is None:
+        from .mesh import MeshShape
+        from .pointcloud import PointCloudShape
+        from .text_object import TextShape
+        from .hatch import HatchShape
+        from .dimension import DimensionShape
+        from .level import LevelShape
+        drawn = (TextShape, HatchShape, DimensionShape, LevelShape)
+        _SELF_TRANSFORMING = ((MeshShape, PointCloudShape) + drawn, drawn)
+    return _SELF_TRANSFORMING
+
+
+def made_from(source, matrix):
+    """(a weak reference to `source`, `matrix`'s top three rows as twelve
+    numbers), for a shape to say it is `source` transformed, without
+    holding every shape it ever was: the journal writes such a move as its
+    matrix (journal._moved_by). None if `source` cannot be referred to."""
+    import weakref
+    import numpy as np
+    try:
+        ref = weakref.ref(source)
+    except TypeError:
+        return None
+    return ref, np.asarray(matrix, float)[:3].ravel().tolist()
+
+
+_LAST_SIMILARITY = (None, None)
+# the curve types a move may come across, as kernel objects of their own
+_OCC_SHAPES = frozenset((occ.TopoDS_Shape, occ.TopoDS_Edge, occ.TopoDS_Wire))
+
+
+def _similarity_of(m):
+    """(the gp_Trsf, whether it only turns and moves) of a 4x4 matrix that
+    is a similarity, else None; the last one kept, since a move hands the
+    same matrix to every object."""
+    global _LAST_SIMILARITY
+    key = m.tobytes()
+    if _LAST_SIMILARITY[0] == key:
+        return _LAST_SIMILARITY[1]
+    a = m[:3, :3]
+    # a similarity is a rotation times a single scale, so A@A.T is that
+    # scale squared on the diagonal and nothing anywhere else
+    found = None
+    if _is_similarity((a @ a.T).tolist()):
+        trsf = gp_Trsf()
+        trsf.SetValues(*m[0].tolist(), *m[1].tolist(), *m[2].tolist())
+        rigid = blocks.keeps_sharing(trsf)
+        # one location for every object a move takes along, made once
+        found = (trsf, rigid, blocks.location_of(trsf) if rigid else None)
+    _LAST_SIMILARITY = (key, found)
+    return found
+
+
+def _is_similarity(square) -> bool:
+    """Whether A@A.T, as nested lists, is one scale on the diagonal and
+    nothing anywhere else: np.allclose's test, without its overhead."""
+    k = square[0][0]
+    for r in range(3):
+        for c in range(3):
+            want = k if r == c else 0.0
+            if abs(square[r][c] - want) > 1e-9 + 1e-5 * abs(want):
+                return False
+    return True
+
+
+def _apply_trsf(shape, trsf: gp_Trsf, copy: bool = True,
+                rigid: bool | None = None, location=None) -> TopoDS_Shape:
+    """`shape` transformed by `trsf`; `rigid` says, when the caller knows,
+    whether `trsf` only turns and moves, and `location` may carry its
+    TopLoc_Location, made once for many."""
+    if isinstance(shape, _self_transforming()[1]):
         return shape.transformed(_transform_matrix(trsf))
-    from . import blocks
-    if blocks.is_shared(shape) and blocks.keeps_sharing(trsf):
-        return blocks.moved(shape, trsf)
+    if rigid is None:
+        rigid = blocks.keeps_sharing(trsf)
+    if rigid and (
+            blocks.is_shared(shape)
+            or (blocks.shareable(shape)
+                and shape.ShapeType() in (occ.EDGE, occ.WIRE))):
+        # A curve turned or moved keeps its geometry under a new location:
+        # copying it was most of moving a floor plan of sixteen thousand.
+        return blocks.moved(shape, trsf, location)
     return BRepBuilderAPI_Transform(shape, trsf, copy).Shape()
 
 

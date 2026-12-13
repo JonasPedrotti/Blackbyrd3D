@@ -208,15 +208,59 @@ def test_something_special_about_an_object_keeps_it_out(gl, mark):
     assert any(i is odd for i in _items(view))
 
 
-def test_text_keeps_out_so_it_is_drawn_as_text(gl):
-    """Text is filled flat in its ink colour and may sit on a background
-    (#142). A batch draws a run as a lit surface and knows neither, so on a
-    shaded detail's paper text came out white on white."""
+def test_text_is_batched_filled_flat_in_its_ink(gl):
+    """Text is filled flat in its ink colour (#142). Batched as a lit
+    surface, on a shaded detail's paper it came out white on white, so a
+    run of text is filled flat in the colour of its lines."""
+    from blackbyrd3d.core.text import TextShape
+    view = _view(0)
+    for i in range(6):
+        view.scene.add(TextShape("TEXT", 5.0))
+    _sync(view)
+    (batch,) = _batches(_items(view, light=True))
+    fill, edge, _width, _iso, flat = batch.look[:5]
+    assert flat == "text"
+    assert tuple(fill) == tuple(edge[:3])
+    assert max(fill) <= 0.33
+
+
+def test_picked_text_on_its_own_keeps_out_to_be_framed(gl):
     from blackbyrd3d.core.text import TextShape
     view = _view(0)
     texts = [view.scene.add(TextShape("TEXT", 5.0)) for _ in range(6)]
     _sync(view)
-    items = _items(view, light=True)
+    view.selection.set([t.id for t in texts])
+    items = _items(view)
+    assert not _batches(items)
+    assert all(t in items for t in texts)
+
+
+def test_picked_text_in_a_group_is_batched_gold_without_a_frame(gl):
+    """A group is picked whole, a plan's lettering at once: no frame round
+    each text, so its text joins the picked run in plain gold."""
+    from blackbyrd3d.core.text import TextShape
+    from blackbyrd3d.ui import theme
+    view = _view(0)
+    texts = [view.scene.add(TextShape("TEXT", 5.0)) for _ in range(6)]
+    for t in texts:
+        t.group_id = "plan"
+    _sync(view)
+    view.selection.set([t.id for t in texts])
+    (batch,) = _batches(_items(view))
+    fill, edge, _width, _iso, flat = batch.look[:5]
+    assert flat == "text"
+    assert tuple(fill) == tuple(theme.SELECTION_COLOR)
+    assert tuple(edge[:3]) == tuple(theme.SELECTION_COLOR)
+    assert not vp_mod._shows_text_frame(texts[0])
+
+
+def test_text_on_a_background_keeps_out(gl):
+    from blackbyrd3d.core.text import TextShape
+    view = _view(0)
+    texts = [view.scene.add(TextShape("TEXT", 5.0).with_background(True))
+             for _ in range(6)]
+    _sync(view)
+    items = _items(view)
     assert not _batches(items)
     assert all(t in items for t in texts)
 
@@ -272,6 +316,125 @@ def test_letting_go_of_an_object_gives_the_same_batches_back(gl):
     _items(view)
     view.selection.set([])
     assert {id(b) for b in _batches(_items(view))} == before
+
+
+def test_picking_everything_again_puts_nothing_together_again(gl,
+                                                              monkeypatch):
+    """A click on a group picks a whole plan; the second time it is picked
+    its runs come out in gold as they were, not put together anew."""
+    view = _view(600)
+    _items(view)
+    everything = [o.id for o in view.scene.all()]
+    view.selection.set(everything)
+    first = _items(view)
+    view.selection.set([])
+    _items(view)
+    calls = []
+    real = view._assemble
+    monkeypatch.setattr(view, "_assemble",
+                        lambda *a, **k: calls.append(1) or real(*a, **k))
+    view.selection.set(everything)
+    again = _items(view)
+    assert calls == []
+    assert [id(b) for b in _batches(again)] == [id(b)
+                                                for b in _batches(first)]
+    assert all(b.picked for b in _batches(again))
+
+
+def test_a_run_picked_in_part_still_shows_which_part(gl):
+    view = _view(40)
+    _items(view)
+    half = [o.id for o in view.scene.all()[:20]]
+    view.selection.set([o.id for o in view.scene.all()])
+    _items(view)
+    view.selection.set(half)
+    items = _items(view)
+    picked = {o for b in _batches(items) if b.picked
+              for o in b.gpu._share_key[1]}
+    plain = {o for b in _batches(items) if not b.picked
+             for o in b.gpu._share_key[1]}
+    assert picked and plain and not picked & plain
+
+
+def test_a_moved_run_keeps_its_batches_without_uploading_again(gl):
+    """Letting go of a floor plan the gumball carried built and uploaded
+    every batch of it again; moved by one vector, a batch is the same
+    buffers drawn from a moved anchor."""
+    view = _view(40)
+    before = _batches(_items(view))
+    boxes = [b.mesh.bounds() for b in before]
+    anchors = [np.zeros(3) if b.gpu.anchor is None
+               else np.asarray(b.gpu.anchor, float) for b in before]
+    scene = view.scene
+    scene.move([o.id for o in scene.all()], (5.0, 0, 0))
+    _sync(view)
+    uploads = gpu_share.count()
+    gl.calls.clear()
+    after = _batches(_items(view))
+    assert len(after) == len(before)
+    assert not gl.calls.get("glBufferData")
+    assert gpu_share.count() == uploads
+    for (lo, hi), anchor, batch in zip(boxes, anchors, after):
+        new_lo, new_hi = batch.mesh.bounds()
+        assert np.allclose(new_lo, np.add(lo, (5, 0, 0)))
+        assert np.allclose(new_hi, np.add(hi, (5, 0, 0)))
+        assert np.allclose(batch.gpu.anchor, anchor + (5.0, 0.0, 0.0))
+
+
+def test_a_moved_object_not_on_the_card_yet_is_carried_over(gl,
+                                                              monkeypatch):
+    """Letting go of a moved plan made every object's GPU entry anew."""
+    view = _view(40)
+    _items(view)
+    scene = view.scene
+    made = []
+    real = vp_mod._GpuObject.__init__
+    monkeypatch.setattr(vp_mod._GpuObject, "__init__",
+                        lambda self, *a, **k: made.append(1)
+                        or real(self, *a, **k))
+    scene.move([o.id for o in scene.all()], (5.0, 0.0, 0.0))
+    _sync(view)
+    assert made == []
+    for obj in scene.all():
+        gpu = view._gpu[obj.id]
+        assert gpu.mesh_key == obj.mesh.uid
+        assert np.allclose(gpu.anchor, obj.mesh.origin)
+
+
+def test_a_moved_picked_plan_is_drawn_without_putting_it_together(
+        gl, monkeypatch):
+    """After a move the looks and runs stand: only the batches are carried
+    to where the objects went."""
+    view = _view(600)
+    scene = view.scene
+    view.selection.set([o.id for o in scene.all()])
+    before = _batches(_items(view))
+    scene.move([o.id for o in scene.all()], (0.0, 4.0, 0.0))
+    _sync(view)
+    calls = []
+    for name in ("_assemble", "_batch_look"):
+        real = getattr(view, name)
+        monkeypatch.setattr(view, name, lambda *a, _r=real, **k:
+                            calls.append(1) or _r(*a, **k))
+    after = _batches(_items(view))
+    assert calls == []
+    assert [len(b.key) for b in after] == [len(b.key) for b in before]
+    assert all(b.picked for b in after)
+    for old, new in zip(before, after):
+        lo, hi = old.mesh.bounds()
+        assert np.allclose(new.mesh.bounds()[0], np.add(lo, (0, 4, 0)))
+    view.selection.set([])
+    plain = _batches(_items(view))
+    assert plain and not any(b.picked for b in plain)
+
+
+def test_runs_are_cut_where_they_were_after_a_move(gl):
+    view = _view(600)
+    keys = [len(b.key) for b in _batches(_items(view))]
+    scene = view.scene
+    scene.move([o.id for o in scene.all()], (0, 3.0, 0))
+    _sync(view)
+    assert [len(b.key) for b in _batches(_items(view))] == keys
 
 
 def _drawn_order(gl, view, **kw):
@@ -393,14 +556,17 @@ def test_one_deleted_object_rebuilds_one_batch(gl):
 def test_batches_nobody_draws_are_given_back(gl):
     view = _view(70)
     _items(view)
-    assert view._batches
+    first = list(view._batches.values())
+    assert first
     view.scene.all()[0].color = (1.0, 0.0, 0.0)
     for obj in view.scene.all():
         view.selection.set([obj.id])
     view.selection.set([o.id for o in view.scene.all()])
     for _ in range(vp_mod.BATCH_KEEP_DRAWS * 2 + 1):
         _items(view)
-    assert not view._batches
+    kept = list(view._batches.values())
+    assert not any(b in kept for b in first)
+    assert all(b.picked for b in kept)
 
 
 def test_a_batch_does_not_keep_its_merged_mesh_once_uploaded(gl, monkeypatch):
@@ -527,3 +693,199 @@ def test_a_clipped_batch_is_clipped_for_the_ambient_occlusion_too(
     assert draws
     for vao, count, mvp, clips in draws:
         assert len(clips) == 1, "an occlusion draw left unclipped"
+
+
+# -- kept between frames --
+
+def _counting_batched(view):
+    calls = []
+    batched = view._batched
+
+    def count(*a, **k):
+        calls.append(1)
+        return batched(*a, **k)
+    view._batched = count
+    return calls
+
+
+def test_a_frame_that_only_moves_the_camera_reuses_the_runs(gl):
+    """Working the runs out again was most of an orbit's frame on a
+    drawing of forty thousand objects."""
+    view = _view(40)
+    calls = _counting_batched(view)
+    _frame_draws(gl, view)
+    view.camera.orbit(30, 10)
+    draws = _frame_draws(gl, view)
+    assert len(calls) == 1
+    assert draws <= 12
+
+
+def test_a_kept_frame_shows_a_new_colour_unannounced(gl):
+    view = _view(10)
+    first = _batches(_drawn_order(gl, view))[0].look
+    for o in view.scene.all():
+        o.color = (1.0, 0.0, 0.0)
+    assert _batches(_drawn_order(gl, view))[0].look != first
+
+
+def test_a_kept_frame_shows_a_layers_new_colour(gl):
+    view = _view(10)
+    first = _batches(_drawn_order(gl, view))[0].look
+    view.scene.layers.set_color(view.scene.all()[0].layer_id,
+                                (0.0, 0.0, 1.0))
+    assert _batches(_drawn_order(gl, view))[0].look != first
+
+
+def test_a_kept_frame_lets_a_picked_object_out(gl):
+    view = _view(9)
+    _drawn_order(gl, view)
+    odd = view.scene.all()[4]
+    view.selection.set([odd.id])
+    assert any(i is odd for i in _drawn_order(gl, view))
+
+
+def test_a_kept_frame_sees_an_object_go(gl):
+    view = _view(9)
+    before = _drawn_order(gl, view)
+    view.scene.remove(view.scene.all()[4].id)
+    _sync(view)
+    after = _drawn_order(gl, view)
+    assert len(_uids(after)) == len(_uids(before)) - 1
+
+
+def test_a_click_that_only_picks_works_out_no_looks_again(gl):
+    """Picking an object changes the runs, not what each object looks like:
+    on forty thousand objects working that out again was most of a click."""
+    view = _view(9)
+    _drawn_order(gl, view)
+    plan = view._batch_plan_kept[2]
+    view.selection.set([view.scene.all()[4].id])
+    _drawn_order(gl, view)
+    assert view._batch_plan_kept[2] is plan
+
+
+def test_letting_go_of_a_pick_puts_it_back_in_its_batch(gl):
+    view = _view(9)
+    before = _uids(_drawn_order(gl, view))
+    view.selection.set([view.scene.all()[4].id])
+    _drawn_order(gl, view)
+    view.selection.set([])
+    after = _drawn_order(gl, view)
+    assert _uids(after) == before
+    assert len(_batches(after)) == 1
+
+
+def test_a_hovered_chooser_row_is_drawn_on_its_own(gl):
+    view = _view(9)
+    _drawn_order(gl, view)
+    odd = view.scene.all()[4]
+    view._choice_hover = odd.id
+    assert any(i is odd for i in _drawn_order(gl, view))
+
+
+def test_a_new_draw_order_is_drawn_unannounced(gl):
+    view = _view(9)
+    _drawn_order(gl, view)
+    last = view.scene.all()[-1]
+    last.draw_order = 5
+    order = view._drawn_objects()
+    assert order[0] is last
+
+
+# -- hatches, and looks alike across layers --
+
+def _hatch(scene, x=0.0, pattern="lines"):
+    from blackbyrd3d.core.hatch import HatchShape
+    (face,) = g.planar_regions([g.make_polyline(
+        [(x, 0, 0), (x + 10, 0, 0), (x + 10, 10, 0), (x, 10, 0)],
+        closed=True)])
+    return scene.add(HatchShape(face, pattern, spacing=1.0))
+
+
+def test_alike_hatches_share_a_draw_call(gl):
+    view = _view(0)
+    for i in range(6):
+        _hatch(view.scene, i * 12.0)
+    _sync(view)
+    (batch,) = _batches(_items(view))
+    assert batch.kind == "hatch"
+    assert _frame_draws(gl, view) <= 4
+
+
+def test_a_solid_hatch_batch_is_filled_and_its_depth_laid(gl):
+    view = _view(0)
+    for i in range(4):
+        _hatch(view.scene, i * 12.0, "solid")
+    _sync(view)
+    laid = []
+    lay = view._lay_hatch_depth
+
+    def catch(fills, clips):
+        laid.extend(fills)
+        return lay(fills, clips)
+    view._lay_hatch_depth = catch
+    _frame_draws(gl, view)
+    (batch,) = _batches(_items(view))
+    assert batch.look[0] is not None
+    assert [vao for vao, *_rest in laid] == [batch.gpu.tri_vao]
+
+
+def test_a_dotted_hatch_keeps_out(gl):
+    view = _view(0)
+    hatches = [_hatch(view.scene, i * 12.0, "dots") for i in range(4)]
+    _sync(view)
+    items = _items(view)
+    assert not _batches(items)
+    assert all(h in items for h in hatches)
+
+
+def test_a_kept_frame_shows_a_hatchs_new_ink(gl):
+    view = _view(0)
+    for i in range(4):
+        _hatch(view.scene, i * 12.0)
+    _sync(view)
+    first = _batches(_drawn_order(gl, view))[0].look
+    for o in view.scene.all():
+        o.hatch_style = {"color": "#ff0000"}
+    assert _batches(_drawn_order(gl, view))[0].look != first
+
+
+def test_objects_on_alike_layers_run_together(gl):
+    view = _view(0)
+    layers = view.scene.layers
+    a = layers.create("A", color=(0.2, 0.4, 0.6))
+    b = layers.create("B", color=(0.2, 0.4, 0.6))
+    for i in range(8):
+        obj = view.scene.add(g.make_box((i * 3.0, 0.0, 0.0), 1, 1, 1))
+        view.scene.update(obj.id, layer_id=(a if i % 2 else b).id)
+    _sync(view)
+    assert len(_batches(_items(view))) == 1
+
+
+def test_lines_of_different_rank_stay_apart(gl):
+    """A line is drawn nearer by its layer's rank, and a batch has one."""
+    view = _view(0)
+    layers = view.scene.layers
+    a = layers.create("A", color=(0.2, 0.4, 0.6))
+    b = layers.create("B", color=(0.2, 0.4, 0.6))
+    for i in range(8):
+        obj = view.scene.add(g.make_polyline([(i, 0, 0), (i, 5, 0)]))
+        view.scene.update(obj.id, layer_id=(a if i % 2 else b).id)
+    _sync(view)
+    view._line_rank = view._line_ranks()
+    assert len({view._line_rank[o.id] for o in view.scene.all()}) == 2
+    assert not _batches(_items(view))
+
+
+def test_a_pick_held_past_the_keep_still_lets_go_into_a_batch(gl):
+    """The batch a pick split stops being drawn and is given back in time;
+    letting go of the pick then has to make it again, not miss it."""
+    view = _view(9)
+    before = _uids(_items(view))
+    view.selection.set([view.scene.all()[4].id])
+    for _ in range(vp_mod.BATCH_KEEP_DRAWS * 2 + 1):
+        _items(view)
+    view.selection.set([])
+    after = _items(view)
+    assert _uids(after) == before
+    assert len(_batches(after)) == 1

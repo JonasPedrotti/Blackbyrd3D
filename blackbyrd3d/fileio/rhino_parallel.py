@@ -64,6 +64,11 @@ _LAYERS: dict = {}
 _MATERIALS: dict = {}
 _BLOCKS: dict = {}
 
+# {id(shape): (shape, mesh or its arrays, bbox or None)} for shapes a worker
+# meshed as it converted them, and for copies placed from those: see
+# `premeshed`.
+PREMESHED: dict = {}
+
 # Spawning a process and importing the kernel into it costs a couple of
 # seconds, which most .3dm files do not take to convert in the first place.
 MIN_PARALLEL_BYTES = 8 * 1024 * 1024
@@ -215,8 +220,65 @@ def _downcasts() -> dict:
 _DOWNCAST = None
 
 
-def _encode(shape):
-    """A shape as something pickle can carry."""
+def _premesh(shape, plain: bool = True):
+    """(mesh arrays, bbox) of a converted shape, worked out in the worker:
+    meshing forty thousand objects was a minute of the parent's one thread
+    after the conversion itself had finished. A hatch or a text is meshed
+    its own way, so only `plain` geometry is given the fineness here."""
+    from ..core import geometry, tessellate
+    try:
+        box = geometry.bbox(shape)
+        mesh = tessellate.tessellate(
+            shape, tessellate.deflection_for_box(box) if plain else None)
+        return tessellate.mesh_to_arrays(mesh), box
+    except Exception:                                           # noqa: BLE001
+        return None
+
+
+def _held_mesh(shape, take: bool = False):
+    found = (PREMESHED.pop if take else PREMESHED.get)(id(shape), None)
+    if found is None or found[0] is not shape:
+        return None
+    held, mesh, box = found
+    if isinstance(mesh, dict):
+        from ..core import tessellate
+        mesh = tessellate.mesh_from_arrays(mesh)
+        if not take:
+            PREMESHED[id(shape)] = (held, mesh, box)
+    return mesh, box
+
+
+def definition_mesh(base):
+    """The worker's mesh of a block definition's shape, left in the keep
+    for every instance that places it, or None."""
+    found = _held_mesh(base)
+    return None if found is None else found[0]
+
+
+def premeshed(shape):
+    """(mesh, bbox or None) a worker made of `shape`, taken out of the
+    keep, or None."""
+    return _held_mesh(shape, take=True)
+
+
+def premesh_placed(base, shape, matrix):
+    """Keep for `shape`, which is `base` placed by `matrix` as a copy of its
+    own, the worker's mesh of `base` placed the same way. A block drawn at
+    a hundred times its size is thousands of such copies, each meshed
+    again otherwise."""
+    from ..core import blocks
+    if blocks.uniform_scale(matrix) is None:
+        return
+    found = _held_mesh(base)
+    if found is None:
+        return
+    PREMESHED[id(shape)] = (shape, blocks.placed_mesh(found[0], matrix),
+                            None)
+
+
+def _encode(shape, premesh: bool = False):
+    """A shape as something pickle can carry, with its mesh and bbox if
+    `premesh`."""
     from ..core.hatch import HatchShape
     from ..core.picture import PictureShape
     if isinstance(shape, PictureShape):
@@ -226,17 +288,20 @@ def _encode(shape):
                 (shape.normals, shape.faceted))
     if isinstance(shape, HatchShape):
         # its pattern and frame, which BinTools knows nothing of
-        return ("hatch", shape.to_bytes(), None, None)
+        return ("hatch", shape.to_bytes(),
+                _premesh(shape, plain=False) if premesh else None, None)
     from ..core.dimension import DimensionShape
     from ..core.level import LevelShape
     from ..core.text_object import TextShape
     if isinstance(shape, (TextShape, DimensionShape, LevelShape)):
         # its typography and what it says, as BinTools would not keep
-        return ("tagged", shape.to_bytes(), None, None)
+        return ("tagged", shape.to_bytes(),
+                _premesh(shape, plain=False) if premesh else None, None)
     from OCP.BinTools import BinTools
     buf = io.BytesIO()
     BinTools.Write_s(shape, buf)
-    return ("occ", buf.getvalue(), None, None)
+    return ("occ", buf.getvalue(), _premesh(shape) if premesh else None,
+            None)
 
 
 def _decode(payload):
@@ -248,10 +313,10 @@ def _decode(payload):
         return PictureShape.from_bytes(first)
     if kind == "hatch":
         from ..core.hatch import HatchShape
-        return HatchShape.from_bytes(first)
+        return _kept(HatchShape.from_bytes(first), second)
     if kind == "tagged":
         from ..core.geometry import shape_from_bytes
-        return shape_from_bytes(first)
+        return _kept(shape_from_bytes(first), second)
     from OCP.BinTools import BinTools
     from OCP.TopoDS import TopoDS_Shape
     shape = TopoDS_Shape()
@@ -263,19 +328,29 @@ def _decode(payload):
     if _DOWNCAST is None:
         _DOWNCAST = _downcasts()
     cast = _DOWNCAST.get(shape.ShapeType())
-    if cast is None:
-        return shape
-    from ..core import occ
-    return getattr(occ, cast)(shape)
+    if cast is not None:
+        from ..core import occ
+        shape = getattr(occ, cast)(shape)
+    return _kept(shape, second)
+
+
+def _kept(shape, premesh):
+    """`shape`, its worker's mesh and bbox kept for it, if it has them."""
+    if premesh is not None:
+        PREMESHED[id(shape)] = (shape, *premesh)
+    return shape
 
 
 # -------------------------------------------------------------- converting
 
-def _init_worker(path: str):
+def _init_worker(path: str, curvature: bool = False):
     """Fill in the model only where fork did not hand one over."""
     global _MODEL, _LAYERS, _MATERIALS, _BLOCKS, _PATH
+    from ..core import tessellate
     from . import rhino
 
+    # meshed as the app would mesh them
+    tessellate.set_curvature_enabled(curvature)
     _PATH = path
 
     if _MODEL is None:
@@ -372,7 +447,7 @@ def _convert(indices: list[int]):
             shapes = rhino.object_to_shapes(geo, source=(_PATH, i))
         except Exception:                                       # noqa: BLE001
             shapes = []
-        encoded = [_encode(s) for s in shapes
+        encoded = [_encode(s, premesh=True) for s in shapes
                    if s is not None and not s.IsNull()]
         out.append((i, [(attrs.Name or "", meta, encoded)], None))
     return out
@@ -389,7 +464,7 @@ def _convert_member(job):
         shapes = rhino.object_to_shapes(members[index][0])
     except Exception:                                           # noqa: BLE001
         shapes = []
-    return definition_id, index, [_encode(s) for s in shapes
+    return definition_id, index, [_encode(s, premesh=True) for s in shapes
                                   if s is not None and not s.IsNull()]
 
 
@@ -478,7 +553,7 @@ def _convert_piece(job):
 
 
 def _convert_in_pool(path: str, workers: int, cancel=None,
-                     pages_in: str | None = None):
+                     pages_in: str | None = None, curvature: bool = False):
     """Read the file, convert it across `workers` processes, yield as it goes.
 
     Messages are ("status", fraction, text), ("total", n) and
@@ -511,7 +586,7 @@ def _convert_in_pool(path: str, workers: int, cancel=None,
     deferred = {}
     wanted = set()
     with ctx.Pool(min(workers, len(batches)),
-                  initializer=_init_worker, initargs=(path,)) as pool:
+                  initializer=_init_worker, initargs=(path, curvature)) as pool:
         converted = pool.imap_unordered(_convert, batches)
         if pages_in is not None:
             # while the workers convert the model: this process only waits
@@ -633,13 +708,13 @@ def _share_out(pool, deferred, done, total, workers, cancel, path=None):
 
 
 def _read_file(path: str, workers: int, conn, cancel,
-               pages_in: str | None = None):
+               pages_in: str | None = None, curvature: bool = False):
     """The spawned reader: forward the conversion down the pipe.
 
     Errors travel too. A file that will not open has to raise in the caller,
     not come back as an import that found nothing.
     """
-    stream = _convert_in_pool(path, workers, cancel, pages_in)
+    stream = _convert_in_pool(path, workers, cancel, pages_in, curvature)
     try:
         for message in stream:
             conn.send(message)
@@ -815,7 +890,9 @@ def import_3dm_parallel(path: str, progress=None,
     Qt app whose tessellation threads hold locks a forked child would inherit
     held. The reader has no threads, so it can fork its own converters.
     """
+    from ..core import tessellate as _tessellate
     report = progress or Progress()
+    PREMESHED.clear()
     ctx = mp.get_context("spawn")
     interpreter = _spawn_executable()
     if interpreter is None:
@@ -830,7 +907,8 @@ def import_3dm_parallel(path: str, progress=None,
                        args=(path, worker_count(workers), sender, cancel,
                              None if pages is None
                              else f"adopt:{units}" if adopt is not None
-                             else units))
+                             else units,
+                             _tessellate.curvature_enabled()))
     proc.start()
     sender.close()          # or the parent never sees the pipe close
     finished = False

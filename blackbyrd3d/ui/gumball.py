@@ -22,7 +22,8 @@ import numpy as np
 from OpenGL import GL
 from PySide6.QtCore import Qt
 
-from ..core import geometry as g
+from ..core import blocks, geometry as g
+from ..core.scene import boxes_of, drawn_box
 from ..utils.math3d import ray_line_parameter, ray_plane_any
 
 AXIS_COLORS = ((0.86, 0.33, 0.31), (0.42, 0.72, 0.35), (0.35, 0.55, 0.92))
@@ -107,6 +108,8 @@ class Gumball:
         self._sweep_axes: dict = {}
         self._memo: dict = {}          # sub-object targets, per scene state
         self._spans: dict = {}         # (state, axes, lo, hi) per shape
+        self._held_kept = None         # see _held_spans
+        self._picked_box_kept = None   # see _picked_box
         self._align = None             # only when there is no config to ask
         self._menu = None              # the alignment menu while it is open
         # While the pivot follows the cursor: where it was before, so
@@ -1044,7 +1047,9 @@ class Gumball:
         """
         sel = self.vp.selection
         subs = list(getattr(sel, "subobjects", []))
-        key = (getattr(self.vp.scene, "revision", 0), tuple(sel.ids),
+        generation = getattr(sel, "generation", None)
+        key = (getattr(self.vp.scene, "revision", 0),
+               generation if generation is not None else tuple(sel.ids),
                tuple(subs))
         if self._sweep_key == key:
             return self._sweep_cache
@@ -1195,13 +1200,8 @@ class Gumball:
             objs = self.vp.selection.objects()
             if not objs:
                 return None
-            # Once per frame while you orbit, and again on every mouse move
-            # for the hover test — so it asks each object for bounds it has
-            # already been asked for. SceneObject.bbox remembers them; the
-            # union is one array operation because a per-object numpy loop
-            # over a whole drawing costs more than the measuring used to.
-            boxes = np.array([o.bbox() for o in objs], float)
-            anchor = (boxes[:, 0].min(axis=0) + boxes[:, 1].max(axis=0)) / 2
+            lo, hi = self._picked_box(objs)
+            anchor = (lo + hi) / 2
             pivot = self._pivot()
             from ..core.level import LevelShape
             if pivot is None and len(objs) == 1 \
@@ -1580,7 +1580,47 @@ class Gumball:
         if d is None and (self._segment_target() is not None
                           or self._parts_target() is not None):
             return []
-        return [self._span(o.id, o, axes) for o in vp.selection.objects()]
+        return self._objects_span(axes)
+
+    def _picked_box(self, objects) -> tuple:
+        """(lo, hi) round every picked object, kept for the scene revision
+        and the selection it was measured for. Asked twice a frame while
+        you orbit and again on every mouse move: over a plan of sixteen
+        thousand objects the union alone was a third of every frame."""
+        vp = self.vp
+        state = (getattr(vp.scene, "revision", 0),
+                 getattr(vp.selection, "generation", None))
+        kept = self._picked_box_kept
+        if kept is not None and state[1] is not None and kept[0] == state:
+            return kept[1]
+        boxes = boxes_of(objects, drawn_box)
+        box = (boxes[:, 0].min(axis=0), boxes[:, 1].max(axis=0))
+        self._picked_box_kept = (state, box)
+        return box
+
+    def _objects_span(self, axes) -> list:
+        """The one (lo, hi) along `axes` of every picked object, kept for
+        the scene, the selection and the axes it was measured for: a
+        gumball over a floor plan of sixteen thousand objects measured each
+        of them on every frame, and the frame took half a second."""
+        vp = self.vp
+        frame = tuple(np.round(axes, 9).ravel())
+        state = (getattr(vp.scene, "revision", 0),
+                 getattr(vp.selection, "generation", None), frame)
+        kept = self._held_kept
+        if kept is not None and state[1] is not None and kept[0] == state:
+            return kept[1]
+        objects = vp.selection.objects()
+        if not objects:
+            spans = []
+        elif np.allclose(axes, np.eye(3), atol=1e-9):
+            spans = [self._picked_box(objects)]
+        else:
+            spans = [self._span(o.id, o, axes) for o in objects]
+            spans = [(np.min([sp[0] for sp in spans], axis=0),
+                      np.max([sp[1] for sp in spans], axis=0))]
+        self._held_kept = (state, spans)
+        return spans
 
     def _span(self, key, held, axes):
         """(lo, hi) of an object or a shape along each of `axes`, measured
@@ -1814,6 +1854,12 @@ class Gumball:
         return normal
 
     def begin_drag(self, handle, px, py, modifiers) -> bool:
+        # one notification for the copies an Alt drag makes, and below for
+        # all a drag changes: one per object made a big drag take minutes
+        with self.vp.scene.batched():
+            return self._begin_drag(handle, px, py, modifiers)
+
+    def _begin_drag(self, handle, px, py, modifiers) -> bool:
         if handle == ("center", 0) and _ctrl_held(modifiers)                 and self._pivot_key() is not None:
             # Ctrl and a click on the pivot: relocate it, no menu needed
             return self.start_relocate()
@@ -2522,17 +2568,18 @@ class Gumball:
         if not apply or np.allclose(live[1], np.eye(4), atol=1e-12):
             return
         vp, regroup = self.vp, {}
-        for oid, original in d["riders"].items():
-            obj = vp.scene.get(oid)
-            if obj is None:
-                continue
-            try:
-                shape = live[0](original)
-            except g.GeometryError:
-                continue
-            if d.get("tf_copy"):
-                oid = self._copy_of(obj, regroup).id
-            vp.scene.replace_shape(oid, shape)
+        with vp.scene.batched():
+            for oid, original in d["riders"].items():
+                obj = vp.scene.get(oid)
+                if obj is None:
+                    continue
+                try:
+                    shape = live[0](original)
+                except g.GeometryError:
+                    continue
+                if d.get("tf_copy"):
+                    oid = self._copy_of(obj, regroup).id
+                vp.scene.replace_shape(oid, shape)
 
     def _commit_preview(self, d, apply: bool):
         """Drop the preview, and with `apply` make the change it showed."""
@@ -2542,7 +2589,7 @@ class Gumball:
             return
         d["live"] = None
         if apply and not np.allclose(live[1], np.eye(4), atol=1e-12):
-            self._apply(live[0])
+            self._apply(live[0], live[1])
         self._repaint_panes()
 
     def _tf_draft(self, held, copying):
@@ -2887,16 +2934,27 @@ class Gumball:
                 continue
             d["segment_mids"][obj_id] = mids
 
-    def _apply(self, fn):
-        d = self.drag
-        vp = self.vp
-        for obj_id, original in d["originals"].items():
-            if vp.scene.get(obj_id) is None:
-                continue
-            try:
-                vp.scene.replace_shape(obj_id, fn(original))
-            except g.GeometryError:
-                pass
+    def _apply(self, fn, matrix=None):
+        """Give every dragged object `fn` of its shape. A `matrix` that
+        only turns and moves what is still as the drag found it is one
+        Scene.move."""
+        originals = self.drag["originals"]
+        scene = self.vp.scene
+        objects = scene.objects
+        if (matrix is not None and blocks.rigid(matrix)
+                and all(oid in objects and objects[oid]._shape is original
+                        for oid, original in originals.items())):
+            scene.move(list(originals), matrix)
+            return
+        with scene.batched():
+            for obj_id, original in originals.items():
+                if scene.get(obj_id) is None:
+                    continue
+                try:
+                    shape = fn(original)
+                except g.GeometryError:
+                    continue
+                scene.replace_shape(obj_id, shape)
 
     def _extrude_by(self, axis, value):
         """Rebuild what the drag is growing, at the distance it stands at now.
@@ -2959,6 +3017,10 @@ class Gumball:
         return None
 
     def end_drag(self):
+        with self.vp.scene.batched():
+            self._end_drag()
+
+    def _end_drag(self):
         self.vp._active_snap = None
         d = self.drag
         self._commit_preview(d, apply=True)

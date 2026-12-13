@@ -14,6 +14,7 @@ class SelectionManager:
         # selection: 190 ms of every frame on a big file with all of it
         # selected. Order matters elsewhere, hence both.
         self._index: set[str] = set()
+        self.generation = 0             # bumped whenever _ids is written
         self.previous_ids: list[str] = []   # last non-empty selection
         self.subobjects: list = []     # [(obj_id, "edge"|"face", index)]
         # Points of point clouds, picked with Ctrl+Shift and a band: per
@@ -56,6 +57,7 @@ class SelectionManager:
         cannot drift apart."""
         self._ids = list(ids)
         self._index = set(self._ids)
+        self.generation += 1
         if (self.gumball_pivot is not None
                 and self.gumball_pivot[0] != frozenset(self._ids)):
             self.gumball_pivot = None

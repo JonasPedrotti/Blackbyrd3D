@@ -203,3 +203,18 @@ def pytest_collection_modifyitems(config, items):
     if dropped:
         config.hook.pytest_deselected(items=dropped)
         items[:] = kept
+
+
+def shown(proc, ghost):
+    """What a transform's preview shows: its ghost, or else the objects it
+    carries by a matrix (Move and Rotate, see transform._carried), as one
+    compound to measure."""
+    if ghost is not None:
+        return ghost
+    from blackbyrd3d.core import geometry as g
+    selection = proc.ctx.selection
+    carried = getattr(selection, "live_preview", None) or {}
+    if not carried:
+        return None
+    return g.make_compound([g.apply_matrix(selection.scene.get(i).shape, m)
+                            for i, m in carried.items()])

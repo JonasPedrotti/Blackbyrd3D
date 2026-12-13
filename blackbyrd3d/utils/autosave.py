@@ -92,7 +92,9 @@ class AutosaveManager:
         from ..fileio import native
         tmp = self.autosave_path + ".tmp"
         try:
-            native.save_scene(self.scene, tmp)
+            # without what is on screen: with it, a drawing of forty
+            # thousand objects held the window still for half a minute
+            native.save_scene(self.scene, tmp, display_meshes=False)
             os.replace(tmp, self.autosave_path)
         except Exception:                                     # noqa: BLE001
             try:

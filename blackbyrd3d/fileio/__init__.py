@@ -358,6 +358,8 @@ def _add_items(scene, items: list, adding, layer_map=None,
     """
     count = len(items) or 1
     layer_map = {} if layer_map is None else layer_map
+    from .rhino_parallel import PREMESHED
+    premeshed = PREMESHED or None
     for done, (name, shape, meta) in enumerate(items, 1):
         layer_id = _layer_for(scene, meta, layer_map)
         adopt_hatch_pattern(scene, shape)
@@ -397,8 +399,34 @@ def _add_items(scene, items: list, adding, layer_map=None,
                                  if block.get(k)}})
             added.block_id = block["id"]
             added.block_member = block.get("member")
+        if premeshed is not None:
+            _take_premeshed(added, shape)
         adding.tick(done / count, f"Adding object {done} of {count}")
+    if premeshed is not None:
+        premeshed.clear()
     return len(items)
+
+
+def _take_premeshed(obj, shape):
+    """The mesh and bbox the import workers made of `shape`, given to the
+    object that holds it, so neither is worked out again here. An instance
+    is drawn from its definition's mesh, which they made too."""
+    from .rhino_parallel import definition_mesh, premeshed
+    if obj.block_member is not None:
+        found = obj._scene.instance_base(obj) if obj._scene else None
+        if found is not None and obj._scene.block_meshes.get(
+                found[0]) is None:
+            mesh = definition_mesh(found[0])
+            if mesh is not None:
+                obj._scene.block_meshes.put(found[0], mesh)
+        return
+    found = premeshed(shape)
+    if found is None or obj._shape is not shape:
+        return
+    mesh, box = found
+    obj._mesh = mesh
+    if box is not None:
+        obj._bounds = (shape, (tuple(box[0]), tuple(box[1])))
 
 
 def adopt_hatch_pattern(scene, shape):

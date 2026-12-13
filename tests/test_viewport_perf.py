@@ -766,3 +766,69 @@ def test_far_objects_each_get_their_own_folded_matrix(gl):
     assert gl.n("glUniformMatrix4fv") >= 8, (
         f"{gl.n('glUniformMatrix4fv')} matrix uploads for 8 anchored "
         "objects: anchors are being ignored")
+
+
+# --- what can be picked, kept between clicks --------------------------------
+#
+# Gathering every pickable object's box was most of a click on a drawing of
+# forty thousand. It is kept, so these are about it noticing a change.
+
+def _aimed(view, obj):
+    view.camera.set_standard_view("top")
+    view.zoom_extents()
+    return _on_screen(view, obj)
+
+
+def test_a_second_click_reuses_what_can_be_picked(gl):
+    view = _viewport(50)
+    first = view._pick_pool()
+    view.pick_object(400.0, 300.0)
+    assert view._pick_pool() is first
+
+
+def test_a_moved_object_is_picked_where_it_went(gl):
+    view = _viewport(1)
+    obj = view.scene.all()[0]
+    px, py = _aimed(view, obj)
+    assert view.pick_object(px, py) == obj.id
+    view.scene.replace_shape(obj.id, geometry.make_polyline(
+        [(-40, -40, 0), (-41, -41, 0)]))
+    assert view.pick_object(px, py) is None
+
+
+def test_a_locked_layer_is_no_longer_picked(gl):
+    view = _viewport(1)
+    obj = view.scene.all()[0]
+    px, py = _aimed(view, obj)
+    assert view.pick_object(px, py) == obj.id
+    other = view.scene.layers.create("Other")
+    view.scene.update(obj.id, layer_id=other.id)
+    assert view.pick_object(px, py) == obj.id
+    assert view.scene.layers.set_locked(other.id, True)
+    assert view.pick_object(px, py) is None
+
+
+def test_a_hidden_object_is_no_longer_picked(gl):
+    view = _viewport(1)
+    obj = view.scene.all()[0]
+    px, py = _aimed(view, obj)
+    view.scene.update(obj.id, visible=False)
+    assert view.pick_object(px, py) is None
+
+
+def test_text_is_still_picked_on_its_background(gl):
+    """The kept boxes do not measure a text's frame, which took seconds on a
+    drawing with hundreds of them, so they must still reach round it."""
+    from blackbyrd3d.core.text import TextShape
+    scene = Scene()
+    view = vp_mod.Viewport(scene, SelectionManager(scene))
+    view.resize(800, 600)
+    label = scene.add(TextShape("Label", 10.).with_background(True, 2.0))
+    view.camera.set_standard_view("top")
+    view.zoom_extents()
+    view.camera.distance *= 3
+    corner = label.shape.frame_box()[0] + np.array([1.0, 1.0, 0.0])
+    lo, _hi = label.mesh.bounds()
+    assert (corner[:2] < lo[:2]).all(), "the corner is not past the letters"
+    scr = view.camera.project(np.array([corner]), view.width(), view.height())
+    assert view.pick_object(float(scr[0, 0]), float(scr[0, 1])) == label.id

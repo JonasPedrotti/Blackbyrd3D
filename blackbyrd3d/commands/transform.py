@@ -1,5 +1,7 @@
 """Transform commands: move, copy, rotate, scale, mirror, array."""
 
+import numpy as np
+
 from ..core import geometry as g
 from ..core.tessellate import copies_of
 from .base import (
@@ -250,6 +252,19 @@ def _drafted(ctx, held, preview):
     return draft
 
 
+def _carried(ctx, held, objs, fn, near):
+    """Whole objects shown where `fn` takes them, drawn by its matrix the
+    way a gumball drag draws them, for a move or a turn: a ghost of a plan
+    of thousands was built on every mouse move. False, showing nothing,
+    for held parts or picks on a sheet, which keep their ghost."""
+    if held or isinstance(objs, _Sheet):
+        return False
+    matrix = np.eye(4)
+    matrix[:3] = g.affine_of(fn, near)
+    ctx.selection.live_preview = {o.id: matrix for o in objs}
+    return True
+
+
 def _preview_of(ctx, held, objs, fn, action=None):
     """Rebuild the pending parents without changing the scene or selection.
 
@@ -439,8 +454,15 @@ def _do(ctx, held, objs, fn, verb, tail="", action=None):
     if held:
         _do_to_parts(ctx, held, fn, verb, tail, action)
         return
-    for o in objs:
-        ctx.scene.replace_shape(o.id, fn(o.shape))
+    if action is not None and action[0] == "move":
+        ctx.scene.move([o.id for o in objs], action[1])
+    elif action is not None and action[0] == "rotate":
+        turn = np.eye(4)
+        turn[:3] = g.affine_of(fn, action[1])
+        ctx.scene.move([o.id for o in objs], turn)
+    else:
+        for o in objs:
+            ctx.scene.replace_shape(o.id, fn(o.shape))
     ctx.select_result(objs)
     ctx.echo(f"{verb} {len(objs)} object(s){tail}.")
 
@@ -657,8 +679,12 @@ def cmd_move(ctx):
 
     def _preview(p):
         offset = _offset(p)
-        return _preview_of(ctx, held, objs, lambda s: g.translate(s, offset),
-                           action=("move", offset))
+
+        def fn(s):
+            return g.translate(s, offset)
+        if _carried(ctx, held, objs, fn, p1):
+            return None
+        return _preview_of(ctx, held, objs, fn, action=("move", offset))
 
     def _constraints():
         axis = (p1, normal) if ctx.opt("Vertical", "No") == "Yes" else None
@@ -780,12 +806,18 @@ def cmd_rotate(ctx):
             return []
         return [[tuple(flat), tuple(p)]]
 
+    def _turn(a):
+        def fn(s):
+            return g.rotate(s, center, axis, a)
+        if _carried(ctx, held, objs, fn, center):
+            return None
+        return _preview_of(ctx, held, objs, fn,
+                           action=("rotate", center, axis, a))
+
     def _typed_turn(a):
         if not isinstance(a, float):
             return None                 # a reference point turns nothing yet
-        return _preview_of(ctx, held, objs,
-                           lambda s: g.rotate(s, center, axis, a),
-                           action=("rotate", center, axis, a))
+        return _turn(a)
 
     def _arc(start, by):
         """Points round the center from `start`, `by` radians."""
@@ -827,10 +859,7 @@ def cmd_rotate(ctx):
                 float(np.dot(np.cross(v1, v2), n)), float(np.dot(v1, v2))))
 
         def _preview(p):
-            a = p if isinstance(p, float) else _angle(p)
-            return _preview_of(ctx, held, objs,
-                               lambda s: g.rotate(s, center, axis, a),
-                               action=("rotate", center, axis, a))
+            return _turn(p if isinstance(p, float) else _angle(p))
 
         def _turned_to(a):
             t = math.radians(a)
