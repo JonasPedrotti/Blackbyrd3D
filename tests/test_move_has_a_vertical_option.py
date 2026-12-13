@@ -13,6 +13,7 @@ from blackbyrd3d.commands.base import PointReq, SelectReq
 from blackbyrd3d.core import cplane as cp
 from blackbyrd3d.core import geometry as g
 from blackbyrd3d.core.tessellate import tessellate
+from tests.conftest import shown
 
 
 BASE = (4.0, 7.0, 3.0)
@@ -41,7 +42,7 @@ def _geometry(shape):
 
 def _state(scene, selection, history):
     return (scene.revision,
-            tuple((obj.id, g.shape_to_bytes(obj.shape)) for obj in scene.all()),
+            tuple((obj.id, id(obj.shape), _geometry(obj.shape)) for obj in scene.all()),
             tuple(selection.ids), tuple(selection.subobjects),
             len(history._undo), len(history._redo))
 
@@ -129,8 +130,8 @@ def test_vertical_projects_targets_onto_the_base_planes_normal(env, plane, input
     offset = np.dot(np.subtract(TARGET, BASE), plane.normal) * plane.normal
     request = proc.request
     before = _state(scene, selection, history)
-    ghost = (proc.preview_for(TARGET) if input_mode == "mouse-point"
-             else proc.preview_shape("19,-6,11"))
+    ghost = (shown(proc, proc.preview_for(TARGET)) if input_mode == "mouse-point"
+             else shown(proc, proc.preview_shape("19,-6,11")))
 
     assert ghost is not None, "A Vertical move shows its result before committing"
     _assert_translated(ghost, original, offset)
@@ -156,7 +157,7 @@ def test_vertical_accepts_signed_zero_and_unit_distances_without_a_cursor(env, n
     _vertical(proc)
     before = _state(scene, selection, history)
 
-    ghost = proc.preview_shape(text)
+    ghost = shown(proc, proc.preview_shape(text))
 
     assert ghost is not None, "A typed height works even without a mouse direction"
     _assert_translated(ghost, original, distance * plane.normal)
@@ -172,12 +173,12 @@ def test_vertical_turns_off_and_another_move_starts_unconstrained(env):
     obj = _start(scene, selection, proc)
     original = obj.shape
     _vertical(proc)
-    _assert_translated(proc.preview_for(TARGET), original, np.asarray((0, 0, 8)))
+    _assert_translated(shown(proc, proc.preview_for(TARGET)), original, np.asarray((0, 0, 8)))
 
     _vertical(proc, "No")
 
     ordinary = np.subtract(TARGET, BASE)
-    ghost = proc.preview_for(TARGET)
+    ghost = shown(proc, proc.preview_for(TARGET))
     _assert_translated(ghost, original, ordinary)
     proc.provide(TARGET)
     _assert_translated(scene.get(obj.id).shape, original, ordinary)
@@ -230,7 +231,7 @@ def test_vertical_keeps_the_base_normal_when_the_active_pane_changes(env):
 
     viewport.cplane = cp.PRESETS["right"]()
 
-    _assert_translated(proc.preview_for(TARGET), original, offset)
+    _assert_translated(shown(proc, proc.preview_for(TARGET)), original, offset)
     proc.provide(TARGET)
     _assert_translated(scene.get(obj.id).shape, original, offset)
 
@@ -248,7 +249,7 @@ def test_multiple_selected_objects_move_vertically_together_and_undo_as_one(env)
     before = _state(scene, selection, history)
     request = proc.request
 
-    ghost = proc.preview_for(TARGET)
+    ghost = shown(proc, proc.preview_for(TARGET))
 
     expected = g.make_compound([g.translate(originals[obj.id], (0, 0, 8))
                                 for obj in (box, curve)])
@@ -312,7 +313,7 @@ def test_vertical_moves_only_held_parts_with_an_accurate_pure_preview_and_undo(e
     before = _state(scene, selection, history)
     request = proc.request
 
-    ghost = proc.preview_for((20, -30, 5))
+    ghost = shown(proc, proc.preview_for((20, -30, 5)))
 
     assert ghost is not None, f"The held {kind} needs a visible Vertical preview"
     assert _corners(ghost) == expected, "Only held corners travel; adjoining geometry stays connected"
@@ -368,10 +369,12 @@ def _assert_all_panes_show(window, expected):
     panes = list(window.all_viewports())
     assert len(panes) == 4
     for pane in panes:
-        assert pane._ghost is not None, f"{pane._view_name} must show the pending move"
-        triangles, segments = pane._ghost_geometry()
-        np.testing.assert_allclose(segments, mesh.edge_segments.reshape(-1, 3), rtol=0, atol=1e-5)
-        np.testing.assert_allclose(triangles, mesh.vertices[mesh.triangles.ravel()], rtol=0, atol=1e-5)
+        carried = pane._live_preview()
+        assert carried, f"{pane._view_name} must show the pending move"
+        drawn = tessellate(g.make_compound([g.apply_matrix(window.scene.get(i).shape, m)
+                                            for i, m in carried.items()]))
+        np.testing.assert_allclose(drawn.edge_segments, mesh.edge_segments, rtol=0, atol=1e-5)
+        np.testing.assert_allclose(drawn.vertices, mesh.vertices, rtol=0, atol=1e-5)
 
 
 @pytest.mark.parametrize("finish", ["commit", "cancel"])

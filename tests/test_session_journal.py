@@ -288,6 +288,87 @@ def test_an_idle_edit_replays(rig):
     assert mx[0] == pytest.approx(15.0, abs=1e-6)
 
 
+def test_a_moved_curve_is_recorded_as_its_move_and_replays(rig):
+    """A curve moved by hand keeps its geometry under a new location, so
+    the journal writes the twelve numbers of the move, not the curve."""
+    scene, sel, hist, ctx, proc, journal = rig
+    proc.run("line 0,0,0 10,0,0")
+    line = scene.all()[0]
+    hist.checkpoint("gumball move")
+    scene.replace_shape(line.id, g.translate(line.shape, (5.0, 2.0, 0.0)))
+    journal.flush()
+    edit = next(e for e in _events_open(journal) if e["ev"] == "edit")
+    assert edit["chg"] == []
+    assert [m[0] for m in edit["mv"]] == [line.id]
+    r = _replay(journal)
+    mn, mx = g.bbox(r.scene.all()[0].shape)
+    assert mn[0] == pytest.approx(5.0, abs=1e-6)
+    assert mx[0] == pytest.approx(15.0, abs=1e-6)
+    assert mn[1] == pytest.approx(2.0, abs=1e-6)
+
+
+def test_a_shift_the_move_names_is_recorded_without_working_it_out(
+        rig, monkeypatch):
+    """The gumball says how far it carried what it moved, and the journal
+    takes that: working the move out again from both shapes took a third
+    of a second after moving a plan of sixteen thousand curves."""
+    from blackbyrd3d.core import journal as journal_mod
+    scene, sel, hist, ctx, proc, journal = rig
+    proc.run("line 0,0,0 10,0,0")
+    line = scene.all()[0]
+    journal.flush()
+    monkeypatch.setattr(journal_mod, "_moved_by",
+                        lambda old, new: pytest.fail("worked out again"))
+    hist.checkpoint("gumball move")
+    scene.move([line.id], (5.0, 2.0, 0.0))
+    journal.flush()
+    edit = [e for e in _events_open(journal) if e["ev"] == "edit"][-1]
+    assert edit["chg"] == []
+    assert [m[0] for m in edit["mv"]] == [line.id]
+    r = _replay(journal)
+    mn, mx = g.bbox(r.scene.all()[0].shape)
+    assert mn[0] == pytest.approx(5.0, abs=1e-6)
+    assert mn[1] == pytest.approx(2.0, abs=1e-6)
+
+
+def test_a_named_shift_counts_only_from_the_shape_it_was_made_from(rig):
+    """Two moves between two writes: the second shift alone is not where
+    the curve went since the journal last looked."""
+    scene, sel, hist, ctx, proc, journal = rig
+    proc.run("line 0,0,0 10,0,0")
+    line = scene.all()[0]
+    journal.flush()
+    hist.checkpoint("gumball move")
+    scene.move([line.id], (5.0, 0.0, 0.0))
+    scene.move([line.id], (0.0, 3.0, 0.0))
+    journal.flush()
+    r = _replay(journal)
+    mn, _mx = g.bbox(r.scene.all()[0].shape)
+    assert mn[0] == pytest.approx(5.0, abs=1e-6)
+    assert mn[1] == pytest.approx(3.0, abs=1e-6)
+
+
+def test_moved_text_is_recorded_as_its_move_and_replays(rig):
+    import numpy as np
+    from blackbyrd3d.core.text import TextShape
+    scene, sel, hist, ctx, proc, journal = rig
+    hist.checkpoint("text")
+    text = scene.add(TextShape("AB", 5.0))
+    journal.flush()
+    m = np.eye(4)
+    m[:3, 3] = (7.0, 1.0, 0.0)
+    hist.checkpoint("gumball move")
+    scene.replace_shape(text.id, g.apply_matrix(text.shape, m))
+    journal.flush()
+    edits = [e for e in _events_open(journal) if e["ev"] == "edit"]
+    assert edits[-1]["chg"] == []
+    assert [mv[0] for mv in edits[-1]["mv"]] == [text.id]
+    want = g.bbox(scene.get(text.id).shape)
+    r = _replay(journal)
+    got = g.bbox(r.scene.all()[0].shape)
+    assert np.allclose(got, want, atol=1e-6)
+
+
 def test_an_idle_edit_that_makes_and_removes_objects_replays(rig):
     """A gumball extrude births geometry outside any command, and a panel
     delete takes it away the same route; both travel as delta entries."""

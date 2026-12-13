@@ -10,6 +10,7 @@ import pytest
 
 from blackbyrd3d.app import MainWindow
 from blackbyrd3d.core import geometry as g
+from tests.conftest import shown
 
 
 @pytest.fixture
@@ -117,7 +118,7 @@ def _turned_box(w, command, *points):
 def test_a_typed_angle_shows_the_turn_before_a_reference(win, command,
                                                          points):
     _turned_box(win, command, *points)
-    ghost = win.processor.preview_shape("90")
+    ghost = shown(win.processor, win.processor.preview_shape("90"))
     assert ghost is not None
     lo, hi = g.bbox(ghost)
     assert (lo[0], hi[0]) == pytest.approx((-4.0, 0.0), abs=1e-6)

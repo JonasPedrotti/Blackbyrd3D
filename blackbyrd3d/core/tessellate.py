@@ -15,7 +15,7 @@ from .occ import (
     BRepMesh_IncrementalMesh, TopExp_Explorer, TopLoc_Location,
     GCPnts_TangentialDeflection, TopAbs_Orientation,
 )
-from .spatial import build_index
+from .spatial import MIN_PRIMITIVES, build_index
 
 _UNINDEXED = object()
 
@@ -238,14 +238,55 @@ class DisplayMesh:
         indexes: only the origin is new, so nothing is measured, indexed
         or copied again."""
         move = np.asarray(move, np.float64)
-        self.triangle_index()
-        self.segment_index()
+        # an index below the size worth one is no index, and asking for it
+        # still gathers every primitive: only a big mesh is indexed here
+        if len(self.triangles) >= MIN_PRIMITIVES:
+            self.triangle_index()
+        if len(self.local_edges) >= MIN_PRIMITIVES:
+            self.segment_index()
         bounds = self.bounds()
-        return replace(
-            self, origin=np.asarray(self.origin, np.float64) + move,
-            _far=True, uid=next(_uids), data_uid=self.data_uid or self.uid,
-            _bounds=(None if bounds is None
-                     else (bounds[0] + move, bounds[1] + move)))
+        # replace() without __init__: a plan of sixteen thousand curves is
+        # moved a mesh at a time
+        out = object.__new__(DisplayMesh)
+        out.__dict__.update(self.__dict__)
+        out.origin = np.asarray(self.origin, np.float64) + move
+        out._far = True
+        out.uid = next(_uids)
+        out.data_uid = self.data_uid or self.uid
+        out._bounds = (None if bounds is None
+                       else (bounds[0] + move, bounds[1] + move))
+        # which mesh this is and how far it went, so whatever was built from
+        # the old one can be carried over (the viewport's batches)
+        out.moved_from = (self.uid, tuple(move.tolist()))
+        return out
+
+
+    def turned(self, matrix) -> "DisplayMesh":
+        """This mesh turned and moved by the rigid 4x4 `matrix`: its
+        coordinates turned once, rather than the shape meshed again, which
+        rotating a plan of sixteen thousand curves did."""
+        m = np.asarray(matrix, np.float64)
+        rot, move = m[:3, :3], m[:3, 3]
+        out = object.__new__(DisplayMesh)
+        out.__dict__.update(self.__dict__)
+        out.__dict__.pop("moved_from", None)
+        out.uid = next(_uids)
+        out.data_uid = 0
+        out._bounds = out._tri_index = out._seg_index = None
+        if self.far:
+            out.origin = rot @ np.asarray(self.origin, np.float64) + move
+        for name in _LOCALS:
+            pts = getattr(self, name)
+            if len(pts):
+                flat = pts.reshape(-1, 3).astype(np.float64) @ rot.T
+                if not self.far:
+                    flat += move
+                setattr(out, name, np.ascontiguousarray(
+                    flat.reshape(pts.shape), np.float32))
+        if len(self.normals):
+            out.normals = np.ascontiguousarray(self.normals @ rot.T,
+                                               np.float32)
+        return out
 
 
 # Raise whenever tessellate() draws the same shape differently, so meshes
@@ -262,33 +303,140 @@ def mesh_cache_key() -> str:
     return f"{__version__}/{MESH_CACHE_VERSION}"
 
 
-def mesh_to_bytes(mesh: DisplayMesh) -> bytes:
-    import io
+def mesh_to_arrays(mesh: DisplayMesh) -> dict:
+    """A mesh as plain arrays, to store or to send to another process."""
     arrays = {name: getattr(mesh, name) for name in _STORED}
     arrays["origin"] = np.asarray(mesh.origin, np.float64)
     arrays["far"] = np.array(mesh.far)
+    # measured where the mesh is made, often a worker: the first box pick
+    # of a forty thousand object file spent a second measuring them all
+    bounds = mesh.bounds()
+    if bounds is not None:
+        arrays["bounds"] = np.array(bounds, np.float64)
     if mesh.has_curvature:
         arrays["curvature"] = mesh.curvature
-    out = io.BytesIO()
-    np.savez(out, **arrays)
-    return out.getvalue()
+    return arrays
 
+
+def mesh_from_arrays(stored) -> DisplayMesh:
+    names = stored.files if hasattr(stored, "files") else stored.keys()
+    arrays = {name: stored[name] for name in _STORED}
+    curvature = (stored["curvature"] if "curvature" in names
+                 else np.zeros(len(arrays["local"]), np.float32))
+    mesh = DisplayMesh(origin=stored["origin"], curvature=curvature,
+                       has_curvature="curvature" in names,
+                       _far=bool(stored["far"]), **arrays)
+    if "bounds" in names:
+        lo, hi = np.array(stored["bounds"], np.float64)
+        mesh._bounds = (lo, hi)
+    return mesh
+
+
+def mesh_to_bytes(mesh: DisplayMesh) -> bytes:
+    return npz_bytes(mesh_to_arrays(mesh))
+
+
+def npz_bytes(arrays: dict) -> bytes:
+    """What `np.savez` writes for `arrays`, an uncompressed zip of .npy
+    files, put together directly: through zipfile and numpy's header code
+    it took half a millisecond a mesh, and a save of forty thousand
+    objects spent twenty seconds on it."""
+    import struct
+    import zlib
+    parts, central = [], []
+    offset = 0
+    for key, value in arrays.items():
+        # not ascontiguousarray, which makes a single value a 1-array
+        arr = np.asarray(value)
+        if not arr.flags.c_contiguous:
+            arr = arr.copy(order="C")
+        header = ("{'descr': %r, 'fortran_order': False, 'shape': %r, }"
+                  % (arr.dtype.str, arr.shape))
+        # magic, version 1.0, the header's length, then the header padded
+        # with spaces so the data starts on a multiple of 64, and a newline
+        pad = -(10 + len(header) + 1) % 64
+        header = (header + " " * pad + "\n").encode("latin1")
+        body = (b"\x93NUMPY\x01\x00" + struct.pack("<H", len(header))
+                + header + arr.tobytes())
+        name = (key + ".npy").encode("utf-8")
+        crc = zlib.crc32(body)
+        local = struct.pack("<4s5H3L2H", b"PK\x03\x04", 20, 0, 0, 0, 0x21,
+                            crc, len(body), len(body), len(name), 0)
+        parts += [local, name, body]
+        central.append(struct.pack(
+            "<4s6H3L5H2L", b"PK\x01\x02", 20, 20, 0, 0, 0, 0x21, crc,
+            len(body), len(body), len(name), 0, 0, 0, 0, 0o600 << 16,
+            offset) + name)
+        offset += len(local) + len(name) + len(body)
+    directory = b"".join(central)
+    end = struct.pack("<4s4H2LH", b"PK\x05\x06", 0, 0, len(central),
+                      len(central), len(directory), offset, 0)
+    return b"".join(parts) + directory + end
 
 def mesh_from_bytes(data: bytes) -> DisplayMesh:
+    arrays = npz_arrays(data)
+    if arrays is not None:
+        return mesh_from_arrays(arrays)
     import io
     with np.load(io.BytesIO(data), allow_pickle=False) as stored:
-        arrays = {name: stored[name] for name in _STORED}
-        curvature = (stored["curvature"] if "curvature" in stored.files
-                     else np.zeros(len(arrays["local"]), np.float32))
-        return DisplayMesh(origin=stored["origin"], curvature=curvature,
-                           has_curvature="curvature" in stored.files,
-                           _far=bool(stored["far"]), **arrays)
+        return mesh_from_arrays(stored)
+
+
+_NPY_HEADER = None
+
+
+def npz_arrays(data: bytes) -> dict | None:
+    """The arrays of an uncompressed npz as `npz_bytes` writes it, read
+    straight off the bytes, or None for anything else (np.load reads that).
+
+    np.load opens a zip and parses each header with ast: eighteen seconds
+    of opening a floor plan of sixteen thousand objects went there."""
+    import re
+    import struct
+    global _NPY_HEADER
+    if _NPY_HEADER is None:
+        _NPY_HEADER = re.compile(
+            rb"'descr':\s*'([^']+)',\s*'fortran_order':\s*(True|False),"
+            rb"\s*'shape':\s*\(([^)]*)\)")
+    buf = bytearray(data)
+    out = {}
+    pos = 0
+    while buf[pos:pos + 4] == b"PK\x03\x04":
+        (_, _, flags, method, _, _, _, size, _, nlen, xlen) = \
+            struct.unpack_from("<4s5H3L2H", buf, pos)
+        if method != 0 or flags & 0x08 or size == 0xFFFFFFFF:
+            return None
+        name = bytes(buf[pos + 30:pos + 30 + nlen]).decode("utf-8")
+        start = pos + 30 + nlen + xlen
+        pos = start + size
+        if not name.endswith(".npy") or buf[start:start + 6] != b"\x93NUMPY":
+            return None
+        if buf[start + 6] == 1:
+            hlen, hstart = struct.unpack_from("<H", buf, start + 8)[0], 10
+        else:
+            hlen, hstart = struct.unpack_from("<I", buf, start + 8)[0], 12
+        head = _NPY_HEADER.search(bytes(buf[start + hstart:
+                                            start + hstart + hlen]))
+        if head is None or head.group(2) == b"True":
+            return None
+        dtype = np.dtype(head.group(1).decode("latin1"))
+        if dtype.hasobject:
+            return None
+        shape = tuple(int(n) for n in head.group(3).split(b",") if n.strip())
+        count = int(np.prod(shape)) if shape else 1
+        out[name[:-4]] = np.frombuffer(
+            buf, dtype, count, start + hstart + hlen).reshape(shape)
+    return out if out else None
+
+
+def deflection_for_box(box) -> float:
+    (mn, mx) = box
+    diag = float(np.linalg.norm(np.subtract(mx, mn)))
+    return max(diag * 0.002, 1e-4)
 
 
 def _deflection_for(shape) -> float:
-    (mn, mx) = geometry.bbox(shape)
-    diag = float(np.linalg.norm(np.subtract(mx, mn)))
-    return max(diag * 0.002, 1e-4)
+    return deflection_for_box(geometry.bbox(shape))
 
 
 def default_deflection(shape) -> float:

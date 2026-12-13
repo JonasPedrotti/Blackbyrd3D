@@ -82,15 +82,28 @@ def _identity(shape) -> int:
                 .Oriented(TopAbs_Orientation.TopAbs_FORWARD))
 
 
-def moved(shape, trsf):
-    """`shape` moved by the rigid `trsf`, its geometry shared."""
-    from OCP.TopLoc import TopLoc_Location
-    out = shape.Moved(TopLoc_Location(trsf))
+_LOCATION = None
+
+
+def moved(shape, trsf, location=None):
+    """`shape` moved by the rigid `trsf`, its geometry shared. A caller
+    moving thousands by one `trsf` hands its `location()` along."""
+    out = shape.Moved(location if location is not None else location_of(trsf))
     global _DOWNCAST
     if _DOWNCAST is None:
         _DOWNCAST = _downcasts()
     cast = _DOWNCAST.get(out.ShapeType())
     return cast(out) if cast is not None else out
+
+
+def location_of(trsf):
+    """The TopLoc_Location placing by the rigid `trsf`."""
+    global _LOCATION
+    if _LOCATION is None:
+        # imported once: through PySide's import hook, a fifth of a move
+        from OCP.TopLoc import TopLoc_Location
+        _LOCATION = TopLoc_Location
+    return _LOCATION(trsf)
 
 
 def is_shared(shape) -> bool:
@@ -144,14 +157,34 @@ _KEPT = ("triangles", "edge_of_segment", "face_of_triangle", "curvature",
          "has_curvature")
 
 
+def uniform_scale(matrix) -> float | None:
+    """The factor a 4x4 matrix that turns, moves and scales evenly scales
+    by, or None for any other matrix."""
+    m = np.asarray(matrix, float)
+    if m.shape != (4, 4) or not np.allclose(m[3], (0, 0, 0, 1), atol=1e-12):
+        return None
+    a = m[:3, :3]
+    det = float(np.linalg.det(a))
+    if det <= 0:
+        return None
+    k = det ** (1.0 / 3.0)
+    if not np.allclose(a @ a.T, k * k * np.eye(3), rtol=0.0,
+                       atol=1e-9 * k * k):
+        return None
+    return k
+
+
 def placed_mesh(mesh, matrix):
-    """`mesh` moved by the rigid `matrix`: the definition's mesh made once
-    and handed to every instance of it."""
+    """`mesh` moved by the `matrix`, which turns, moves and may scale
+    evenly: the definition's mesh made once and handed to every instance
+    of it. Its fineness scales with it, as meshing the scaled shape would
+    choose it."""
     from .tessellate import DisplayMesh
     m = np.asarray(matrix, float)
     rot, move = m[:3, :3], m[:3, 3]
     if np.allclose(rot, np.eye(3), rtol=0.0, atol=1e-12):
         return mesh.shifted(move)
+    k = uniform_scale(m) or 1.0
 
     def world(local):
         pts = np.asarray(mesh.to_world(local), np.float64)
@@ -166,10 +199,12 @@ def placed_mesh(mesh, matrix):
                       if len(mesh.local_isos) else None),
         points=world(mesh.local_points) if len(mesh.local_points) else None)
     if len(mesh.normals):
-        out.normals = (np.asarray(mesh.normals, np.float64) @ rot.T
+        out.normals = (np.asarray(mesh.normals, np.float64) @ rot.T / k
                        ).astype(np.float32)
     for name in _KEPT:
         setattr(out, name, getattr(mesh, name))
+    if k != 1.0 and mesh.has_curvature:
+        out.curvature = (np.asarray(mesh.curvature) / k).astype(np.float32)
     return out
 
 

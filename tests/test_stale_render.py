@@ -122,6 +122,9 @@ class _StubGpu:
         self.tri_count = self.line_count = self.iso_count = 0
         self.released = False
 
+    def carried(self, mesh, dash_key):
+        return None                  # uploaded, so never carried over
+
     def release(self):
         self.released = True
 

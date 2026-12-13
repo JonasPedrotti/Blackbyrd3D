@@ -134,3 +134,16 @@ def test_a_select_all_of_many_curves_shows_no_points(win):
            for i in range(MainWindow.AUTO_POINTS_UP_TO + 1)]
     win.selection.set(ids)
     assert not win.viewport.cv_enabled
+
+
+def test_a_click_on_a_grouped_curve_picks_the_group_without_points(win):
+    obj, vp = _curve(win)
+    other = win.scene.add(g.make_polyline([(0.0, 30.0, 0.0),
+                                           (10.0, 30.0, 0.0)]))
+    for o in (obj, other):
+        win.scene.update(o.id, group_id="G")
+    QApplication.processEvents()
+    _click(vp, (5.0, 0.0, 0.0))
+    assert sorted(win.selection.ids) == sorted([obj.id, other.id])
+    assert obj.id not in vp.cv_enabled
+    assert other.id not in vp.cv_enabled

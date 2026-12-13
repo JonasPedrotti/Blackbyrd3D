@@ -58,3 +58,17 @@ def test_a_band_beside_a_line_leaves_it_alone(view):
 def test_a_window_band_still_wants_the_whole_object(view):
     view.scene.add(g.make_line((0, 0, 0), (100, 0, 0)))
     assert _band_at(view, (50, 0, 0), crossing=False) == []
+
+
+def test_lines_wholly_inside_a_band_are_taken_without_testing_segments(
+        view, monkeypatch):
+    lines = [view.scene.add(g.make_line((0, y, 0), (100, y, 0)))
+             for y in (0, 10, 20)]
+    view.set_view("top")
+    view.zoom_extents()
+    monkeypatch.setattr(view, "_band_touches",
+                        lambda *a, **k: pytest.fail("segments were tested"))
+    w, h = view.width(), view.height()
+    for crossing in (True, False):
+        assert view._box_pick(w, h, 0, 0, crossing) == [o.id for o in lines]
+

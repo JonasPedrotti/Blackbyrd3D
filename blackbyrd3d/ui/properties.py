@@ -39,7 +39,7 @@ from ..core.layout import (DETAIL_MODES, DETAIL_VIEWS, PAPER_SIZES, SECTION_FILL
                            scale_presets, section_fills_of, sheet_label)
 from ..core.dimension import DimensionShape
 from ..core.level import LevelShape
-from ..core.scene import group_chain, outer_group
+from ..core.scene import GROUP_SEP, outer_group
 from ..core.text import TextShape
 from ..core.linetype import LINETYPES
 from ..utils.units import (TO_MM, format_paper_length, format_paper_size,
@@ -101,6 +101,10 @@ _MIXED_MARK = (0.6, 0.6, 0.62)
 CONVERT_LABELS = {"curves": "Convert to curves",
                   "surface": "Convert to surfaces",
                   "solid": "Convert to solid"}
+
+
+# From this many picked objects on, the panel catches up after a frame.
+LATE_REFRESH_PICKS = 2000
 
 
 @dataclass(frozen=True)
@@ -1802,10 +1806,24 @@ class PropertiesPanel(QWidget):
         self._picks_seen = self._objects_signature()
         self._letting_go = False
 
-        selection.add_listener(self.refresh)
-        scene.add_listener(self.refresh, kinds=("objects", "layers",
-                                                "layouts"))
+        self._late = QTimer(self)
+        self._late.setSingleShot(True)
+        self._late.setInterval(0)
+        self._late.timeout.connect(self.refresh)
+        selection.add_listener(self._changed)
+        scene.add_listener(self._changed, kinds=("objects", "layers",
+                                                 "layouts"))
         self.refresh()
+
+    def _changed(self):
+        """Refresh now, or with thousands picked right after the views have
+        drawn: reading a picked plan of sixteen thousand curves held the
+        gold back by a frame or two."""
+        if len(self.selection._ids) >= LATE_REFRESH_PICKS:
+            self._late.start()
+        else:
+            self._late.stop()
+            self.refresh()
 
     def _fit_pages(self, _index=None):
         current = self.pages.currentWidget()
@@ -1829,11 +1847,10 @@ class PropertiesPanel(QWidget):
         if not many:
             return None
 
-        def depth(o):
-            return len(group_chain(o.group_id)) or (1 if o.block_id else 0)
-
-        top = min(depth(o) for o in many)
-        ids = {o.block_id for o in many if depth(o) == top}
+        depths = [(o.group_id.count(GROUP_SEP) + 1 if o.group_id
+                   else 1 if o.block_id else 0) for o in many]
+        top = min(depths)
+        ids = {o.block_id for o, d in zip(many, depths) if d == top}
         block = ids.pop() if len(ids) == 1 else None
         return block if block in self.scene.block_defs else None
 

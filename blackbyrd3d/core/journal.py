@@ -144,6 +144,35 @@ def _b64(shape) -> str:
     return base64.b64encode(geometry.shape_to_bytes(shape)).decode("ascii")
 
 
+def _shifted_by(obj, old) -> list | None:
+    """The twelve numbers of the move `obj` was last given (Scene.move),
+    when that move took it from `old` to the shape it has now; else
+    None."""
+    came = obj.__dict__.get("_came")
+    if came is None or came[0] is not obj._shape or came[1] != id(old):
+        return None
+    return list(came[2])
+
+
+def _moved_by(old, new) -> list | None:
+    """The 3x4 matrix `new` is `old` moved by, as twelve numbers, when it
+    is the same geometry under another location; else None.
+
+    What a turn or a move of a curve makes now: written out whole, a
+    floor plan of sixteen thousand curves took a second to record."""
+    came = getattr(new, "moved_from", None)
+    if came is not None:
+        # text and hatches say what they were made from (geometry.made_from)
+        return list(came[1]) if came[0]() is old else None
+    from . import blocks
+    if (not blocks.shareable(old) or not blocks.shareable(new)
+            or not new.IsPartner(old)
+            or new.Orientation() != old.Orientation()):
+        return None
+    trsf = new.Location().Multiplied(old.Location().Inverted())         .Transformation()
+    return [trsf.Value(r, c) for r in (1, 2, 3) for c in (1, 2, 3, 4)]
+
+
 def _cp_dict(cp) -> dict:
     return {"o": [round(float(v), 9) for v in cp.origin],
             "n": [round(float(v), 9) for v in cp.normal],
@@ -383,10 +412,10 @@ class SessionJournal:
             return
         self._flushing = True
         try:
-            made, chg, gone = self._delta()
+            made, chg, moved, gone = self._delta()
             notes = [[lid, values] for lid, values in self._note_state().items()
                      if values != self._note_shadow.get(lid, [])]
-            if not (made or chg or gone or notes):
+            if not (made or chg or moved or gone or notes):
                 # conversions only. The markers stay: a drag that has
                 # not moved yet still owns its checkpoint.
                 self._refresh_shadow()
@@ -395,8 +424,11 @@ class SessionJournal:
             for label in self._pending_ckpts:
                 self._write({"ev": "ckpt", "label": label})
             self._pending_ckpts.clear()
-            self._write({"ev": "edit", "made": made, "chg": chg,
-                         "gone": gone, "notes": notes})
+            event = {"ev": "edit", "made": made, "chg": chg, "gone": gone,
+                     "notes": notes}
+            if moved:
+                event["mv"] = moved
+            self._write(event)
             self._refresh_shadow()
             self._dirty = False
         finally:
@@ -498,7 +530,7 @@ class SessionJournal:
         and the replay put the object wherever the timer had caught it.
         """
         from .deferred import DeferredShape
-        made, chg, gone = [], [], []
+        made, chg, moved, gone = [], [], [], []
         realised = False
         for oid in self.scene._order:
             obj = self.scene.objects[oid]
@@ -511,7 +543,13 @@ class SessionJournal:
                 if isinstance(self._shadow[oid], DeferredShape):
                     realised = True
                 else:
-                    chg.append([oid, _b64(obj.shape)])
+                    by = _shifted_by(obj, self._shadow[oid])
+                    if by is None:
+                        by = _moved_by(self._shadow[oid], obj._shape)
+                    if by is not None:
+                        moved.append([oid, by])
+                    else:
+                        chg.append([oid, _b64(obj.shape)])
         for oid in self._shadow:
             if oid not in self.scene.objects:
                 if isinstance(self._shadow[oid], DeferredShape):
@@ -522,7 +560,7 @@ class SessionJournal:
             # realise can add siblings (one shape converting to two);
             # with no drag in flight, whatever appeared came from it
             made = []
-        return made, chg, gone
+        return made, chg, moved, gone
 
     def _refresh_shadow(self):
         self._shadow = {oid: self.scene.objects[oid]._shape

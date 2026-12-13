@@ -38,6 +38,7 @@ from .progress import Cancelled, Progress
 # Safe to import at module level: the parallel importer only reaches back
 # into this module from inside its functions.
 from .rhino_hatch import read_hatch_patterns
+from . import rhino_parallel as _parallel
 from .rhino_parallel import (MIN_PARALLEL_BYTES, _spawn_executable,
                              import_3dm_parallel, worker_count)
 
@@ -1755,6 +1756,7 @@ class Definitions:
                     # A transform OCCT will not perform is better skipped
                     # than allowed to put the piece in the wrong place.
                     continue
+                _parallel.premesh_placed(base, shape, matrix)
             own = dict(meta)
             own["block"] = {"id": entry["id"], "name": entry["name"],
                             "shapes": entry["shapes"], "member": member,

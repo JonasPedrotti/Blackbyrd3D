@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import math
+import operator
 import os
 import re
 import sys
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from ..core import clipping as _clipping
 from ..core import linetype as _lt
 from ..core import spatial
+from ..core.scene import SceneObject, boxes_of, drawn_box, outer_group
 from ..core.tessellate import box_segments as _bbox_segments
 from ..core.tessellate import merged
 from ..utils import config as _cfg
@@ -814,8 +816,8 @@ BATCH_MAX_TRIANGLES = 2048
 # A run is cut where a mesh's serial says to rather than every so many
 # objects: a cut by position would move every batch after a deleted object,
 # and they would all have to go up again. This way one change costs one batch.
-BATCH_CUT_EVERY = 64
-BATCH_MAX_OBJECTS = 256
+BATCH_CUT_EVERY = 256
+BATCH_MAX_OBJECTS = 1024
 # How far apart two far objects' anchors may be and still share a batch.
 # Their offsets from the batch's anchor go to the card as float32, which
 # steps a few thousandths of a unit at this distance.
@@ -936,6 +938,8 @@ def view_anchor(target):
 # from one dot to the next, in pixels.
 TEXT_FRAME_DOT_PX = 1.5
 TEXT_FRAME_DOT_GAP_PX = 6.0
+# how long the mouse and the wheel rest before idle preparation goes on
+SNAP_WARM_REST_S = 0.4
 
 
 def _pick_bounds(obj):
@@ -1534,6 +1538,11 @@ class _MeshBuffers:
         self.nbytes = 0
 
 
+def _xyz(anchor):
+    """An anchor as plain floats, for comparing anchors without numpy."""
+    return None if anchor is None else tuple(np.asarray(anchor, float).tolist())
+
+
 def _batchable(mesh, dash_key) -> bool:
     """What `_GpuObject.plain` will say of this mesh, asked of the mesh."""
     return (not (mesh.is_cloud and len(mesh.local))
@@ -1562,6 +1571,10 @@ class _GpuObject:
         # buffers still current?" is asked after the mesh they came from may
         # have been freed, and an address gets recycled. See DisplayMesh.uid.
         self.mesh_key = mesh.uid
+        # Where a run may be cut: the serial of the mesh's data, which a
+        # move keeps, so a moved run is cut where it was and its batches
+        # can be carried over rather than built again (see _moved_batch).
+        self.cut_key = getattr(mesh, "data_uid", 0) or mesh.uid
         self.dash_key = dash_key                  # linetype identity for cache
         # Sharing is a property of a context group, not of the whole process.
         # An embedded host or a recreated window can have a separate group.
@@ -1581,8 +1594,7 @@ class _GpuObject:
             self.cloud_levels = None
             self.cloud_colored = False
             self.anchor = mesh_anchor(mesh)
-            self.anchor_xyz = (None if self.anchor is None
-                               else tuple(float(c) for c in self.anchor))
+            self.anchor_xyz = _xyz(self.anchor)
             return
         self._build(mesh, dash)
 
@@ -1605,6 +1617,38 @@ class _GpuObject:
             return getattr(self, name)
         raise AttributeError(name)
 
+    def carried(self, mesh, dash_key):
+        """This object, not uploaded yet, for `mesh` where it is this one's
+        mesh moved; else None. Letting go of a moved floor plan made sixteen
+        thousand of them anew."""
+        unbuilt = self.__dict__.get("_unbuilt")
+        came = mesh.__dict__.get("moved_from")
+        if (unbuilt is None or came is None or came[0] != self.mesh_key
+                or dash_key != self.dash_key):
+            return None
+        out = object.__new__(_GpuObject)
+        out.__dict__.update(self.__dict__)
+        out.mesh_key = mesh.uid
+        out._unbuilt = (mesh, unbuilt[1])
+        share_id = mesh.data_uid if mesh.far and mesh.data_uid else mesh.uid
+        out._share_key = (self._share_key[0], share_id, dash_key)
+        out.anchor = mesh_anchor(mesh)
+        out.anchor_xyz = _xyz(out.anchor)
+        return out
+
+    def moved(self, move) -> "_GpuObject":
+        """The same buffers drawn `move` further on: one more claim on them
+        and arrays of its own, nothing uploaded."""
+        out = object.__new__(_GpuObject)
+        out.__dict__.update(self.__dict__)
+        out.buffers = gpu_share.acquire(self._share_key, None)
+        base = (np.zeros(3) if self.anchor is None
+                else np.asarray(self.anchor, float))
+        out.anchor = base + np.asarray(move, float)
+        out.anchor_xyz = _xyz(out.anchor)
+        out._arrays(out.buffers)
+        return out
+
     def _build(self, mesh, dash):
         dash_key = self.dash_key
         self.buffers = gpu_share.acquire(
@@ -1615,23 +1659,26 @@ class _GpuObject:
                       and dash_key == "Continuous"
                       and not len(mesh.local_points)
                       and len(mesh.triangles) <= BATCH_MAX_TRIANGLES)
-        self.tri_vao = self.tri_count = 0
-        self.line_vao = self.line_count = 0
-        self.thick_vao = self.thick_count = 0
-        self.iso_vao = self.iso_count = 0
-        self.iso_thick_vao = self.iso_thick_count = 0
-        self.cloud_vao = self.cloud_count = 0
         self.cloud_levels = buf.cloud_levels
         self.cloud_colored = buf.cloud_colored
-        self._vao_ctx = vao_guard.context_key()
         # The drawer folds this back in. A far mesh's own origin, not the
         # buffers': shared buffers may have been uploaded for a copy of it
         # standing elsewhere.
         self.anchor = (mesh_anchor(mesh) if getattr(mesh, "far", False)
                        else buf.anchor)
         # the same as plain floats, for comparing anchors without numpy
-        self.anchor_xyz = (None if self.anchor is None
-                           else tuple(float(c) for c in self.anchor))
+        self.anchor_xyz = _xyz(self.anchor)
+        self._arrays(buf)
+
+    def _arrays(self, buf):
+        """This viewport's vertex arrays over the shared buffers."""
+        self.tri_vao = self.tri_count = 0
+        self.line_vao = self.line_count = 0
+        self.thick_vao = self.thick_count = 0
+        self.iso_vao = self.iso_count = 0
+        self.iso_thick_vao = self.iso_thick_count = 0
+        self.cloud_vao = self.cloud_count = 0
+        self._vao_ctx = vao_guard.context_key()
         if buf.cloud_count:
             self.cloud_vao = self._cloud_vertex_array(buf.cloud_vbo)
             self.cloud_count = buf.cloud_count
@@ -1749,9 +1796,13 @@ class _Batch:
     """
 
     mesh_ready = True
+    kind = None             # "hatch" for a run of hatches
+    picked = False          # a run of picked objects, drawn gold
+    id = None               # a carried run's first object (see _dress)
 
     def __init__(self, meshes, key, origin=None):
         mesh = merged(meshes, origin)
+        self.key = key
         self.gpu = _GpuObject(mesh, share_id=key)
         # Once it is on the card only its box is asked for, by `_cull`,
         # so the merged arrays go: kept, every small object in the file
@@ -1759,6 +1810,18 @@ class _Batch:
         self.mesh = _Box(mesh.bounds())
         self.look = None
         self.last_draw = 0
+
+    @classmethod
+    def moved(cls, source, key, move) -> "_Batch":
+        """`source`'s run moved by `move`, as a batch over its buffers."""
+        out = object.__new__(cls)
+        out.key = key
+        out.gpu = source.gpu.moved(move)
+        lo, hi = source.mesh.bounds()
+        out.mesh = _Box((np.asarray(lo) + move, np.asarray(hi) + move))
+        out.look = None
+        out.last_draw = 0
+        return out
 
 
 class _Box:
@@ -1998,6 +2061,7 @@ class Viewport(QOpenGLWidget):
         self.snaps = SnapIndex(scene, config)
         self._snap_warmer = QTimer(self)
         self._snap_warmer.setInterval(0)
+        self._input_at = 0.0                # last mouse move or wheel turn
         self._snap_warmer.timeout.connect(self._warm_snaps)
         if hasattr(scene, "add_listener"):
             scene.add_listener(self._start_warming_snaps, kinds=("objects",))
@@ -2045,6 +2109,15 @@ class Viewport(QOpenGLWidget):
         self._gpu: dict[str, _GpuObject] = {}
         self._batches: dict[tuple, _Batch] = {}
         self._batch_draws = 0                  # see _retire_batches
+        self._batched_kept = None              # see _batched_for_frame
+        self._pick_pool_kept = None            # see _pick_pool
+        self._batch_plan_kept = None           # see _batch_plan
+        self._batch_base_kept = None           # see _batch_base
+        self._plan_moved = None                # see _moved_plan
+        self._split_kept = None                # see _split_for_frame
+        self._picked_looks: dict = {}          # see _picked_look
+        self._plan_index = {}
+        self._drawn_kept = None                # see _drawn_objects
         self._grid = None
         self._grid_params = (
             int(config.get("display", "grid_extent", default=100))
@@ -2105,6 +2178,7 @@ class Viewport(QOpenGLWidget):
         # what the GL context is already set to, so the draw loop can stop
         # re-sending it. _reset_gl_state() drops all of it.
         self._mvp_state: dict = {}
+        self._f32_kept: dict = {}               # see _as_f32
         self._bound_color: dict = {}
         self._bound_uniform: dict = {}
         self._bound_prog = -1
@@ -2967,6 +3041,22 @@ class Viewport(QOpenGLWidget):
             self._uloc_cache[key] = loc
         return loc
 
+    def _as_f32(self, matrix):
+        """The matrix as float32, the same array each time it is asked of
+        the same one this frame, so `_set_mvp` can tell it is the one in
+        place: a fresh copy per batch sent the camera to the card a few
+        hundred times a frame."""
+        kept = self._f32_kept.get(id(matrix))
+        if kept is None or kept[0] is not matrix:
+            kept = (matrix, np.asarray(matrix, np.float32))
+            self._f32_kept[id(matrix)] = kept
+        return kept[1]
+
+    def _anchored(self, matrix, anchor):
+        """`anchored`, the unanchored case shared (see `_as_f32`)."""
+        return (self._as_f32(matrix) if anchor is None
+                else anchored(matrix, anchor))
+
     def _set_mvp(self, prog: int, mvp):
         """Upload uMVP, unless this very matrix is already the one in place.
 
@@ -3012,6 +3102,7 @@ class Viewport(QOpenGLWidget):
         not state and survive — those belong to the program.
         """
         self._mvp_state.clear()
+        self._f32_kept.clear()
         self._bound_color.clear()
         self._bound_uniform.clear()
         self._bound_prog = -1
@@ -3444,6 +3535,10 @@ class Viewport(QOpenGLWidget):
             stale = None
             if gpu is not None and (gpu.mesh_key != obj.mesh.uid
                                     or gpu.dash_key != lt_name):
+                carried = gpu.carried(obj.mesh, lt_name)
+                if carried is not None:
+                    self._gpu[obj.id] = carried
+                    continue
                 stale, gpu = gpu, None
             if gpu is None:
                 dash = ((_lt.pattern_for(lt_name), 1.0)
@@ -3590,7 +3685,7 @@ class Viewport(QOpenGLWidget):
         if self._cam_bounds_key == key:
             return
         self._cam_bounds_key = key
-        boxes = self.scene.boxes()
+        boxes = boxes_of(self.scene.visible_objects(), drawn_box)
         self.camera.object_boxes = boxes
         box = (None if not len(boxes) else
                (tuple(boxes[:, 0].min(axis=0)), tuple(boxes[:, 1].max(axis=0))))
@@ -3647,14 +3742,24 @@ class Viewport(QOpenGLWidget):
         # line came out ragged. There a higher draw_order is on top: with
         # GL_LESS the first-drawn wins coincident depth ties, so front-most
         # first. Stable, so the rest keep insertion order.
-        place = {la.id: i for i, la in enumerate(self.scene.layers.all())}
+        layers = tuple(la.id for la in self.scene.layers.all())
+        shown = self.scene.visible_objects()
+        state = (self.scene.revision, SceneObject.look_epoch, layers)
+        kept = self._drawn_kept
+        if (kept is not None and kept[0] == state
+                and len(kept[1]) == len(shown)
+                and all(map(operator.is_, kept[1], shown))):
+            objects = list(kept[2])
+        else:
+            place = {layer: i for i, layer in enumerate(layers)}
 
-        def key(o):
-            order = getattr(o, "draw_order", 0)
-            if o.kind == "hatch":
-                return (0, order, -place.get(o.layer_id, 0))
-            return (1, -order, 0)
-        objects = sorted(self.scene.visible_objects(), key=key)
+            def key(o):
+                order = getattr(o, "draw_order", 0)
+                if o.kind == "hatch":
+                    return (0, order, -place.get(o.layer_id, 0))
+                return (1, -order, 0)
+            objects = sorted(shown, key=key)
+            self._drawn_kept = (state, shown, list(objects))
         if hidden_layers:
             left_out = self.scene.layers.with_descendants(hidden_layers)
             objects = [o for o in objects if o.layer_id not in left_out]
@@ -3753,8 +3858,8 @@ class Viewport(QOpenGLWidget):
         # far geometry swimming, and it only works before the cast.
         mvp = np.asarray(mvp, np.float64)
         view = np.asarray(view, np.float64)
-        flat = mvp.astype(np.float32)     # shared by all unanchored draws
-        flat_view = view.astype(np.float32)
+        flat = self._as_f32(mvp)        # shared by all unanchored draws
+        flat_view = self._as_f32(view)
         mode = mode_override or self.display_mode
         fill_alpha = {"shaded": 1.0, "ghosted": 0.35, "wireframe": 0.0,
                       "zebra": 1.0, "curvature": 1.0, "draft": 1.0,
@@ -3771,21 +3876,15 @@ class Viewport(QOpenGLWidget):
         # a sheet is the plot, and a plot has no isocurves
         show_isos = self.shows_isocurves(mode) and self._target is None
         show_edges = self.shows_edges(mode)
-        objects = self._drawn_objects(hidden_layers, hidden_objects)
         live = self._live_preview()
-        # A survey can hold thousands of points. Drawn one by one they
-        # took the whole frame, so the plain ones go up in one draw.
-        markers, rest = [], []
-        for o in objects:
-            (markers if self._plain_point_marker(o) and o.id not in live
-             else rest).append(o)
-        objects = rest
         self._line_rank = self._line_ranks()
         # A locked layer greys what is on it, as a locked object is greyed.
         # Worked out once a frame over the layers, not once per object.
         layers = self.scene.layers
         locked_layers = {la.id for la in layers.all()
                          if layers.is_locked(la.id)}
+        markers, objects, see_through, batched = self._frame_lists(
+            hidden_layers, hidden_objects, live, mode, locked_layers, darken)
         clips_dirty = False           # True while anchored clips are bound
         for i in range(len(clips)):
             GL.glEnable(GL.GL_CLIP_DISTANCE0 + i)
@@ -3796,18 +3895,6 @@ class Viewport(QOpenGLWidget):
         # every frame from the same range: whatever drew before left it
         self._curves_nudged = None
         self._nudge_depth(0.0)
-        # What is see-through composits correctly drawn back-to-front, over
-        # everything opaque: in a ghosted frame that is the lot, otherwise
-        # only the objects with an opacity, drawn last. The opaque ones keep
-        # their order, and so can still share draw calls.
-        if mode == "ghosted":
-            see_through, objects = objects, []
-        else:
-            see_through = [o for o in objects
-                           if (o.material or {}).get("opacity", 1.0) < 1.0]
-            if see_through:
-                objects = [o for o in objects
-                           if (o.material or {}).get("opacity", 1.0) >= 1.0]
         if see_through:
             eye = np.asarray(self.camera.position, float)
             centres, valid = self._centres_for(see_through)
@@ -3821,9 +3908,7 @@ class Viewport(QOpenGLWidget):
         # the loop goes, and rendered mode has its materials, so those
         # frames draw an object at a time.
         single = objects + see_through
-        if mode != "rendered":
-            objects = self._batched(objects, locked_layers, mode, darken)
-        objects = objects + see_through
+        objects = batched + see_through
         objects = self._cull(mvp, objects, keep=live)
         ghost_depth = mode == "ghosted"
         if ghost_depth:
@@ -3848,19 +3933,22 @@ class Viewport(QOpenGLWidget):
                        1 if mode == "rendered" else 0)
         GL.glUniform1i(self._uloc(self._mesh_prog, "uPlaster"),
                        1 if plaster else 0)
+        from ..core.dimension import DimensionShape
+        from ..core.level import LevelShape
         from ..core.text_object import TextShape
         behind = []          # what is selected, to be shown where it is hidden
         hatch_fills = []     # their depth, laid once the hatches are down
         for obj in objects:
-            if hatch_fills and (isinstance(obj, _Batch)
-                                or obj.kind != "hatch"):
+            if hatch_fills and obj.kind != "hatch":
                 self._lay_hatch_depth(hatch_fills, clips)
                 hatch_fills = []
                 clips_dirty = False
             if isinstance(obj, _Batch):
                 self._draw_batch(obj, mvp, view, fill_alpha,
-                                 show_edges, show_isos, clips)
-                clips_dirty = bool(clips) and obj.gpu.anchor is not None
+                                 show_edges, show_isos, clips, hatch_fills,
+                                 behind, live)
+                clips_dirty = bool(clips) and (obj.gpu.anchor is not None
+                                               or obj.id is not None)
                 continue
             if obj.clip_plane is not None and self._target is not None:
                 # A sheet shows what a plane cut, not the plane: it is a
@@ -3961,8 +4049,6 @@ class Viewport(QOpenGLWidget):
             # editable text is filled like a solid hatch, in its colour, and
             # so are a dimension's figures, which have none of text's
             # background or frame
-            from ..core.dimension import DimensionShape
-            from ..core.level import LevelShape
             lettering = isinstance(obj.shape, TextShape)
             figures = isinstance(obj.shape, (DimensionShape, LevelShape))
             if obj.kind == "picture":
@@ -4122,7 +4208,7 @@ class Viewport(QOpenGLWidget):
                 if selected:
                     behind.append((gpu, omvp, oclips, edge_color, rank,
                                    obj.kind == "hatch"))
-            if lettering and selected:
+            if lettering and selected and _shows_text_frame(obj):
                 dots = self._text_frame_dots(obj.shape.frame_box(), mvp)
                 if len(dots):
                     # on its own background's edge, which stands in front
@@ -4205,23 +4291,216 @@ class Viewport(QOpenGLWidget):
                                     self._cull(mvp, single), locked_layers,
                                     mode)
 
+    def _frame_state(self, hidden_layers, hidden_objects, live, mode,
+                     locked_layers, darken) -> tuple:
+        """Everything `_frame_lists` reads. The scene's revision is in the
+        GPU sync key. Colours and locks change without the scene saying
+        so: the layers go in whole, and the objects by the epoch that
+        moves whenever one of their looks is set."""
+        selection = self.selection
+        return (self._gpu_synced, self.scene.revision,
+                self.scene.showing_only, mode, darken, self._choice_hover,
+                tuple(selection.ids), tuple(selection.subobjects),
+                bool(getattr(selection, "held", False)),
+                frozenset(live), frozenset(self._flashes),
+                frozenset(locked_layers), frozenset(hidden_layers or ()),
+                frozenset(hidden_objects or ()),
+                tuple(self.scene.layers.all()),       # frozen, so whole
+                SceneObject.look_epoch)
+
+    def _frame_lists(self, hidden_layers, hidden_objects, live, mode,
+                     locked_layers, darken) -> tuple:
+        """(point markers, opaque objects, see-through objects, the opaque
+        ones with alike runs batched) for a draw.
+
+        Kept from the last frame while nothing they depend on has moved:
+        on a drawing of forty thousand objects working them out again was
+        most of every frame of an orbit. A sheet draws through details of
+        its own and always works them out."""
+        state = None
+        if self._target is None:
+            state = self._frame_state(hidden_layers, hidden_objects, live,
+                                      mode, locked_layers, darken)
+            kept = self._batched_kept
+            if kept is not None and kept[0] == state:
+                alive = {id(b) for b in self._batches.values()}
+                if all(id(b) in alive for b in kept[2]):
+                    self._batch_draws += 1
+                    for batch in kept[2]:
+                        batch.last_draw = self._batch_draws
+                    self._retire_batches()
+                    return tuple(list(part) for part in kept[1])
+        objects = self._drawn_objects(hidden_layers, hidden_objects)
+        markers, objects, see_through = self._split_for_frame(objects, live,
+                                                              mode)
+        # Rendered mode has its materials, so it draws an object at a time.
+        batched = (objects if mode == "rendered"
+                   else self._batched(objects, locked_layers, mode, darken))
+        lists = (markers, objects, see_through, batched)
+        if state is not None:
+            self._batched_kept = (state, lists,
+                                  [i for i in batched
+                                   if isinstance(i, _Batch)])
+        return tuple(list(part) for part in lists)
+
+    def _split_for_frame(self, objects, live, mode) -> tuple:
+        """(point markers, opaque objects, see-through objects).
+
+        Kept while the objects and their looks are, unless one of the
+        markers is picked or carried, which draws on its own."""
+        state = (self._gpu_synced, self.scene.revision, mode,
+                 SceneObject.look_epoch)
+        kept = self._split_kept
+        if (self._target is None and kept is not None and kept[0] == state
+                and len(kept[1]) == len(objects)
+                and all(map(operator.is_, kept[1], objects))):
+            markers, opaque, see_through = kept[2]
+            if not any(o.id in live or self._looks_selected(o.id)
+                       for o in markers):
+                return list(markers), list(opaque), list(see_through)
+        # A survey can hold thousands of points. Drawn one by one they
+        # took the whole frame, so the plain ones go up in one draw.
+        markers, rest = [], []
+        for o in objects:
+            (markers if self._plain_point_marker(o) and o.id not in live
+             else rest).append(o)
+        # What is see-through composits correctly drawn back-to-front, over
+        # everything opaque: in a ghosted frame that is the lot, otherwise
+        # only the objects with an opacity, drawn last. The opaque ones keep
+        # their order, and so can still share draw calls.
+        if mode == "ghosted":
+            see_through, opaque = rest, []
+        else:
+            see_through = [o for o in rest
+                           if (o.material or {}).get("opacity", 1.0) < 1.0]
+            opaque = rest
+            if see_through:
+                opaque = [o for o in rest
+                          if (o.material or {}).get("opacity", 1.0) >= 1.0]
+        if self._target is None and not live and not any(
+                o.kind == "point" and self._looks_selected(o.id)
+                for o in rest):
+            # with nothing picked among the points, what any pick of the
+            # others leaves as it is
+            self._split_kept = (state, list(objects),
+                                (list(markers), list(opaque),
+                                 list(see_through)))
+        return markers, opaque, see_through
+
     def _batched(self, objects, locked_layers, mode, darken) -> list:
         """`objects` with runs of alike ones replaced by a `_Batch` each.
 
         Only neighbours are merged, so the draw order holds and coincident
         faces settle the way they did. What is special about an object keeps
         it out and it draws as ever: picked, a section plane, a hatch, its
-        own material, dashes, far from home. Asked every frame rather than
-        kept, because colours and locks can change without the scene saying
-        so, and a batch that draws the wrong colour is worse than a slow one.
+        own material, dashes, far from home. Kept between frames only by
+        `_batched_for_frame`, against everything this reads, because colours
+        and locks can change without the scene saying so, and a batch that
+        draws the wrong colour is worse than a slow one.
         """
         self._batch_draws += 1
-        picked = {sub[0] for sub in self.selection.subobjects}
-        # a batch draws where the mesh is, not where a live matrix carries it
-        picked.update(self._live_preview())
-        looks = {}
-        items, run, run_look = [], [], None
+        # What is lit, carried by a live matrix, pointed at in the chooser
+        # or picked in part draws on its own: a batch draws where the mesh
+        # is, and the whole of it. What is picked whole runs with its picked
+        # neighbours in gold, as a plan of thousands of lines is picked.
+        apart = {sub[0] for sub in self.selection.subobjects}
+        apart.update(self._flashes)
+        if self._choice_hover is not None:
+            apart.add(self._choice_hover)
+        picked = set(self.selection.ids) - apart
+        live = self._live_preview()
         built = []
+        plan = self._batch_plan(objects, locked_layers, mode, darken)
+        starts, runs, looks, where, gold, before = self._batch_base(plan,
+                                                                     built)
+        # Only the stretches holding something set apart or picked are run
+        # again: every other one comes out as it did with neither.
+        index = self._plan_index
+        special = apart | set(live)
+        aside = {where[i] for i in (index.get(oid) for oid in special)
+                 if i is not None and plan[i][2] is not None}
+        counts = {}
+        for i in (index.get(oid) for oid in picked):
+            if i is not None and plan[i][2] is not None:
+                k = where[i]
+                counts[k] = counts.get(k, 0) + 1
+        items = []
+        for k, part in enumerate(runs):
+            if k in aside:
+                items.extend(self._assemble(plan, starts[k], starts[k + 1],
+                                            apart, built, picked, live))
+                continue
+            if k in counts:
+                if counts[k] != starts[k + 1] - starts[k]:
+                    items.extend(self._assemble(plan, starts[k],
+                                                starts[k + 1], (), built,
+                                                picked))
+                    continue
+                # picked whole, as a click on a group picks a plan
+                items.extend(self._kept_run(gold, before and before[1], k,
+                                            plan, starts, built,
+                                            picked))
+                continue
+            items.extend(self._kept_run((runs, looks),
+                                        before and before[0], k, plan, starts,
+                                        built, ()))
+        for item in items:
+            if isinstance(item, _Batch):
+                item.last_draw = self._batch_draws
+        if built:
+            self._retire_outgrown(built)
+        self._retire_batches()
+        return items
+
+    def _kept_run(self, kept, before, k, plan, starts, built,
+                  picked) -> list:
+        """Stretch `k` as it was put together the last time it was drawn
+        all picked or with nothing picked, which `kept` holds; carried over
+        from `before` the objects in it were moved, or put together now if
+        it was neither, or a batch of it was given back since."""
+        runs, looks = kept
+        part = runs[k]
+        batches = self._batches
+        if part is None or not all(batches.get(b.key) is b for b in part
+                                   if isinstance(b, _Batch)):
+            if before is not None and before[0][k] is not None:
+                part = self._carried(before, k, plan, starts[k], built)
+            else:
+                part = self._assemble(plan, starts[k], starts[k + 1], (),
+                                      built, picked)
+            runs[k] = part
+            looks[k] = [(b, b.look) for b in part if isinstance(b, _Batch)]
+        else:
+            # the same run picked whole is the same batch in gold
+            for batch, look in looks[k]:
+                self._dress(batch, look)
+        return part
+
+    def _carried(self, before, k, plan, lo, built) -> list:
+        """Stretch `k` of `before` for its objects as moved since: a batch's
+        objects stand together in the plan, in order, so each batch is the
+        next of them, without asking each object again whether it joins."""
+        runs, looks = before
+        batch_looks = iter(looks[k])
+        out, i = [], lo
+        for item in runs[k]:
+            if isinstance(item, _Batch):
+                n = len(item.key)
+                run = [(obj, gpu) for obj, gpu, _look in plan[i:i + n]]
+                out.append(self._batch_of(run, next(batch_looks)[1], built))
+                i += n
+            else:
+                out.append(plan[i][0])
+                i += 1
+        return out
+
+    def _assemble(self, plan, lo, hi, apart, built, picked=(),
+                  live=None) -> list:
+        """The draw items for `plan[lo:hi]`: runs of alike neighbours as
+        batches, the `picked` ones in their picked look and those a drag
+        carries (`live`, id to matrix) in their carried one, and on its own
+        what is set apart and what cannot join a run."""
+        items, run, run_look = [], [], None
 
         def finish():
             if len(run) < 2:
@@ -4230,62 +4509,222 @@ class Viewport(QOpenGLWidget):
                 items.append(self._batch_of(run, run_look, built))
             run.clear()
 
-        # Text is filled in its ink colour and may sit on a background,
-        # neither of which a batch draws. Nor does it draw a dimension's
-        # figures in ink, or bring them forward by its rank over the lines
-        # it lies on.
-        from ..core.dimension import DimensionShape
-        from ..core.level import LevelShape
-        from ..core.text_object import TextShape
-        own_way = (TextShape, DimensionShape, LevelShape)
-        for obj in objects:
-            gpu = self._gpu.get(obj.id)
-            look = None
-            if (gpu is not None and getattr(gpu, "plain", False)
-                    and obj.kind in BATCH_KINDS and not obj.material
-                    and obj.clip_plane is None and not obj.annotation
-                    and not isinstance(obj.shape, own_way)
-                    and obj.id not in picked
-                    and obj.id not in self._flashes
-                    and not self._looks_selected(obj.id)):
-                locked = obj.locked or obj.layer_id in locked_layers
-                key = (tuple(obj.color or ()), obj.layer_id, obj.print_width,
-                       locked, obj.kind == "curve", gpu.tri_count > 0)
-                look = looks.get(key)
-                if look is None:
-                    look = looks[key] = self._batch_look(
-                        obj, locked, mode, darken)
-            if look is None:
+        for i in range(lo, hi):
+            obj, gpu, look = plan[i]
+            if look is None or obj.id in apart:
                 finish()
                 items.append(obj)
                 continue
+            if obj.id in picked:
+                look = self._picked_look(look, obj)
+                if look is None:
+                    finish()
+                    items.append(obj)
+                    continue
+            if live and obj.id in live:
+                look = self._carried_look(look, live[obj.id])
             if look is not run_look or not _shares_anchor(run, gpu):
                 finish()
                 run_look = look
             run.append((obj, gpu))
-            if (gpu.mesh_key % BATCH_CUT_EVERY == 0
+            if (gpu.cut_key % BATCH_CUT_EVERY == 0
                     or len(run) >= BATCH_MAX_OBJECTS):
                 finish()
         finish()
-        if built:
-            self._retire_outgrown(built)
-        self._retire_batches()
         return items
+
+    def _batch_base(self, plan, built) -> tuple:
+        """(where each stretch starts, its items with nothing set apart,
+        their batches' looks, the stretch of each plan entry, and items and
+        looks for each stretch picked whole), kept with the plan.
+
+        A run always ends after a mesh whose serial cuts it and either side
+        of what cannot join one, so the plan falls into stretches that
+        assemble without regard to each other. A stretch is only put
+        together when it is first drawn with nothing in it picked: after
+        moving a picked floor plan every stretch is drawn picked, and
+        putting each together twice held up the first frame."""
+        kept = self._batch_base_kept
+        if kept is not None and kept[0] is plan:
+            return kept[1]
+        moved = self._plan_moved
+        if (kept is not None and moved is not None and moved[0] is kept[0]
+                and moved[1] is plan):
+            # the same objects moved: the same stretches, carried over
+            starts, runs, looks, where, gold = kept[1][:5]
+            n = len(runs)
+            base = (starts, [None] * n, [None] * n, where,
+                    ([None] * n, [None] * n), ((runs, looks), gold))
+            self._batch_base_kept = (plan, base)
+            return base
+        starts = [0]
+        for i in range(1, len(plan)):
+            if (plan[i][2] is None or plan[i - 1][2] is None
+                    or plan[i - 1][1].cut_key % BATCH_CUT_EVERY == 0):
+                starts.append(i)
+        starts.append(len(plan))
+        runs = [None] * (len(starts) - 1)
+        looks = [None] * (len(starts) - 1)
+        gold = ([None] * (len(starts) - 1), [None] * (len(starts) - 1))
+        where = []
+        for k in range(len(starts) - 1):
+            where.extend([k] * (starts[k + 1] - starts[k]))
+        base = (starts, runs, looks, where, gold, None)
+        self._batch_base_kept = (plan, base)
+        return base
+
+    def _batch_plan(self, objects, locked_layers, mode, darken) -> list:
+        """[(object, its GPU entry, its batch look or None)] for `objects`,
+        None for one that never joins a batch.
+
+        Kept while the objects, their GPU entries and their looks stay as
+        they were, so a click that only changes the selection does not
+        work out forty thousand looks again."""
+        state = None
+        if self._target is None:
+            state = (self._gpu_synced, self.scene.revision, mode, darken,
+                     frozenset(locked_layers),
+                     tuple(self.scene.layers.all()),
+                     SceneObject.look_epoch)
+            kept = self._batch_plan_kept
+            if (kept is not None and kept[0] == state
+                    and len(kept[1]) == len(objects)
+                    and all(map(operator.is_, kept[1], objects))):
+                self._plan_index = kept[3]
+                return kept[2]
+            if (kept is not None and kept[0][2:] == state[2:]
+                    and len(kept[1]) == len(objects)):
+                plan = self._moved_plan(kept[2], objects)
+                if plan is not None:
+                    self._plan_moved = (kept[2], plan)
+                    self._plan_index = kept[3]
+                    self._batch_plan_kept = (state, list(objects), plan,
+                                             kept[3])
+                    return plan
+        # A batch draws no text background, nor a dimension's figures in
+        # ink, brought forward by its rank over the lines they lie on. Text
+        # on no background is filled flat in its ink, which a batch can do.
+        from ..core.dimension import DimensionShape
+        from ..core.level import LevelShape
+        from ..core.text_object import TextShape
+        own_way = (DimensionShape, LevelShape)
+        looks = {}
+        # Alike looks are one look, whichever layer they come from, so a
+        # block's parts on layers of one colour still run together. A line
+        # is drawn nearer by its rank, which is its layer's, so lines only
+        # share with lines of their rank.
+        alike = {}
+        ranks = getattr(self, "_line_rank", None) or {}
+        plan = []
+        for obj in objects:
+            gpu = self._gpu.get(obj.id)
+            look = None
+            shape = obj.shape
+            lettering = isinstance(shape, TextShape)
+            hatch = obj.kind == "hatch"
+            if (gpu is not None and getattr(gpu, "plain", False)
+                    and (obj.kind in BATCH_KINDS or hatch)
+                    and not obj.material
+                    and obj.clip_plane is None and not obj.annotation
+                    and not isinstance(shape, own_way)
+                    and not (lettering and shape.background)
+                    # a dotted hatch fills its background, then its dots
+                    and not (hatch and not shape.solid
+                             and getattr(shape, "has_dots", False))):
+                locked = obj.locked or obj.layer_id in locked_layers
+                key = (tuple(obj.color or ()), obj.layer_id, obj.print_width,
+                       locked, obj.kind == "curve", gpu.tri_count > 0,
+                       lettering, hatch and bool(shape.solid),
+                       hatch and repr(sorted((obj.hatch_style or {})
+                                             .items())))
+                look = looks.get(key)
+                if look is None:
+                    look = (self._hatch_batch_look(obj, locked, darken)
+                            if hatch
+                            else self._batch_look(obj, locked, mode, darken,
+                                                  lettering))
+                    look = looks[key] = alike.setdefault(look, look)
+                if not gpu.tri_count and not hatch:
+                    ranked = look[:5] + (ranks.get(obj.id, 0),) + look[6:]
+                    look = alike.setdefault(ranked, ranked)
+            plan.append((obj, gpu, look))
+        self._plan_index = {obj.id: i for i, (obj, _g, _l) in enumerate(plan)}
+        if state is not None:
+            self._batch_plan_kept = (state, list(objects), plan,
+                                     self._plan_index)
+        return plan
+
+    def _moved_plan(self, plan, objects):
+        """`plan` for `objects`, which are its own or them moved since (see
+        Scene.move), with their looks as they were; else None. Working out
+        the looks of a floor plan again after moving it held up the first
+        frame."""
+        gpus = self._gpu
+        out = []
+        for (was, was_gpu, look), obj in zip(plan, objects):
+            if obj is not was:
+                came = obj.__dict__.get("_came")
+                if (was.id != obj.id or came is None
+                        or came[0] is not obj._shape
+                        or came[1] != id(was._shape)):
+                    return None
+            gpu = gpus.get(obj.id)
+            if gpu is not was_gpu and (
+                    gpu is None or was_gpu is None
+                    or getattr(gpu, "plain", False)
+                    != getattr(was_gpu, "plain", False)
+                    or getattr(gpu, "tri_count", 0)
+                    != getattr(was_gpu, "tri_count", 0)):
+                return None
+            out.append((obj, gpu, look))
+        return out
 
     def _batch_of(self, run, look, built) -> _Batch:
         """The batch for a run, built the first time it is seen."""
         key = tuple(gpu.mesh_key for _obj, gpu in run)
         batch = self._batches.get(key)
         if batch is None:
-            batch = _Batch([obj.mesh for obj, _gpu in run], key,
-                           run[0][1].anchor)
+            batch = self._moved_batch(run, key)
+            if batch is None:
+                batch = _Batch([obj.mesh for obj, _gpu in run], key,
+                               run[0][1].anchor)
             self._batches[key] = batch
             built.append(key)
-        batch.look = look
+        self._dress(batch, look, run[0][0].id)
         # one layer and one pen, so one rank (see _line_ranks)
         batch.rank = getattr(self, "_line_rank", {}).get(run[0][0].id, 0)
         batch.last_draw = self._batch_draws
         return batch
+
+    def _moved_batch(self, run, key):
+        """The batch for a run every mesh of which is a mesh of one batch
+        already on the card moved by the same vector, over that batch's
+        buffers; else None. Letting go of a floor plan the gumball carried
+        built and uploaded every batch of it again."""
+        source_key, move = [], None
+        for obj, _gpu in run:
+            came = obj.mesh.__dict__.get("moved_from")
+            if came is None:
+                return None
+            if move is None:
+                move = came[1]
+            elif came[1] != move:
+                return None
+            source_key.append(came[0])
+        source = self._batches.get(tuple(source_key))
+        if source is None or source.gpu.__dict__.get("_unbuilt") is not None:
+            return None
+        return _Batch.moved(source, key, np.asarray(move, float))
+
+    @staticmethod
+    def _dress(batch, look, first_id=None):
+        """Set what a batch is drawn as from its look. A carried run is
+        known by its first object's id, which the drag's matrix is looked
+        up by, and which keeps it from being culled where it was."""
+        batch.look = look
+        batch.kind = "hatch" if look[4] == "hatch" else None
+        batch.picked = look[6]
+        batch.id = first_id if look[7] else None
 
     def _retire_outgrown(self, built):
         """Give back, straight away, the batches that new ones in `built`
@@ -4316,9 +4755,53 @@ class Viewport(QOpenGLWidget):
                     if b.last_draw < oldest]:
             self._batches.pop(key).gpu.release()
 
-    def _batch_look(self, obj, locked, mode, darken) -> tuple:
-        """(fill, edges, edge width, isocurves): the colours the object loop
-        works out, for an object with nothing special about it."""
+    def _picked_look(self, look, obj):
+        """The look a run of picked objects is drawn in, made from the one
+        they have unpicked: gold, its lines wide, a solid hatch filled
+        gold and a line hatch not filled. None for text on its own, whose
+        frame is drawn round each picked one; text in a group is just gold
+        (see _shows_text_frame)."""
+        flat = look[4]
+        if flat == "text" and _shows_text_frame(obj):
+            return None
+        gold = (theme.HELD_SELECTION_COLOR if self.selection.held
+                else theme.SELECTION_COLOR)
+        solid = flat == "hatch" and bool(getattr(obj.shape, "solid", False))
+        key = (id(look), solid, gold)
+        cached = self._picked_looks.get(key)
+        if cached is not None and cached[0] is look:
+            return cached[1]
+        if flat == "hatch":
+            fill = gold if solid else None
+        elif flat == "text":
+            fill = gold
+        else:
+            fill = theme.shaded_fill(gold)
+        picked = (fill, (*gold, 1.0), 2.2, (*gold, 0.55), flat, look[5],
+                  True, False)
+        self._picked_looks[key] = (look, picked)
+        return picked
+
+    def _carried_look(self, look, matrix):
+        """The same look for a run a drag carries by `matrix`: kept apart
+        from runs it does not carry, and drawn by the matrix of the moment
+        (see _batch_matrices)."""
+        key = (id(look), id(matrix))
+        cached = self._picked_looks.get(key)
+        if cached is not None and cached[0] is look:
+            return cached[1]
+        carried_look = look[:7] + (True,)
+        self._picked_looks[key] = (look, carried_look)
+        return carried_look
+
+    def _batch_look(self, obj, locked, mode, darken,
+                    lettering=False) -> tuple:
+        """(fill, edges, edge width, isocurves, flat, rank, picked,
+        carried): the colours the object loop works out, for an object with
+        nothing special about it. Text is filled flat in the colour of its
+        lines, whatever the mode. A line's rank, a picked run's gold and a
+        run carried by a drag are filled in after (see _batch_plan,
+        _picked_look and _carried_look)."""
         color = self.scene.color_of(obj)
         if locked:
             grey = (color[0] + color[1] + color[2]) / 3 * 0.55 + 0.18
@@ -4339,48 +4822,141 @@ class Viewport(QOpenGLWidget):
                 fill = theme.PLASTER_FILL
             if obj.kind != "curve":
                 edge = theme.PLASTER_EDGE
-        return (fill, edge,
-                self._pen_px(obj), iso)
+        if lettering:
+            fill = line
+        return (fill, edge, self._pen_px(obj), iso,
+                "text" if lettering else None, None, False, False)
+
+    def _hatch_batch_look(self, obj, locked, darken) -> tuple:
+        """The same for a hatch, as the object loop draws one: filled flat
+        in its ink when solid, else in its background if it has one (a
+        fill of None draws none), and its lines in ink."""
+        color = self.scene.color_of(obj)
+        if locked:
+            grey = (color[0] + color[1] + color[2]) / 3 * 0.55 + 0.18
+            color = (grey, grey, grey)
+        ink, ground = self.scene.hatch_look_of(obj)
+        own_ink = False
+        if ink is not None and not locked:
+            color = tuple(ink)
+            own_ink = True
+        if self._target is not None and not locked:
+            color = tuple(self.scene.print_color_of(obj))
+            own_ink = True
+        line = color
+        if darken and not own_ink:
+            line = (min(color[0], 0.3), min(color[1], 0.3),
+                    min(color[2], 0.33))
+        fill = (color if obj.shape.solid
+                else tuple(ground) if ground is not None else None)
+        return (fill, (*line, 1.0), self._pen_px(obj), None, "hatch", None,
+                False, False)
+
+    def _batch_matrices(self, batch, mvp, view, clips, live) -> tuple:
+        """(mvp, view, clips) a batch is drawn with: from its anchor, or
+        carried by the matrix a drag moves its objects by."""
+        anchor = batch.gpu.anchor
+        model = (live.get(batch.id) if live and batch.id is not None
+                 else None)
+        if model is not None:
+            return carried(mvp, view, clips, anchor, model)
+        return (self._anchored(mvp, anchor), self._anchored(view, anchor),
+                anchored_clips(clips, anchor))
 
     def _draw_batch(self, batch, mvp, view, fill_alpha, show_edges, show_isos,
-                    clips=()):
+                    clips=(), hatch_fills=None, behind=None, live=None):
         """A batch, as the object loop would draw each object in it: from
         its anchor, when its objects are far from home, with the clip
-        planes re-expressed around it."""
+        planes re-expressed around it. A run of hatches adds its fill to
+        `hatch_fills`, for the depth laid once they are all down. A picked
+        run always shows its lines, and adds them to `behind`."""
         gpu = batch.gpu
-        fill, edge, width, iso = batch.look
+        fill, edge, width, iso, flat = batch.look[:5]
+        if flat == "hatch":
+            self._draw_hatch_batch(batch, mvp, view, show_edges, clips,
+                                   hatch_fills, behind, live)
+            return
+        if flat:
+            fill_alpha = 1.0
         if gpu.tri_count:
             self._nudge_curves(False)
-        mvp = anchored(mvp, gpu.anchor)
-        view = anchored(view, gpu.anchor)
+        mvp, view, oclips = self._batch_matrices(batch, mvp, view, clips,
+                                                 live)
         if clips:
-            self._want_clips(anchored_clips(clips, gpu.anchor))
+            self._want_clips(oclips)
         if fill_alpha > 0 and gpu.tri_count:
             prog = self._mesh_prog
             self._use(prog)
             self._set_mvp(prog, mvp)
             self._set_view(prog, view)
-            GL.glUniform1i(self._uloc(prog, "uFlat"), 0)
+            GL.glUniform1i(self._uloc(prog, "uFlat"), 1 if flat else 0)
             GL.glUniform3f(self._uloc(prog, "uColor"), *fill)
             GL.glUniform1f(self._uloc(prog, "uAlpha"), fill_alpha)
             GL.glUniform1f(self._uloc(prog, "uMetallic"), 0.0)
             GL.glUniform1f(self._uloc(prog, "uRoughness"), 0.55)
             GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
-            GL.glPolygonOffset(1.0, 1.0)
+            # lettering in front of the plane it stands on
+            GL.glPolygonOffset(*((-2.0, -2.0) if flat else (1.0, 1.0)))
             if vao_guard.valid(gpu.tri_vao, "batch"):
                 GL.glBindVertexArray(gpu.tri_vao)
                 GL.glDrawElements(GL.GL_TRIANGLES, gpu.tri_count,
                                   GL.GL_UNSIGNED_INT, ctypes.c_void_p(0))
             GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
-            if self._ao_draws is not None and fill_alpha >= 1.0:
+            if (self._ao_draws is not None and fill_alpha >= 1.0
+                    and not flat):
                 self._ao_draws.append((gpu.tri_vao, gpu.tri_count, mvp,
-                                       anchored_clips(list(clips),
-                                                      gpu.anchor)))
-        if gpu.line_count and (show_edges or not gpu.tri_count):
+                                       list(oclips)))
+        if gpu.line_count and (batch.picked or show_edges
+                               or not gpu.tri_count):
             self._draw_edges(gpu, mvp, edge, width,
                              rank=getattr(batch, "rank", 0))
+            if batch.picked and behind is not None:
+                behind.append((gpu, mvp, oclips, edge,
+                               getattr(batch, "rank", 0), False))
         if gpu.iso_count and show_isos:
             self._draw_isos(gpu, mvp, iso)
+
+    def _draw_hatch_batch(self, batch, mvp, view, show_edges, clips,
+                          hatch_fills, behind=None, live=None):
+        """A run of hatches, as the object loop draws one: its fill writing
+        no depth, set back behind the lines, then its lines."""
+        gpu = batch.gpu
+        fill, edge, width, _iso, _flat = batch.look[:5]
+        self._nudge_curves(False)
+        mvp, view, oclips = self._batch_matrices(batch, mvp, view, clips,
+                                                 live)
+        if clips:
+            self._want_clips(oclips)
+        if fill is not None and gpu.tri_count:
+            prog = self._mesh_prog
+            self._use(prog)
+            self._set_mvp(prog, mvp)
+            self._set_view(prog, view)
+            GL.glUniform1i(self._uloc(prog, "uFlat"), 1)
+            GL.glUniform3f(self._uloc(prog, "uColor"), *fill)
+            GL.glUniform1f(self._uloc(prog, "uAlpha"), 1.0)
+            GL.glUniform1f(self._uloc(prog, "uMetallic"), 0.0)
+            GL.glUniform1f(self._uloc(prog, "uRoughness"), 0.55)
+            GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
+            GL.glPolygonOffset(2.0, 2.0)
+            GL.glDepthMask(False)
+            if vao_guard.valid(gpu.tri_vao, "hatch batch"):
+                GL.glBindVertexArray(gpu.tri_vao)
+                GL.glDrawElements(GL.GL_TRIANGLES, gpu.tri_count,
+                                  GL.GL_UNSIGNED_INT, ctypes.c_void_p(0))
+                if hatch_fills is not None:
+                    hatch_fills.append((gpu.tri_vao, gpu.tri_count, mvp,
+                                        oclips))
+            GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
+            GL.glDepthMask(True)
+            self._nudge_curves(False)
+        if gpu.line_count and (batch.picked or show_edges
+                               or not gpu.tri_count):
+            self._draw_edges(gpu, mvp, edge, width, hatch=True,
+                             rank=getattr(batch, "rank", 0))
+            if batch.picked and behind is not None:
+                behind.append((gpu, mvp, oclips, edge,
+                               getattr(batch, "rank", 0), True))
 
     def _draw_section_caps(self, mvp, view, clips, objects, locked_layers,
                            mode):
@@ -4886,9 +5462,9 @@ class Viewport(QOpenGLWidget):
         wide, faded over a pixel at the edges rather than stepped."""
         prog = self._thick_prog
         self._use(prog)
-        # asarray, not astype: astype copies even when the dtype already
-        # matches, and a fresh array every object defeated _set_mvp entirely
-        self._set_mvp(prog, np.asarray(mvp, np.float32))
+        # one array per matrix, or a fresh one every object defeated
+        # _set_mvp entirely
+        self._set_mvp(prog, self._as_f32(mvp))
         self._set_uniform(prog, "uViewport", GL.glUniform2f,
                           *self._target_size())
         self._set_uniform(prog, "uWidthPx", GL.glUniform1f, float(width))
@@ -5076,11 +5652,13 @@ class Viewport(QOpenGLWidget):
         and ranks spent on switched-off layers brought the top ones so far
         forward that curves showed through the faces in front of them.
 
-        Worked out once per change to the drawing or its layers, not per
-        frame: a frame only looks the ranks up."""
+        Worked out once per change to the drawing's looks, objects or
+        layers, not per frame and not for a move: a frame only looks the
+        ranks up."""
         scene = self.scene
         layers = scene.layers.all()
-        key = (scene.revision, scene.showing_only,
+        key = (SceneObject.look_epoch, SceneObject.structure_epoch,
+               len(scene.objects), scene.showing_only,
                tuple((layer.id, layer.lineweight, layer.screen_pinned,
                       layer.visible, layer.parent) for layer in layers))
         cached = getattr(self, "_line_rank_cache", None)
@@ -5822,9 +6400,11 @@ class Viewport(QOpenGLWidget):
                self.scene.showing_only)
         cache = getattr(self, "_clip_frames_cache", None)
         if cache is None or cache[0] != key:
-            visible = {o.id for o in self.scene.visible_objects()}
+            planes = [o for o in self.scene.all() if o.clip_plane]
+            visible = ({o.id for o in self.scene.visible_objects()}
+                       if planes else set())
             every, shown_frames, owners = [], [], []
-            for plane in (o for o in self.scene.all() if o.clip_plane):
+            for plane in planes:
                 frame = _plane_frames([plane])      # one read a plane
                 every.extend(frame)
                 owners.extend((plane, f[1], f[2]) for f in frame)
@@ -6302,7 +6882,17 @@ class Viewport(QOpenGLWidget):
         self._snap_warmer.start()
 
     def _warm_snaps(self):
-        """One idle moment of the snaps' preparation; see warm_step."""
+        """One idle moment of the snaps' preparation; see warm_step.
+
+        Only while the mouse and the wheel are at rest: one text read from
+        a file is laid out letter by letter the first time, longer than a
+        frame, and taken between two frames of a pan it was a jolt."""
+        busy = (time.monotonic() - self._input_at < SNAP_WARM_REST_S
+                or QApplication.mouseButtons() != Qt.MouseButton.NoButton)
+        if busy:
+            self._snap_warmer.setInterval(100)
+            return
+        self._snap_warmer.setInterval(0)
         if self.snaps.warm_step():
             self._snap_warmer.stop()
 
@@ -7197,6 +7787,21 @@ class Viewport(QOpenGLWidget):
         # cursor at all. Working inside a model, that is most of the model.
         return (outside & ~behind.any(axis=1)) | behind.all(axis=1)
 
+    def _extents_inside(self, mins, maxs, rect, w, h) -> np.ndarray:
+        """Which (N, 3) boxes project wholly inside a screen rect, all eight
+        corners in front of the eye."""
+        n = len(mins)
+        if not n:
+            return np.zeros(0, bool)
+        corners = np.where(_BOX_CORNERS[None, :, :],
+                           maxs[:, None, :], mins[:, None, :])
+        scr = self._eye().project(corners.reshape(-1, 3), w, h).reshape(
+            n, 8, 3)
+        xs, ys = scr[:, :, 0], scr[:, :, 1]
+        return ((scr[:, :, 2] > 0).all(axis=1)
+                & (xs.min(axis=1) >= rect[0]) & (xs.max(axis=1) <= rect[2])
+                & (ys.min(axis=1) >= rect[1]) & (ys.max(axis=1) <= rect[3]))
+
     def _pick_reject(self, mesh, x0, y0, x1, y1, w, h) -> bool:
         """True if the mesh's bbox projects fully outside a screen rect."""
         b = mesh.bounds()
@@ -7217,6 +7822,68 @@ class Viewport(QOpenGLWidget):
             return []
         drop = self._reject_boxes([b for _, b in boxed], x0, y0, x1, y1, w, h)
         return [obj for (obj, _), d in zip(boxed, drop) if not d]
+
+    def _pick_pool(self) -> tuple:
+        """(objects, their box lows, their box highs) for every object that
+        can be picked here, in drawing order: boxes that hold all a pick can
+        catch of each, a text's frame included.
+
+        Kept until the scene, a layer, a look or a mesh changes: gathering
+        it object by object was most of a click on forty thousand."""
+        scene = self.scene
+        shown = self._shown_here()
+        key = (scene.revision, scene.showing_only,
+               tuple((la.id, la.visible, la.locked, la.parent)
+                     for la in scene.layers.all()),
+               SceneObject.look_epoch)
+        kept = self._pick_pool_kept
+        if (kept is not None and kept[0] == key
+                and kept[1] == SceneObject.geometry_epoch
+                and len(kept[2]) == len(shown)
+                and all(map(operator.is_, kept[2], shown))):
+            return kept[3]
+        from ..core.text_object import TextShape
+        objects, lows, highs = [], [], []
+        # what is shown is in sight on a visible layer already: only a lock
+        # is left to ask about, and a layer is asked once
+        locked = {}
+        for obj in shown:
+            held = locked.get(obj.layer_id)
+            if held is None:
+                held = locked[obj.layer_id] = scene.layers.is_locked(
+                    obj.layer_id)
+            if held or scene._held(obj):
+                continue
+            b = obj.mesh.bounds()
+            shape = obj.shape
+            if isinstance(shape, TextShape):
+                # Only near enough to be worth the exact test, which
+                # measures the frame for the few under the cursor.
+                if b is None:
+                    box = shape.frame_box()
+                    b = box.min(axis=0), box.max(axis=0)
+                else:
+                    reach = shape.frame_reach
+                    b = b[0] - reach, b[1] + reach
+            elif b is None:
+                continue
+            lo, hi = b
+            objects.append(obj)
+            lows.append(lo)
+            highs.append(hi)
+        pool = (objects, np.array(lows, float).reshape(-1, 3),
+                np.array(highs, float).reshape(-1, 3))
+        # read after the meshes the boxes asked for were made
+        self._pick_pool_kept = (key, SceneObject.geometry_epoch, shown, pool)
+        return pool
+
+    def _pick_near(self, x0, y0, x1, y1, w, h, keep=None) -> list:
+        """The pickable objects whose bounds can reach a screen rect, those
+        `keep` turns down left out."""
+        objects, lows, highs = self._pick_pool()
+        drop = self._reject_extents(lows, highs, x0, y0, x1, y1, w, h)
+        near = [objects[i] for i in np.flatnonzero(~drop)]
+        return near if keep is None else [o for o in near if keep(o)]
 
     def _near_primitives(self, index, x0, y0, x1, y1, w, h, offset=None):
         """Which of an indexed mesh's primitives can reach a screen rect.
@@ -7487,11 +8154,9 @@ class Viewport(QOpenGLWidget):
         from ..core.text_object import TextShape
 
         r = PICK_RADIUS_PX
-        selectable = [obj for obj in self._shown_here()
-                      if self.scene.is_selectable(obj.id)
-                      and self.selection.filter_allows(obj.kind)]
-        for obj in self._pick_candidates(selectable, px - r, py - r,
-                                         px + r, py + r, w, h):
+        allows = self.selection.filter_allows
+        for obj in self._pick_near(px - r, py - r, px + r, py + r, w, h,
+                                   lambda o: allows(o.kind)):
             mesh = obj.mesh
             depth = np.inf
             hit = False
@@ -7720,11 +8385,9 @@ class Viewport(QOpenGLWidget):
         eye = self._eye()
         origin, direction = eye.ray_through(px, py, w, h)
         r = PICK_RADIUS_PX
-        selectable = [obj for obj in self._shown_here()
-                      if self.scene.is_selectable(obj.id)
-                      and (kinds is None or obj.kind in kinds)]
-        near_cursor = self._pick_candidates(selectable, px - r, py - r,
-                                            px + r, py + r, w, h)
+        near_cursor = self._pick_near(
+            px - r, py - r, px + r, py + r, w, h,
+            None if kinds is None else (lambda o: o.kind in kinds))
         point = (None if only in ("face", "edge")
                  else self._pick_point(near_cursor, px, py, w, h))
         if point is not None:
@@ -8048,6 +8711,7 @@ class Viewport(QOpenGLWidget):
         super().leaveEvent(ev)
 
     def mouseMoveEvent(self, ev):
+        self._input_at = time.monotonic()
         self._hover_px = ev.position()
         if getattr(self, "_cursor_shape", None) == "drawn":
             self.update()
@@ -8304,12 +8968,10 @@ class Viewport(QOpenGLWidget):
         sx, sy, _ = eye.project(np.asarray([at], float), w, h)[0]
         hidden = self.snap_hider(self._pick_clip())
         r = STACK_PX
-        selectable = [o for o in self._shown_here()
-                      if o.id != oid and o.kind in PICKED_POINT_KINDS
-                      and self.scene.is_selectable(o.id)]
         out = [hit]
-        for obj in self._pick_candidates(selectable, sx - r, sy - r,
-                                         sx + r, sy + r, w, h):
+        for obj in self._pick_near(
+                sx - r, sy - r, sx + r, sy + r, w, h,
+                lambda o: o.id != oid and o.kind in PICKED_POINT_KINDS):
             pts = self.held_points(obj)
             if not len(pts):
                 continue
@@ -8419,7 +9081,10 @@ class Viewport(QOpenGLWidget):
             together = [obj_id for _depth, obj_id in hits]
         if len(together) < 2:
             return []
-        answers = {tuple(sorted(self.scene.expand_group_ids([i])))
+        # a click on any member takes its whole outermost group
+        objects = self.scene.objects
+        answers = {outer_group(objects[i].group_id)
+                   if i in objects and objects[i].group_id else (i,)
                    for i in together}
         return together if len(answers) > 1 else []
 
@@ -8754,14 +9419,27 @@ class Viewport(QOpenGLWidget):
         w, h = self.width(), self.height()
         eye = self._eye()
         picked = []
-        selectable = [obj for obj in self._shown_here()
-                      if self.scene.is_selectable(obj.id)
-                      and self.selection.filter_allows(obj.kind)]
         faces_shown = self._pick_mode() != "wireframe"
         from ..core.snaps import in_sight
-        for obj in self._pick_candidates(selectable, *rect, w, h):
+        allows = self.selection.filter_allows
+        objects, lows, highs = self._pick_pool()
+        near = np.flatnonzero(~self._reject_extents(lows, highs, *rect, w, h))
+        whole = self._extents_inside(lows[near], highs[near], rect, w, h)
+        for i, boxed in zip(near, whole):
+            obj = objects[i]
+            if not allows(obj.kind):
+                continue
             mesh = obj.mesh
             cut = self._pick_clip(obj)
+            # A box wholly inside holds all of the object, which answers
+            # both kinds of band without looking at a single segment: a
+            # band over a floor plan holds thousands of such lines.
+            if boxed and not cut and (
+                    len(mesh.local_edges) or len(mesh.local_points)
+                    or (len(mesh.triangles)
+                        and (faces_shown or not crossing))):
+                picked.append(obj.id)
+                continue
             if crossing and (len(mesh.local_edges) or len(mesh.triangles)):
                 if self._band_touches(mesh, rect, eye, w, h, faces_shown,
                                       cut):
@@ -9009,11 +9687,9 @@ class Viewport(QOpenGLWidget):
         w, h = self.width(), self.height()
         eye = self._eye()
         faces_shown = self._pick_mode() != "wireframe"
-        selectable = [obj for obj in self._shown_here()
-                      if self.scene.is_selectable(obj.id)
-                      and self.selection.filter_allows(obj.kind)]
         caught = []
-        for obj in self._pick_candidates(selectable, *rect, w, h):
+        allows = self.selection.filter_allows
+        for obj in self._pick_near(*rect, w, h, lambda o: allows(o.kind)):
             mesh = obj.mesh
             if len(mesh.edge_of_segment) and len(mesh.local_edges):
                 # only the segments whose chunk can reach the rect are
@@ -9289,6 +9965,7 @@ class Viewport(QOpenGLWidget):
                 else Qt.MouseButton.MiddleButton)
 
     def wheelEvent(self, ev):
+        self._input_at = time.monotonic()
         self.land_flight()          # zoom from where you were going, not from midway
         steps = ev.angleDelta().y() / 120.0
         if self.config and self.config.get("mouse", "invert_scroll",
@@ -9503,6 +10180,13 @@ def _touching(owner: np.ndarray, cheap: np.ndarray, expensive) -> np.ndarray:
         more = np.unique(owner[rest[expensive(rest)]])
         held = np.union1d(held, more)
     return held
+
+
+def _shows_text_frame(obj) -> bool:
+    """Whether picked text is framed. Not in a group: a group is picked
+    whole, a plan's worth of lettering at once, where hundreds of frames
+    say nothing the gold does not and each one is drawn on its own."""
+    return not obj.group_id
 
 
 def _segments_touch_rect(a: np.ndarray, b: np.ndarray, rect) -> np.ndarray:

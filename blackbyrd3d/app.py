@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from . import commands as cmd_pkg
 from . import fileio
+from .utils import memory
 from .commands.base import (
     CommandContext, CommandProcessor, EdgeReq, FileReq, OptionReq, PointReq,
     SelectReq, TextReq, parse_value, resolve, typed_point,
@@ -76,6 +77,17 @@ APP_TITLE = "Blackbyrd3D"
 # before they existed; ticking one on is kept under toolbar.shown.
 _HIDDEN_UNTIL_SHOWN = frozenset({"cam"})
 
+
+
+def _joined(ids, more) -> list:
+    """`ids` and after them what of `more` is not among them yet."""
+    have = set(ids)
+    return list(ids) + [i for i in more if i not in have]
+
+
+def _without(ids, gone) -> list:
+    gone = set(gone)
+    return [i for i in ids if i not in gone]
 
 
 class MainWindow(QMainWindow):
@@ -2166,18 +2178,19 @@ class MainWindow(QMainWindow):
             self.processor.click_object(obj_id, at=at)
             return
         ids = self.scene.expand_group_ids([obj_id])
+        # a click on a group picks the group, not the curve it landed on,
+        # so that curve shows no points of its own
+        clicked = {obj_id} if ids == [obj_id] else set()
         if modifiers & Qt.KeyboardModifier.ControlModifier:
             self._clicked_curves.discard(obj_id)
-            self.selection.set([i for i in self.selection.ids
-                                if i not in ids], keep_subobjects=True)
+            self.selection.set(_without(self.selection.ids, ids),
+                               keep_subobjects=True)
         elif modifiers & Qt.KeyboardModifier.ShiftModifier:
-            self._clicked_curves.add(obj_id)
-            self.selection.set(self.selection.ids
-                               + [i for i in ids
-                                  if i not in self.selection.ids],
+            self._clicked_curves |= clicked
+            self.selection.set(_joined(self.selection.ids, ids),
                                keep_subobjects=True)
         else:
-            self._clicked_curves = {obj_id}
+            self._clicked_curves = clicked
             self.selection.set(ids)
 
     def _click_picture_border(self, req, pane, px) -> bool:
@@ -2227,12 +2240,11 @@ class MainWindow(QMainWindow):
             return
         ids = self.scene.expand_group_ids(ids)
         if modifiers & Qt.KeyboardModifier.ControlModifier:
-            remaining = [i for i in self.selection.ids if i not in ids]
-            self.selection.set(remaining, keep_subobjects=True)
+            self.selection.set(_without(self.selection.ids, ids),
+                               keep_subobjects=True)
         elif modifiers & Qt.KeyboardModifier.ShiftModifier:
-            merged = self.selection.ids + [i for i in ids
-                                           if i not in self.selection.ids]
-            self.selection.set(merged, keep_subobjects=True)
+            self.selection.set(_joined(self.selection.ids, ids),
+                               keep_subobjects=True)
         else:
             self.selection.set(ids)
 
@@ -2745,6 +2757,7 @@ class MainWindow(QMainWindow):
             return
         self.history.checkpoint("new")
         self.scene.clear()
+        memory.release()
         self.apply_view_settings()
         self.show_perspective_alone()
         self.ctx.current_path = None
@@ -2757,6 +2770,7 @@ class MainWindow(QMainWindow):
         welcome screen."""
         self.history.checkpoint("new")
         self.scene.clear()
+        memory.release()
         self.apply_view_settings()
         self.show_perspective_alone()
         self.scene.units = units
@@ -2919,6 +2933,7 @@ class MainWindow(QMainWindow):
                 self.mark_saved()
                 if not example:
                     self.add_recent(path)
+            memory.settle()
         except fileio.Cancelled:
             # the user's own decision, not a failure — no alert. Cancel
             # leaves the scene as it was: untouched, or put back.

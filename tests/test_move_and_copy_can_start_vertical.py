@@ -161,6 +161,13 @@ def test_configured_presets_offer_the_next_prompt_and_keep_the_vertical_result(
 
     mesh = tessellate(g.translate(original, tuple(-30 * normal)))
     for pane in window.all_viewports():
+        carried = pane._live_preview()
+        if carried:
+            drawn = tessellate(g.make_compound([g.apply_matrix(window.scene.get(i).shape, m)
+                                                for i, m in carried.items()]))
+            np.testing.assert_allclose(drawn.edge_segments, mesh.edge_segments, rtol=0, atol=1e-5)
+            np.testing.assert_allclose(drawn.vertices, mesh.vertices, rtol=0, atol=1e-5)
+            continue
         assert pane._ghost is not None, "A preset must preview its signed height in every pane"
         triangles, segments = pane._ghost_geometry()
         np.testing.assert_allclose(segments, mesh.edge_segments.reshape(-1, 3),

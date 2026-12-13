@@ -9,6 +9,7 @@ from blackbyrd3d.core import geometry as g
 from blackbyrd3d.core.history import History
 from blackbyrd3d.core.scene import Scene
 from blackbyrd3d.core.selection import SelectionManager
+from tests.conftest import shown
 
 
 @pytest.fixture
@@ -1131,7 +1132,7 @@ def test_rotate_by_reference_direction(env):
     proc.finish_selection()
     proc.provide_text("0,0,0")           # center
     proc.provide_text("1,0,0")           # reference direction +X
-    ghost = proc.preview_for((0.0, 1.0, 0.0))   # dragged to +Y
+    ghost = shown(proc, proc.preview_for((0.0, 1.0, 0.0)))   # dragged to +Y
     assert g.bbox(ghost)[1][1] == pytest.approx(2, abs=1e-6)
     proc.provide_text("0,1,0")           # commit 90 degrees
     assert not proc.busy
@@ -1145,7 +1146,7 @@ def test_move_and_mirror_previews(env):
     proc.click_object(box.id)
     proc.finish_selection()
     proc.provide_text("0,0,0")
-    ghost = proc.preview_for((10.0, 0.0, 0.0))
+    ghost = shown(proc, proc.preview_for((10.0, 0.0, 0.0)))
     assert g.bbox(ghost)[0][0] == pytest.approx(10)
     proc.provide_text("10,0,0")
     assert not proc.busy
@@ -1154,7 +1155,7 @@ def test_move_and_mirror_previews(env):
     proc.click_object(box.id)
     proc.finish_selection()
     proc.provide_text("0,0,0")
-    ghost = proc.preview_for((0.0, 10.0, 0.0))   # mirror across Y axis
+    ghost = shown(proc, proc.preview_for((0.0, 10.0, 0.0)))   # mirror across Y axis
     assert g.bbox(ghost)[0][0] == pytest.approx(-12)
     proc.cancel()
 

@@ -81,6 +81,15 @@ def test_a_pick_in_a_pane_lights_up_its_row():
     assert _row(panel, "Base").isExpanded()
 
 
+def test_a_pick_lights_up_a_row_added_since_the_last_one():
+    scene, selection, panel, objs = _assembly()
+    selection.set([objs["curve"].id])
+    extra = scene.add(g.make_box((5, 0, 0), 1, 1, 1), name="Extra")
+    QApplication.processEvents()
+    selection.set([extra.id])
+    assert [item.text(0) for item in panel.tree.selectedItems()] == ["Extra"]
+
+
 def test_the_eye_hides_everything_under_a_row():
     scene, _selection, panel, objs = _assembly()
     _row(panel, "Screw #1").setCheckState(1, Qt.CheckState.Unchecked)
@@ -230,3 +239,33 @@ def test_properties_renames_the_picked_block():
     props.name_edit.setText("Frame")
     props._rename()
     assert scene.block_defs["base"]["name"] == "Frame"
+
+
+def test_a_rename_still_shows_in_the_tree():
+    scene, _selection, panel, objs = _assembly()
+    scene.update(objs["curve"].id, name="Rail")
+    QApplication.processEvents()
+    assert _row(panel, "Rail")
+
+
+def test_undoing_a_rename_brings_the_old_name_back():
+    scene, _selection, panel, objs = _assembly()
+    history = panel.history
+    history.checkpoint("rename")
+    scene.update(objs["curve"].id, name="Rail")
+    QApplication.processEvents()
+    history.undo()
+    QApplication.processEvents()
+    assert _row(panel, "Curve")
+
+
+def test_a_moved_shape_does_not_walk_the_whole_tree(monkeypatch):
+    scene, _selection, panel, objs = _assembly()
+    walks = []
+    real = panel._structure_signature
+    monkeypatch.setattr(panel, "_structure_signature",
+                        lambda: walks.append(1) or real())
+    obj = scene.get(objs["curve"].id)
+    scene.replace_shape(obj.id, g.make_box((5, 0, 0), 1, 1, 1))
+    QApplication.processEvents()
+    assert walks == []

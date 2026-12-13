@@ -148,20 +148,23 @@ def read_thumbnail(path: str) -> bytes | None:
 
 
 def save_scene(scene, path: str, thumbnail: bytes | None = None,
-               progress=None):
+               progress=None, display_meshes: bool = True):
+    """Write the scene. Without `display_meshes` the file leaves out what
+    is on screen, so opening it meshes everything again: an autosave,
+    written while you wait and rarely opened, is better off without."""
     from .progress import Progress
     if not isinstance(progress, Progress):
         progress = Progress(progress)
     # Reading a hidden object's shape converts it, which notifies.
     batched = getattr(scene, "batched", None)
     if batched is None:
-        _save_scene(scene, path, thumbnail, progress)
+        _save_scene(scene, path, thumbnail, progress, display_meshes)
         return
     with batched():
-        _save_scene(scene, path, thumbnail, progress)
+        _save_scene(scene, path, thumbnail, progress, display_meshes)
 
 
-def _save_scene(scene, path, thumbnail, progress):
+def _save_scene(scene, path, thumbnail, progress, display_meshes=True):
     if getattr(scene, "before_save", None) is not None:
         scene.before_save()
     from ..core.layout import layouts_to_json, sheet_groups_to_json, style_set
@@ -176,7 +179,7 @@ def _save_scene(scene, path, thumbnail, progress):
     # Without Qt there are no fonts, and lettering meshes as boxes: kept,
     # those would be what the next window to open the file shows.
     from PySide6.QtGui import QGuiApplication
-    keep_meshes = QGuiApplication.instance() is not None
+    keep_meshes = display_meshes and QGuiApplication.instance() is not None
     for n, obj in enumerate(drawn):
         progress(0.4 * n / len(drawn))
         objects.append(_object_to_json(obj))

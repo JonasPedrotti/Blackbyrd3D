@@ -14,6 +14,7 @@ from dataclasses import dataclass, field, fields, replace
 import numpy as np
 
 from . import geometry
+from ..utils import memory
 from .deferred import DeferredShape
 from .layers import (DEFAULT_CUT_LINE_WIDTH,
                      HATCH_BACKGROUND_NONE, HATCH_INK, LayerManager,
@@ -62,6 +63,27 @@ def _tess_lock(shape) -> threading.Lock:
 # name or id has, so a file that knows only flat groups reads the whole
 # path as one group, which is what a click on it selects anyway.
 GROUP_SEP = ""
+
+
+def boxes_of(objects, measure=lambda o: o.bbox()) -> np.ndarray:
+    """The objects' bounding boxes as an (n, 2, 3) array, read flat: numpy
+    reads thousands of nested tuples far slower."""
+    flat = itertools.chain.from_iterable(
+        itertools.chain.from_iterable(measure(o) for o in objects))
+    return np.fromiter(flat, float, count=6 * len(objects)).reshape(-1, 2, 3)
+
+
+def drawn_box(obj):
+    """A box to aim the clip planes and place the gumball by: the measured
+    one where there is one, else the display mesh's, which uploading it
+    measures anyway and which is off by no more than the meshing tolerance.
+    Measuring the B-reps of a turned plan of sixteen thousand curves again
+    took more than a second."""
+    held = obj._bounds
+    if held is not None and held[0] is obj._shape:
+        return held[1]
+    box = obj._mesh.bounds() if obj._mesh is not None else None
+    return obj.bbox() if box is None else box
 
 
 def group_chain(group_id: str | None) -> list[str]:
@@ -228,8 +250,54 @@ class SceneObject:
             copy._shape = self.shape.copy()
         return copy
 
+    # Moves whenever any object's look is set, notified or not, so a view
+    # can keep what it worked out from the looks until one changes.
+    look_epoch = 0
+    # The same for an object's geometry or the mesh made from it.
+    geometry_epoch = 0
+    # The same for what a tree of the objects shows: their names, groups,
+    # blocks, switches, layers and kinds, and an object made or put back.
+    structure_epoch = 0
+
+    def __setattr__(self, name, value):
+        if name in _LOOK_FIELDS:
+            SceneObject.look_epoch += 1
+        elif name in _GEOMETRY_FIELDS:
+            SceneObject.geometry_epoch += 1
+        if name in _STRUCTURE_FIELDS:
+            SceneObject.structure_epoch += 1
+        object.__setattr__(self, name, value)
+
 
 _OBJECT_FIELDS = tuple(f.name for f in fields(SceneObject))
+_LOOK_FIELDS = frozenset((
+    "kind", "layer_id", "visible", "color", "locked", "print_width",
+    "material", "clip_plane", "annotation", "draw_order", "linetype",
+    "hatch_style"))
+_GEOMETRY_FIELDS = frozenset(("_shape", "_mesh"))
+_STRUCTURE_FIELDS = frozenset((
+    "id", "name", "kind", "group_id", "block_id", "visible", "locked",
+    "layer_id"))
+
+
+def _swapped(old: SceneObject, moved: bool = False,
+             **changes) -> SceneObject:
+    """What replace() makes of `old` with `changes`, without the call
+    through __init__ and a __setattr__ for every field: moving a plan of
+    sixteen thousand objects spent half a second there. Something only
+    `moved` looks as it did, so what was worked out from looks stands."""
+    new = object.__new__(SceneObject)
+    own = old.__dict__
+    held = {name: own[name] for name in _OBJECT_FIELDS}
+    held.update(changes)
+    new.__dict__.update(held)
+    if not moved:
+        SceneObject.look_epoch += 1
+    SceneObject.geometry_epoch += 1
+    if any(name in _STRUCTURE_FIELDS and own[name] != value
+           for name, value in changes.items()):
+        SceneObject.structure_epoch += 1
+    return new
 
 
 class Scene:
@@ -602,12 +670,58 @@ class Scene:
         """Swap an object's geometry (transform, boolean result, ...),
         with its display mesh when the caller has already made it."""
         old = self.objects[obj_id]
-        new = replace(old, _shape=shape, kind=geometry.shape_kind(shape),
-                      _mesh=mesh)
+        new = _swapped(old, _shape=shape, kind=geometry.shape_kind(shape),
+                       _mesh=mesh)
         self.objects[obj_id] = new
         self._regenerate_dependents(obj_id)
         self.notify("objects")
         return new
+
+    def move(self, ids, by):
+        """Move the objects `ids` rigidly, `by` a shift or a 4x4 matrix that
+        only turns and moves, their meshes and boxes along with them, as
+        one change.
+
+        Letting go of a floor plan of sixteen thousand curves moved them
+        one replacement at a time, meshed and measured anew, over seconds;
+        here each keeps its geometry under a new location, its mesh is
+        shifted or turned rather than made again, and what is the same for
+        all is worked out once."""
+        matrix = np.asarray(by, float)
+        if matrix.shape == (3,):
+            matrix = np.eye(4)
+            matrix[:3, 3] = by
+        shift = (matrix[:3, 3]
+                 if np.allclose(matrix[:3, :3], np.eye(3), atol=1e-12)
+                 else None)
+        move = geometry.mover(matrix)
+        # for the session journal, which would otherwise work the move out
+        # again from the two shapes
+        how = tuple(matrix[:3].ravel().tolist())
+        objects = self.objects
+        with memory.held():
+            for oid in ids:
+                old = objects[oid]
+                shape = move(old.shape)
+                mesh = old._mesh
+                if (mesh is None or mesh.is_cloud
+                        or old.kind in ("picture", "pointcloud")):
+                    mesh = None
+                elif shift is None:
+                    mesh = mesh.turned(matrix)
+                else:
+                    mesh = mesh.shifted(shift)
+                new = _swapped(old, moved=True, _shape=shape, _mesh=mesh)
+                held = old._bounds
+                if (shift is not None and mesh is not None
+                        and held is not None and held[0] is old._shape):
+                    sx, sy, sz = how[3], how[7], how[11]
+                    new._bounds = (shape, tuple(
+                        (c[0] + sx, c[1] + sy, c[2] + sz) for c in held[1]))
+                new._came = (shape, id(old._shape), how)
+                objects[oid] = new
+                self._regenerate_dependents(oid)
+        self.notify("objects")
 
     def add_record(self, op: str, inputs: list, output: str, **params):
         """Remember how an object was built (record history)."""
@@ -801,9 +915,12 @@ class Scene:
         if not groups:
             return list(ids)
         out = list(ids)
+        have = set(out)
         for o in self.selectable_objects():
-            if outer_group(o.group_id) in groups and o.id not in out:
+            if (o.group_id and o.id not in have
+                    and outer_group(o.group_id) in groups):
                 out.append(o.id)
+                have.add(o.id)
         return out
 
     def color_of(self, obj: SceneObject) -> tuple[float, float, float]:
@@ -967,8 +1084,7 @@ class Scene:
 
     def boxes(self) -> np.ndarray:
         """Each visible object's bounding box, as an (n, 2, 3) array."""
-        objs = self.visible_objects()
-        return np.array([o.bbox() for o in objs], float).reshape(-1, 2, 3)
+        return boxes_of(self.visible_objects())
 
     def bbox(self) -> tuple[tuple, tuple] | None:
         boxes = self.boxes()
@@ -1007,6 +1123,9 @@ class Scene:
         import copy
         self.units = snap.get("units", self.units)
         self.objects = {k: v.clone() for k, v in snap["objects"].items()}
+        # objects put back as they were, looks, names and all
+        SceneObject.look_epoch += 1
+        SceneObject.structure_epoch += 1
         self._order = list(snap["order"])
         self._counters = dict(snap["counters"])
         self.layers.restore(snap["layers"])
