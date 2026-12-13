@@ -302,6 +302,8 @@ class LayoutView:
         self._fitted_for: str | None = None
         self._hlr_cache: dict = {}
         self._lines_cache: dict = {}    # detail id -> see _detail_lines
+        self._dash_cache: dict = {}     # paper object id -> dashed segments
+        self._sheet_batches: dict = {}  # (ink, lineweight) -> (arrays, GPU)
         from .paper_gumball import PaperGumball
         # A sheet's own handles. The model window's gumball holds model
         # objects, including the ones seen through a detail; this one holds
@@ -584,14 +586,16 @@ class LayoutView:
             self.vp._draw_pictures(pictures, mvp)
             GL.glEnable(GL.GL_DEPTH_TEST)
 
-    def _object_ink(self, obj) -> tuple:
+    def _object_ink(self, obj, picked: bool | None = None) -> tuple:
         """What colour to draw paper geometry in, picked or not.
 
         Picked geometry goes gold, the way it does in the model, rather than
         getting a dashed box like the annotations: two lines that overlap share
         a box, and the whole point of picking one is knowing which you have.
         """
-        if any(k == "object" and o is obj for k, o in self.selected):
+        if picked is None:
+            picked = any(k == "object" and o is obj for k, o in self.selected)
+        if picked:
             return (*theme.SELECTION_COLOR, 1.0)
         ink = (*obj.color, 1.0) if obj.color else LINE_VISIBLE
         return _faded(ink) if obj.item_locked else ink
@@ -606,32 +610,94 @@ class LayoutView:
         return POINT_MARK_PX / max(self.px_per_mm, 1e-6)
 
     def _paint_objects(self, lay, mvp):
-        """Geometry drawn on the paper itself, in millimetres."""
+        """Geometry drawn on the paper itself, in millimetres.
+
+        One GPU batch per ink and lineweight, uploaded again only when what
+        is in it changed: lettering pasted onto a sheet is tens of thousands
+        of polylines, and sent afresh every frame it made the sheet crawl.
+        """
         mark = self._point_mark_size()
+        groups: dict = {}
+        gold: dict = {}
+        picked = {id(o) for k, o in self.selected if k == "object"}
         for obj in lay.objects:
-            pattern = linetype.pattern_for(obj.linetype)
-            segs = []
-            for pts in obj.polylines:
-                if pattern:
-                    segs += [np.stack(pair) for pair
-                             in linetype.dash_polyline(pts, pattern)]
-                else:
-                    segs.append(np.stack([pts[:-1], pts[1:]], axis=1))
-            color = self._object_ink(obj)
-            if segs:
-                # a lineweight is millimetres on the printed sheet, so it scales
-                # with the zoom; floored at a pixel, because 0.25mm on a whole
-                # page is a quarter of one and a border you cannot see is worse
-                # than a border a shade too heavy
-                width = max(1.0, obj.lineweight * self.px_per_mm)
-                self._draw_segs(mvp, np.concatenate(
-                    [s.reshape(-1, 2, 3) for s in segs]), color, width)
+            color = self._object_ink(obj, id(obj) in picked)
+            segs = self._object_segments(obj)
+            if len(segs):
+                # picked geometry stays in its own batch and is drawn again
+                # over it in gold, so a click uploads only what it picked
+                groups.setdefault((self._object_ink(obj, False),
+                                   obj.lineweight), []).append(segs)
+                if id(obj) in picked:
+                    gold.setdefault((color, obj.lineweight), []).append(segs)
             # a point object has no edges, so nothing above draws it: it is a
             # cross of its own, at the weight a mark takes rather than the
             # object's lineweight, which is about ink and this is not ink
-            marks = point_marks(obj.points, mark)
-            if len(marks):
-                self._draw_segs(mvp, marks, color, 1.6)
+            if obj.points:
+                marks = point_marks(obj.points, mark)
+                if len(marks):
+                    self._draw_segs(mvp, marks, color, 1.6)
+        live = {obj.id for obj in lay.objects}
+        self._dash_cache = {k: v for k, v in self._dash_cache.items()
+                            if k in live}
+        self._draw_sheet_batches({**groups, **{("picked", *key): members
+                                               for key, members
+                                               in gold.items()}}, mvp)
+
+    def _object_segments(self, obj):
+        """Paper geometry as (N, 2, 3) segments, dashed by its linetype."""
+        pattern = linetype.pattern_for(obj.linetype)
+        if not pattern:
+            return obj.segments
+        cached = self._dash_cache.get(obj.id)
+        if (cached is not None and cached[0] is obj.shape
+                and cached[1] == obj.linetype):
+            return cached[2]
+        pairs = [pair for pts in obj.polylines
+                 for pair in linetype.dash_polyline(pts, pattern)]
+        segs = np.asarray(pairs, float).reshape(-1, 2, 3)
+        self._dash_cache[obj.id] = (obj.shape, obj.linetype, segs)
+        return segs
+
+    def _draw_sheet_batches(self, groups: dict, mvp):
+        from . import vao_guard
+        from .viewport import _ThickBatch
+        here = vao_guard.context_key()
+        kept = {}
+        for key, members in groups.items():
+            entry = self._sheet_batches.pop(key, None)
+            if entry is not None and (
+                    entry[1]._ctx != here or len(entry[0]) != len(members)
+                    or any(a is not b for a, b in zip(entry[0], members))):
+                self._release_batch(entry[1], here)
+                entry = None
+            if entry is None:
+                batch = _ThickBatch()
+                batch.update(np.concatenate(members).astype(np.float32))
+                # the arrays are held, so none of them is freed and its
+                # place taken by a new one this would mistake for it
+                entry = (members, batch)
+            kept[key] = entry
+            color, lineweight = key[-2:]
+            # a lineweight is millimetres on the printed sheet, so it scales
+            # with the zoom; floored at a pixel, because 0.25mm on a whole
+            # page is a quarter of one and a border you cannot see is worse
+            # than a border a shade too heavy
+            width = max(1.0, lineweight * self.px_per_mm)
+            GL.glDisable(GL.GL_DEPTH_TEST)
+            self.vp._draw_wide(entry[1].vao, entry[1].count, mvp, color,
+                               width)
+            GL.glEnable(GL.GL_DEPTH_TEST)
+        for _members, batch in self._sheet_batches.values():
+            self._release_batch(batch, here)
+        self._sheet_batches = kept
+
+    @staticmethod
+    def _release_batch(batch, here):
+        # a batch made in another context is that context's to free; a
+        # delete from here would hit an array this one never made
+        if batch._ctx == here:
+            batch.release()
 
     def _paint_detail_body(self, detail, paper_mvp):
         """The view inside a detail's rectangle, however it is drawn."""

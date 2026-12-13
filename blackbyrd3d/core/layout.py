@@ -288,6 +288,24 @@ class PaperObject:
     item_locked: bool = False            # by `lock` (see DetailView)
     _plines: tuple | None = field(default=None, repr=False, compare=False)
     _pts: tuple | None = field(default=None, repr=False, compare=False)
+    _segs: tuple | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def segments(self):
+        """`polylines` as one (N, 2, 3) array of segments, keyed on the
+        shape as `polylines` is: lettering
+        on a sheet is tens of thousands of polylines, too many to walk one
+        at a time on every repaint or click."""
+        cached = self._segs
+        if cached is not None and cached[0] is self.shape:
+            return cached[1]
+        import numpy as np
+        lines = [np.asarray(p, float) for p in self.polylines if len(p) > 1]
+        segs = (np.concatenate([np.stack([p[:-1], p[1:]], axis=1)
+                                for p in lines])
+                if lines else np.zeros((0, 2, 3)))
+        self._segs = (self.shape, segs)
+        return segs
 
     @property
     def polylines(self) -> list:
@@ -852,6 +870,22 @@ def resolve_associative(layout):
         dim.scale_denom = det.scale_denom
 
 
+def _near_segments(segs, px: float, py: float, tol: float) -> bool:
+    """Does any of the (N, 2, 3) segments pass within `tol` of the point?"""
+    if not len(segs):
+        return False
+    import numpy as np
+    a, b = segs[:, 0, :2], segs[:, 1, :2]
+    p = np.array([px, py], float)
+    ab = b - a
+    denom = (ab * ab).sum(axis=1)
+    t = np.where(denom < 1e-12, 0.0,
+                 ((p - a) * ab).sum(axis=1) / np.maximum(denom, 1e-12))
+    t = np.clip(t, 0.0, 1.0)
+    gap = p - (a + t[:, None] * ab)
+    return bool(((gap * gap).sum(axis=1) <= tol * tol).any())
+
+
 def _dist_seg(px, py, a, b) -> float:
     import numpy as np
     p = np.array([px, py], float)
@@ -928,10 +962,8 @@ def paper_object_at(layout, px: float, py: float, tol: float = 2.0,
             for triangle in obj.shape.triangles:
                 if _point_in_poly(px, py, obj.shape.vertices[triangle]):
                     return obj
-        for poly in obj.polylines:
-            for a, b in zip(poly[:-1], poly[1:]):
-                if _dist_seg(px, py, a, b) <= tol:
-                    return obj
+        if _near_segments(obj.segments, px, py, tol):
+            return obj
         # a point has no ink to be near, so being near the point is the test
         for p in obj.points:
             if math.hypot(px - float(p[0]), py - float(p[1])) <= tol:
@@ -946,10 +978,12 @@ def paper_object_bounds(obj) -> tuple:
     big as it draws and the answer follows the same cache a repaint uses.
     """
     xs, ys = [], []
-    for poly in obj.polylines:
-        for p in poly:
-            xs.append(float(p[0]))
-            ys.append(float(p[1]))
+    segs = obj.segments
+    if len(segs):
+        flat = segs.reshape(-1, 3)
+        lo, hi = flat.min(axis=0), flat.max(axis=0)
+        xs += [float(lo[0]), float(hi[0])]
+        ys += [float(lo[1]), float(hi[1])]
     for p in obj.points:
         xs.append(float(p[0]))
         ys.append(float(p[1]))
@@ -991,9 +1025,19 @@ def paper_object_crosses(obj, x0: float, y0: float,
     """
     lo = (min(x0, x1), min(y0, y1))
     hi = (max(x0, x1), max(y0, y1))
-    for poly in obj.polylines:
-        for a, b in zip(poly[:-1], poly[1:]):
-            if _seg_hits_rect(a, b, lo, hi):
+    segs = obj.segments
+    if len(segs):
+        import numpy as np
+        a, b = segs[:, 0, :2], segs[:, 1, :2]
+        inside = ((a >= lo) & (a <= hi)).all(axis=1)
+        if inside.any():
+            return True
+        # only a segment whose own box meets the band can cross it, and
+        # that leaves few enough to ask one at a time
+        near = ((np.minimum(a, b) <= hi).all(axis=1)
+                & (np.maximum(a, b) >= lo).all(axis=1))
+        for i in np.flatnonzero(near):
+            if _seg_hits_rect(a[i], b[i], lo, hi):
                 return True
     for p in obj.points:
         if (lo[0] <= float(p[0]) <= hi[0]
