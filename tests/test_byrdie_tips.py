@@ -53,7 +53,7 @@ def test_each_tip_points_at_something(open_window):
 def test_tips_go_from_the_basics_outwards(open_window):
     texts = [text for text, _where in byrdie_tips.TIPS]
     order = ["F1 to F4", "show or hide tools", "variant", "view title",
-             "F5 to F9", "Up here", "units", "Shortcuts", "Aliases",
+             "F5 to F9", "Up here", "blocks and groups", "units", "Shortcuts", "Aliases",
              "Good luck"]
     at = [next(i for i, t in enumerate(texts) if key in t) for key in order]
     assert at == list(range(len(order)))
@@ -114,6 +114,18 @@ def test_the_view_strip_tip_glows_at_the_strip(open_window):
     ring = card.glow.geometry()
     top_left = strip.mapTo(window, strip.rect().topLeft())
     assert ring.contains(top_left.x() + 10, top_left.y() + 5)
+
+
+def test_the_structure_tip_glows_at_the_structure_tab(open_window):
+    window = open_window()
+    card = byrdie_tips.show_tips(window, _tip("blocks and groups"))
+    _settle()
+    tabs = window._lists_title.tabs
+    tab = tabs.tabRect(1)
+    assert tabs.tabText(1) == "Structure"
+    centre = tabs.mapTo(window, tab.center())
+    assert card.glow.isVisible() and card.glow.geometry().contains(centre)
+    assert not card.geometry().contains(centre), "The card hides the tab"
 
 
 def test_the_units_tip_glows_at_the_units_button(open_window):
