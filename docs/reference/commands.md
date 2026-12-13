@@ -266,6 +266,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `invert` (`selinv`) | Invert the selection. |
 | `isolate` | Hide everything but the selected objects; 'unisolate' brings it back. |
 | `selbad` (`selbadobjects`) | Select all objects with invalid geometry. |
+| `selblock` (`selblocks`, `selblockinstance`) | Select every block instance. |
 | `selclosedcrv` (`selclosedcurves`) | Select all closed curves. |
 | `selclosedsolid` (`selclosedpolysrf`, `selclosedsolids`) | Select all closed solids and polysurfaces (no naked edges). |
 | `selcolor` (`selcolour`) | Select all objects with the same display colour as the picked (or preselected) objects. |

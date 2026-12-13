@@ -188,6 +188,8 @@ class CommandLine(QWidget):
 
         self.prompt_label = QLabel("Command")
         self.prompt_label.setObjectName("commandPrompt")
+        # a long prompt is cut off instead of widening the whole window
+        self.prompt_label.setMinimumWidth(1)
 
         self.input = CommandInput()
         self.input.setFont(mono)
@@ -272,6 +274,7 @@ class CommandLine(QWidget):
 
     def set_prompt(self, text: str):
         self.prompt_label.setText(text)
+        self.prompt_label.setToolTip(text)
         self.prompt_label.setVisible(not getattr(self, "compact", False)
                                      or text.strip().rstrip(":").lower() != "command")
 

@@ -1031,7 +1031,12 @@ def format_prompt(req: Req, ctx: CommandContext | None = None) -> str:
         unit, per = ctx.length_units(req)
         p += f" ({unit})"
     if isinstance(req, OptionReq) and req.options:
-        p += f" ({'/'.join(req.options)})"
+        options = list(req.options)
+        if len(options) > MAX_ANSWER_CHIPS:
+            # every block, every layout: one long line would widen the window
+            shown = options[:3]
+            options = shown + [f"… {len(req.options) - len(shown)} more"]
+        p += f" ({'/'.join(options)})"
     extras = getattr(req, "extra_options", ())
     if extras:
         p += f" ({'/'.join(extras)})"

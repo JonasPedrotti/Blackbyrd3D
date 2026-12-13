@@ -1219,3 +1219,25 @@ def test_an_alias_is_not_also_a_command_name():
 
 def test_iso_still_sets_an_isometric_view():
     assert resolve("iso").name == "isometric"
+
+
+def test_selblock_selects_every_block_instance(env):
+    scene, sel, hist, ctx, proc = env
+    a = scene.add(g.make_box((0, 0, 0), 1, 1, 1))
+    b = scene.add(g.make_box((5, 0, 0), 1, 1, 1))
+    loose = scene.add(g.make_box((9, 0, 0), 1, 1, 1))
+    for obj, name in ((a, "Crate"), (b, "Chair")):
+        sel.clear()
+        proc.run("block")
+        proc.click_object(obj.id)
+        proc.finish_selection()
+        proc.provide_text("0,0,0")
+        proc.provide_text(name)
+    proc.run("insert")
+    proc.provide_text("Crate")
+    proc.provide_text("20,0,0")
+
+    sel.clear()
+    proc.run("selblock")
+    assert len(sel.ids) == 3 and loose.id not in sel.ids
+    assert proc.request is None

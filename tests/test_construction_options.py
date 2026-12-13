@@ -432,6 +432,14 @@ def test_format_prompt_shows_extra_options():
     assert format_prompt(req) == "Start of arc (Center/StartEnd)"
 
 
+def test_format_prompt_shortens_a_long_option_list():
+    from blackbyrd3d.commands.base import OptionReq
+    names = ["All"] + [f"Block {n}" for n in range(1, 60)]
+    req = OptionReq("Block", options=names, default="All")
+    assert format_prompt(req) == (
+        "Block (All/Block 1/Block 2/… 57 more) <All>")
+
+
 def test_clicking_a_keyword_chip_answers_the_prompt(env, qapp):
     scene, sel, hist, ctx, proc = env
     from blackbyrd3d.ui.command_line import CommandLine
