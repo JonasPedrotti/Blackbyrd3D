@@ -37,7 +37,7 @@ class _HeightBox(QDoubleSpinBox):
     def focusInEvent(self, event):
         super().focusInEvent(event)
         # after the click has placed its cursor, or it undoes the selection
-        QTimer.singleShot(0, self.selectAll)
+        QTimer.singleShot(0, self, self.selectAll)
 
     def _keep_off_prefix(self, _old: int, new: int):
         edit = self.lineEdit()

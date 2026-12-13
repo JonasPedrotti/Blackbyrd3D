@@ -541,7 +541,7 @@ class LayersPanel(QWidget):
     def rebuild(self):
         if self._in_item_change:
             # Qt is still inside the item; redraw on the next turn instead
-            QTimer.singleShot(0, self.rebuild)
+            QTimer.singleShot(0, self, self.rebuild)
             return
         self._updating = True
         picked = self._remember_picked()

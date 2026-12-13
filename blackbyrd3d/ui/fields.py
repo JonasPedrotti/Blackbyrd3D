@@ -32,9 +32,9 @@ class _NumberSelection(QObject):
         # both run after Qt's own handling, which would undo them
         if (ev.type() == QEvent.Type.FocusIn
                 and ev.reason() == Qt.FocusReason.MouseFocusReason):
-            QTimer.singleShot(0, spin.selectAll)
+            QTimer.singleShot(0, spin, spin.selectAll)
         elif ev.type() == QEvent.Type.KeyPress and ev.key() in _ENTER:
-            QTimer.singleShot(0, self._edit.deselect)
+            QTimer.singleShot(0, self._edit, self._edit.deselect)
         return False
 
 

@@ -320,8 +320,8 @@ class WelcomeScreen(CardDialog):
         # On launch the window is still taking its saved, perhaps maximised,
         # size: centre again once it has.
         self._center()
-        QTimer.singleShot(0, self._center)
-        QTimer.singleShot(150, self._center)
+        QTimer.singleShot(0, self, self._center)
+        QTimer.singleShot(150, self, self._center)
         QApplication.instance().installEventFilter(self)
 
     def hideEvent(self, ev):

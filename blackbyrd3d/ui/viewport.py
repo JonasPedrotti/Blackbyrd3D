@@ -7963,7 +7963,7 @@ class Viewport(QOpenGLWidget):
                          if now - t < theme.CHANGE_FLASH_SECONDS}
         self.update()
         if self._flashes:
-            QTimer.singleShot(16, self._flash_tick)
+            QTimer.singleShot(16, self, self._flash_tick)
 
     def _flash_amount(self, obj_id: str) -> float:
         """1 while the flash holds, then fading to 0 when it is over."""

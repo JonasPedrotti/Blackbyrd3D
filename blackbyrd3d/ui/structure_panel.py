@@ -309,7 +309,7 @@ class StructurePanel(QWidget):
 
     def rebuild(self):
         if self._in_item_change:
-            QTimer.singleShot(0, self.rebuild)
+            QTimer.singleShot(0, self, self.rebuild)
             return
         was_updating = self._updating
         self._updating = True
@@ -568,7 +568,7 @@ class StructurePanel(QWidget):
 
     def _editor_closed(self):
         # a block row given up on gets its copy's number back
-        QTimer.singleShot(0, self.rebuild)
+        QTimer.singleShot(0, self, self.rebuild)
 
     def _renamed(self, item):
         text = item.text(_NAME_COL).strip()
