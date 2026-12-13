@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Byrdie explains Structure.** A new tip points at the Structure tab,
+  where blocks and groups are shown as a tree.
 - **Selblock.** The new command selects every block instance at once. A
   question with many answers, like the block list of 'insert', no longer
   stretches the window across the screens.

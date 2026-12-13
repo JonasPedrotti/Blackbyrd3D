@@ -86,6 +86,20 @@ def _view_strip(window):
     return r, QPoint(window.width(), r.bottom() + 16)
 
 
+def _structure_tab(window):
+    title = getattr(window, "_lists_title", None)
+    tabs = getattr(title, "tabs", None)
+    if tabs is None or not tabs.isVisible():
+        return None
+    index = next((i for i in range(tabs.count())
+                  if tabs.tabText(i) == "Structure"), None)
+    if index is None:
+        return None
+    tab = tabs.tabRect(index)
+    r = QRect(tabs.mapTo(window, tab.topLeft()), tab.size())
+    return r, QPoint(window.width(), r.bottom() + 16)
+
+
 def _units_button(window):
     status = getattr(window, "_status_line", None)
     button = getattr(status, "units_button", None)
@@ -161,6 +175,8 @@ TIPS = [
            ("F8", "Plaster"), ("F9", "Plaster Color"), cube=True)),
     ("<b>Up here</b>: view, zoom, hide and lock. "
      "<b>Right-click</b> for show and unlock.", _view_strip),
+    ("<b>Structure</b> shows your blocks and groups as a tree. "
+     "<b>Click a row</b> to select it.", _structure_tab),
     ("<b>Click here</b> to change the units of the drawing.",
      _units_button),
     ("<b>Shortcuts</b>: give any command your own key.",
