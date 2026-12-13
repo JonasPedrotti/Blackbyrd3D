@@ -57,8 +57,9 @@ class CommandInput(QLineEdit):
                 and ev.key() in (Qt.Key.Key_Home, Qt.Key.Key_End,
                                  Qt.Key.Key_Delete)) or (
             modifiers & Qt.KeyboardModifier.ControlModifier
-            and ev.key() in (Qt.Key.Key_C, Qt.Key.Key_V, Qt.Key.Key_A,
-                             Qt.Key.Key_Z, Qt.Key.Key_Y, Qt.Key.Key_H))
+            and ev.key() in (Qt.Key.Key_C, Qt.Key.Key_V, Qt.Key.Key_X,
+                             Qt.Key.Key_A, Qt.Key.Key_Z, Qt.Key.Key_Y,
+                             Qt.Key.Key_H))
 
     def event(self, ev):
         # Backtab is Shift+Tab, which X delivers as its own key rather than

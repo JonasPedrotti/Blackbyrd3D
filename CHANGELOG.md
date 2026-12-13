@@ -20,6 +20,8 @@
   Rotate follow the cursor smoothly, and autosave no longer freezes the
   window. A click on a curve in a group picks the group without showing
   that curve's points.
+- **Ctrl+X cuts.** Edit > Cut copies the picked objects and takes them
+  away, Ctrl+V puts them back.
 - **Rhino files open again in the installed app.** The build had picked
   up rhino3dm 9, which renamed what says an object is on a layout page,
   so opening a .3dm failed.

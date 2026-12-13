@@ -44,6 +44,7 @@ DEFAULT_SHORTCUTS = {
     # These are application actions, distinct from the model Copy command.
     "Ctrl+C": "clipboardcopy",
     "Ctrl+V": "clipboardpaste",
+    "Ctrl+X": "clipboardcut",
     "Delete": "delete",
     "Ctrl+A": "selall",
     "F10": "pointson",
@@ -78,7 +79,7 @@ DEFAULT_SHORTCUTS = {
     "End": "redoview",
     "Ctrl+Shift+E": "zoomextents",
 }
-SHORTCUT_DEFAULTS_VERSION = 4
+SHORTCUT_DEFAULTS_VERSION = 5
 _FKEYS_BEFORE_V3 = {"F5": "isometric", "F7": "grid",
                     "F8": "ortho", "F9": "gridsnap"}
 

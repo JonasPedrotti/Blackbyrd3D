@@ -1411,6 +1411,7 @@ class MainWindow(QMainWindow):
         self._action(m_edit, "Undo", "Ctrl+Z", lambda: self.run_command("undo"))
         self._action(m_edit, "Redo", "Ctrl+Y", lambda: self.run_command("redo"))
         m_edit.addSeparator()
+        self._action(m_edit, "Cut", "Ctrl+X", self._cut_selected)
         self._action(m_edit, "Copy", "Ctrl+C", self._copy_selected)
         self._action(m_edit, "Paste", "Ctrl+V", self._paste)
         m_edit.addSeparator()
@@ -2494,6 +2495,16 @@ class MainWindow(QMainWindow):
                           "as objects of their own.")
         else:
             self.ctx.echo(f"Copied {len(objs)} object(s).")
+
+    def _cut_selected(self):
+        """Copy, then Delete takes away what was copied."""
+        if self.command_line.echo_view.textCursor().hasSelection():
+            self._copy_selected()
+            return
+        before = getattr(self, "_clipboard", None)
+        self._copy_selected()
+        if getattr(self, "_clipboard", None) is not before:
+            self._delete_selected()
 
     def _claim_clipboard(self, count: int, noun: str):
         """Make a copy of objects what the system clipboard holds.

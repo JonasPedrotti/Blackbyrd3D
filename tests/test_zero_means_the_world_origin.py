@@ -10,6 +10,7 @@ from blackbyrd3d.core.cplane import CPlane
 from blackbyrd3d.core.history import History
 from blackbyrd3d.core.scene import Scene
 from blackbyrd3d.core.selection import SelectionManager
+from tests.conftest import shown
 
 
 ORIGIN = (0.0, 0.0, 0.0)
@@ -107,8 +108,8 @@ def test_moving_to_zero_previews_and_commits_the_same_world_origin():
     selection.set([obj.id])
     proc.run("move")
     proc.provide_text("5,6,7")
-    explicit = proc.preview_shape("0,0,0")
-    shorthand = proc.preview_shape("0")
+    explicit = shown(proc, proc.preview_shape("0,0,0"))
+    shorthand = shown(proc, proc.preview_shape("0"))
     assert explicit is not None
     assert shorthand is not None, "typing 0 should preview the move to world zero"
     for actual, expected in zip(g.bbox(shorthand), g.bbox(explicit)):
