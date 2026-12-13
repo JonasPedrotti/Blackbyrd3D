@@ -3264,7 +3264,7 @@ class MainWindow(QMainWindow):
     def _resume_dropped_imports(self):
         if self._pending_import_paths and not self.processor.busy:
             # Finish command/history cleanup before starting another picture.
-            QTimer.singleShot(0, self._continue_dropped_imports)
+            QTimer.singleShot(0, self, self._continue_dropped_imports)
 
     def _continue_dropped_imports(self):
         while (self._pending_import_paths and not self.processor.busy
@@ -3274,7 +3274,7 @@ class MainWindow(QMainWindow):
                 if self._in_drop:
                     # asked after the drop, so the window it came from is
                     # not held up while the question waits
-                    QTimer.singleShot(0, self._continue_dropped_imports)
+                    QTimer.singleShot(0, self, self._continue_dropped_imports)
                     return
                 self._pending_import_paths.pop(0)
                 from .ui.drop_prompt import OPEN, ask_drop

@@ -114,7 +114,7 @@ class AboutDialog(CardDialog):
         # Say it took, then go back to being a button: a control stuck
         # reading "Copied" no longer looks like something you can press.
         self._copy_btn.setText("Copied")
-        QTimer.singleShot(1500, self._reset_copy_label)
+        QTimer.singleShot(1500, self, self._reset_copy_label)
 
     def _reset_copy_label(self):
         self._copy_btn.setText("Copy details")

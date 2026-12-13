@@ -191,7 +191,7 @@ class NameField(QLineEdit):
 
     def focusInEvent(self, event):
         super().focusInEvent(event)
-        QTimer.singleShot(0, self.selectAll)
+        QTimer.singleShot(0, self, self.selectAll)
 
 
 class PanelField(QPlainTextEdit):

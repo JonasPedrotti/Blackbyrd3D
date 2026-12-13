@@ -1027,7 +1027,7 @@ class SettingsDialog(CardDialog):
         # the preview shows the interface as it now looks, once the new
         # font has reached it
         self.scale_preview.regrab()
-        QTimer.singleShot(0, self._show_scale_state)
+        QTimer.singleShot(0, self, self._show_scale_state)
 
     def _display_changed(self, *_):
         self.cfg.set("display", "grid_extent", self.sp_extent.value())

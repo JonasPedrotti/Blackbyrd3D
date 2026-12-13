@@ -118,7 +118,7 @@ class _SheetTree(QTreeWidget):
 
     def dropEvent(self, event):
         super().dropEvent(event)
-        QTimer.singleShot(0, self._on_drop)
+        QTimer.singleShot(0, self, self._on_drop)
 
     def drawRow(self, painter, option, index):
         super().drawRow(painter, option, index)

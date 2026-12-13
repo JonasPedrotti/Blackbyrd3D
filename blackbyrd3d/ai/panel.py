@@ -167,7 +167,7 @@ class AiPanel(QWidget):
                 and self.cfg.get("ai", "chatgpt_connected", default=False)):
             self.setup_card.account_form.show()
             self.setup_card.account_choice.setChecked(True)
-            QTimer.singleShot(0, lambda: self.setup_card.account_form.discover(restore=True))
+            QTimer.singleShot(0, self, lambda: self.setup_card.account_form.discover(restore=True))
 
     def use_external_composer(self):
         """Give a containing workspace the input, retaining the chat and setup.
@@ -476,5 +476,5 @@ class AiPanel(QWidget):
         return lbl
 
     def _scroll_down(self):
-        QTimer.singleShot(0, lambda: self.scroll.verticalScrollBar().setValue(
+        QTimer.singleShot(0, self, lambda: self.scroll.verticalScrollBar().setValue(
             self.scroll.verticalScrollBar().maximum()))
