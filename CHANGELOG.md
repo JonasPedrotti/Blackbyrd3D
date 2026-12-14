@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Orthophotos in details.** A detail on a sheet shows the model's
+  pictures, under the linework of a hidden line view, and prints them too.
 - **Smaller .byrd files.** All display meshes, blocks' too, are saved
   together in one compressed part, so a big drawing's file is a third to
   almost half smaller and opens faster. Older versions still open these
