@@ -378,9 +378,10 @@ def _paint_detail_pictures(painter, layout_view, detail, layout, k):
     """The model's pictures in a vector detail, an orthophoto above all,
     rastered at about 300 dpi to the detail's own frame so the page holds
     only what shows, not the whole image."""
-    if detail.perspective:
+    vp = getattr(layout_view, "vp", None)
+    if vp is None or detail.perspective:
         return
-    pictures = layout_view.vp.detail_pictures(detail)
+    pictures = vp.detail_pictures(detail)
     if not pictures:
         return
     from PySide6.QtCore import QRectF
