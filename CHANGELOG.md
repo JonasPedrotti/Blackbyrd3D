@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Export from the project's folder.** The export's file chooser opens
+  where the open project lies, and a .byrd exported from a selection has
+  a preview of only the exported objects.
 - **3dm export keeps every type.** Texts, hatches, dimensions, solids,
   surfaces, lines, arcs, text dots, blocks, pictures and clipping planes
   open in Rhino as Rhino's own objects instead of meshes and outlines.

@@ -5,6 +5,7 @@ request when run with ``--headless`` or through the API.
 """
 
 import os
+from contextlib import contextmanager
 
 from .. import fileio
 from .base import FileReq, OptionReq, SelectReq, command, has_text_editor
@@ -14,23 +15,47 @@ def _expand(path: str) -> str:
     return os.path.abspath(os.path.expanduser(path.strip()))
 
 
-def _thumbnail(ctx) -> bytes | None:
+def _thumbnail(ctx, only_ids=None) -> bytes | None:
     """The active view as it is when saved, embedded in the .byrd as its
-    preview, as Rhino keeps one in a .3dm: the welcome screen shows it."""
+    preview, as Rhino keeps one in a .3dm: the welcome screen shows it.
+
+    An export of a few objects shows only those, unpicked. The view is
+    drawn that way off screen for the picture alone, so the window never
+    shows it."""
     vp = ctx.viewport
     if vp is None or not vp.isVisible():
         return None
     try:
         from PySide6.QtCore import QBuffer, Qt
-        img = vp.grabFramebuffer().scaled(
-            512, 512, Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation)
+        with _showing_only(vp, only_ids):
+            img = vp.grabFramebuffer()
+        img = img.scaled(512, 512, Qt.AspectRatioMode.KeepAspectRatio,
+                         Qt.TransformationMode.SmoothTransformation)
         buf = QBuffer()
         buf.open(QBuffer.OpenModeFlag.WriteOnly)
         img.save(buf, "PNG")
         return bytes(buf.data())
     except Exception:                                  # noqa: BLE001
         return None
+
+
+@contextmanager
+def _showing_only(vp, only_ids):
+    if not only_ids:
+        yield
+        return
+    from ..core.selection import SelectionManager
+    scene, selection = vp.scene, vp.selection
+    before = scene.showing_only
+    scene.showing_only = frozenset(
+        o.id for o in scene.visible_objects() if o.id in set(only_ids))
+    vp.selection = SelectionManager(scene)
+    try:
+        yield
+    finally:
+        scene.showing_only = before
+        vp.selection = selection
+        vp.update()
 
 
 @command("save", mutates=False)
@@ -106,13 +131,23 @@ def cmd_import(ctx):
         ctx.viewport.zoom_extents()
 
 
+def _beside_project(ctx, name: str) -> str:
+    """`name` in the folder of the open project, or in home with none."""
+    window = ctx.window
+    project = (getattr(ctx, "current_path", None)
+               or getattr(window, "_opened_path", None))
+    folder = os.path.dirname(os.path.abspath(project)) if project else "~"
+    return os.path.join(folder, name)
+
+
 @command("export", aliases=("exp",), mutates=False)
 def cmd_export(ctx):
     """Export what is picked: picked before, it goes without asking."""
     objs = yield SelectReq("Select objects to export")
     ids = [o.id for o in objs]
     path = yield FileReq("Export path (.step/.stp/.obj/.byrd)",
-                         default="~/untitled.step", save=True,
+                         default=_beside_project(ctx, "untitled.step"),
+                         save=True,
                          title="Export", filters=fileio.export_filter())
     path = _expand(path)
     window = ctx.window
