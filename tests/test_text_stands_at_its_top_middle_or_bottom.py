@@ -163,23 +163,22 @@ def test_a_rhino_text_standing_on_its_bottom_stands_above_its_anchor(
 
 
 def test_rhinos_ways_of_justifying_text_map_onto_ours():
-    blob = bytearray(400)
-    at = len(blob) - 166
-    blob[at:at + 2] = b""
-    seen = []
-    for value in range(7):
-        blob[at + 72] = value
-        seen.append(rhino.style_justification(bytes(blob))["vertical"])
-    assert seen == ["top", "middle", None, "middle", "middle", "bottom",
-                    "bottom"]
-    seen = []
-    for value in range(4):
-        blob[at + 76] = value
-        seen.append(rhino.style_justification(bytes(blob))["alignment"])
-    assert seen == ["left", "center", "right", "left"]
-    blob[at + 76] = 9
-    assert rhino.style_justification(bytes(blob)) == {}, "not trusted"
-    blob[at + 76] = 0
-    blob[at] = 0
-    assert rhino.style_justification(bytes(blob)) == {}
+    import base64
+
+    import rhino3dm as r3
+
+    from blackbyrd3d.fileio.rhino_write import patched_style
+    blob = base64.b64decode(r3.DimensionStyle().Encode()["data"])
+
+    def read(**values):
+        return rhino.style_justification(patched_style(blob, values))
+
+    assert [read(vertical=v)["vertical"] for v in range(7)] == [
+        "top", "middle", None, "middle", "middle", "bottom", "bottom"]
+    assert [read(horizontal=h)["alignment"] for h in range(4)] == [
+        "left", "center", "right", "left"]
+    assert read(horizontal=9) == {}, "not trusted"
+    broken = bytearray(patched_style(blob, {}))
+    broken[-30] ^= 0xFF
+    assert rhino.style_justification(bytes(broken)) == {}, "CRC broken"
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import struct
 
+import pytest
 import rhino3dm as r3
 
 from blackbyrd3d.core import geometry as g
@@ -48,10 +49,14 @@ def test_seltext_selects_every_text(env):
     assert sel.ids == [o.id for o in texts]
 
 
-def test_a_rhino_8_style_gives_its_justification():
+@pytest.mark.parametrize("family", ["Arial", "NoSuchFontXYZ"])
+def test_a_style_gives_its_justification_whatever_its_font(family):
+    # On Linux without Arial the font's PANOSE bytes differ from Windows'
     from blackbyrd3d.fileio.rhino import style_justification
-    tail = bytearray(166)
-    tail[0:2] = b"\x02\x0f"
-    tail[72], tail[76] = 5, 0
-    assert style_justification(bytes(200) + bytes(tail)) == {
+    from blackbyrd3d.fileio.rhino_write import patched_style
+    style = r3.DimensionStyle()
+    style.Font = r3.Font(family)
+    blob = patched_style(base64.b64decode(style.Encode()["data"]),
+                         {"vertical": 5, "horizontal": 0})
+    assert style_justification(blob) == {
         "vertical": "bottom", "alignment": "left"}
