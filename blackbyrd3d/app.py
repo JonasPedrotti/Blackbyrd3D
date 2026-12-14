@@ -2134,11 +2134,11 @@ class MainWindow(QMainWindow):
                 or self._file_picker_open or not self.processor.busy):
             return
         self._file_picker_open = True
+        name = os.path.expanduser(req.default or "")
         try:
             path = self._pick_file(
-                save=req.save, title=req.title,
-                name=os.path.expanduser(req.default or ""),
-                filters=req.filters)
+                save=req.save, title=req.title, name=name,
+                directory=os.path.dirname(name), filters=req.filters)
         finally:
             self._file_picker_open = False
         if path:
@@ -2932,7 +2932,7 @@ class MainWindow(QMainWindow):
         if "thumbnail" not in kwargs:
             # the picture the welcome screen shows of it
             from .commands.file import _thumbnail
-            kwargs["thumbnail"] = _thumbnail(self.ctx)
+            kwargs["thumbnail"] = _thumbnail(self.ctx, kwargs.get("only_ids"))
         dlg = ProgressCard(self, f"Saving {os.path.basename(path)}",
                            title="Saving")
 

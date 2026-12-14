@@ -60,7 +60,7 @@ def test_saving_from_the_window_keeps_a_preview(window, tmp_path,
     from blackbyrd3d.commands import file as file_cmds
     from blackbyrd3d.core import geometry
     from blackbyrd3d.fileio.native import read_thumbnail
-    monkeypatch.setattr(file_cmds, "_thumbnail", lambda ctx: b"preview")
+    monkeypatch.setattr(file_cmds, "_thumbnail", lambda ctx, only_ids=None: b"preview")
     window.scene.add(geometry.make_box((0, 0, 0), 10, 10, 10))
     path = str(tmp_path / "saved.byrd")
     window._export_showing_progress(path)
