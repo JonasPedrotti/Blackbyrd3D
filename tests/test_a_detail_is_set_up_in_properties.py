@@ -55,7 +55,8 @@ def test_the_rows_show_what_the_picked_detail_has(sheet):
     w, lay = sheet
     _pick(w, lay.details[0])
     assert not _mode(w).isHidden()
-    assert _mode(w).currentText() == "Hidden"
+    assert _mode(w).currentText() == "Technical"
+    assert _box(w, "detail_hidden_lines").isChecked()
     assert _box(w, "detail_border").isChecked()
     assert _box(w, "detail_label").isChecked()
     _pick(w, lay.details[1])
@@ -68,6 +69,7 @@ def test_the_rows_go_away_for_several_details(sheet):
     _pick(w, *lay.details)
     assert _mode(w).isHidden()
     assert w.properties.detail_show_row.isHidden()
+    assert w.properties.detail_head_label.isHidden()
 
 
 def test_every_mode_detailmode_knows_is_offered(sheet):
@@ -101,6 +103,46 @@ def test_border_and_label_switch_in_one_undo_step_each(sheet):
     w.history.undo()
     det = w.scene.layouts[0].details[0]
     assert det.show_label is True and det.show_border is False
+
+
+def test_hidden_is_no_mode_but_a_switch_of_technical(sheet):
+    w, lay = sheet
+    det = lay.details[0]
+    assert (det.display_mode, det.show_hidden) == ("technical", True)
+    assert "Hidden" not in DETAIL_MODES
+    _pick(w, det)
+    box = _box(w, "detail_hidden_lines")
+    assert box.isEnabled()
+    box.click()
+    assert det.show_hidden is False and not det.dashes_hidden
+    w.history.undo()
+    det = w.scene.layouts[0].details[0]
+    assert det.show_hidden is True and det.dashes_hidden
+    _pick(w, det)
+    _mode(w).setCurrentText("Wireframe")
+    assert not _box(w, "detail_hidden_lines").isEnabled()
+    assert det.show_hidden and not det.dashes_hidden
+
+
+def test_a_saved_hidden_detail_opens_as_technical_with_hidden_lines():
+    from blackbyrd3d.core.layout import layouts_from_json, layouts_to_json
+    lay = Layout(name="Sheet1")
+    lay.details.append(DetailView(**FRAME))
+    data = layouts_to_json([lay])
+    data[0]["details"][0]["display_mode"] = "hidden"
+    del data[0]["details"][0]["show_hidden"]
+    det = layouts_from_json(data)[0].details[0]
+    assert (det.display_mode, det.show_hidden) == ("technical", True)
+
+
+def test_the_detail_rows_stand_in_three_sections(sheet):
+    w, lay = sheet
+    panel = w.properties
+    _pick(w, lay.details[0])
+    for head in (panel.detail_head_view, panel.detail_head_label,
+                 panel.detail_head_visibility):
+        assert not head.isHidden()
+    assert panel.measure_label.isHidden(), "the header has the frame size"
 
 
 def test_a_detail_offers_no_name_or_colour(sheet):

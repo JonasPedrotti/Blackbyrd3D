@@ -242,7 +242,7 @@ def _paint_detail_vector(painter, layout_view, detail, layout, k):
     # colour, as the sheet shows them (#91).
     paint_fills("hatches")
 
-    if detail.display_mode == "hidden":
+    if detail.display_mode == "technical" and detail.show_hidden:
         pen_h = QPen(QColor(110, 110, 120), PLOT_HIDDEN_MM * k)
         pen_h.setDashPattern([4.0, 2.5])
         draw_polys(data["hidden"], pen_h)

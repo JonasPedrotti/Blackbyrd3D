@@ -60,7 +60,7 @@ class DisplayPanel(QWidget):
         self.ao_box.toggled.connect(
             lambda on: self._write(lambda vp: vp.set_ambient_occlusion(on)))
 
-        form = QFormLayout()
+        self.form = form = QFormLayout()
         form.setContentsMargins(8, 8, 8, 4)
         form.addRow("Mode", self.mode_box)
 
@@ -86,6 +86,9 @@ class DisplayPanel(QWidget):
             return
         self._loading = True
         try:
+            # on a sheet each detail has a mode of its own, the pane's is
+            # out of sight
+            self.form.setRowVisible(self.mode_box, vp.space == "model")
             i = self.mode_box.findData(vp.display_mode)
             if i >= 0:
                 self.mode_box.setCurrentIndex(i)

@@ -508,6 +508,27 @@ class LayoutView:
             self.vp.scene.notify("layouts")
         return f"{label} view in the detail."
 
+    def set_detail_mode(self, mode: str) -> str:
+        """Draw `view_target` in another display mode, one undo step as in
+        Properties, and say what happened for the command line."""
+        det = self.view_target()
+        if det is None:
+            return "Double-click a detail, or pick one, to set its display."
+        if det.display_mode != mode:
+            self.vp.window_checkpoint("detail display")
+            det.display_mode = mode
+            self.vp.scene.notify("layouts")
+        return f"Detail display: {mode}."
+
+    def set_detail_hidden_lines(self, on: bool):
+        """Show the hidden edges of `view_target` dashed, or not: one undo
+        step."""
+        det = self.view_target()
+        if det is not None and det.show_hidden != on:
+            self.vp.window_checkpoint("detail hidden lines")
+            det.show_hidden = on
+            self.vp.scene.notify("layouts")
+
     def _zoom_detail_rect(self, det, x0: float, y0: float,
                           x1: float, y1: float) -> bool:
         """Aim and scale a detail so that piece of its paper fills the frame.
@@ -1014,7 +1035,8 @@ class LayoutView:
         selection = self.vp.selection
         picked = selection.is_selected
         by_obj = data.get("visible_by_obj", [])
-        key = (s, detail.display_mode, bool(selection.held),
+        key = (s, detail.display_mode, detail.dashes_hidden,
+               bool(selection.held),
                tuple(oid for oid, _n, _p in by_obj
                      if oid is not None and picked(oid)))
         kept = self._lines_cache.get(detail.id)
@@ -1027,7 +1049,7 @@ class LayoutView:
             return out
 
         hidden = np.zeros((0, 2, 3), np.float32)
-        if detail.display_mode == "hidden" and data["hidden"]:
+        if detail.dashes_hidden and data["hidden"]:
             hidden = hlr.dash_polylines(
                 [to_paper(poly) for poly in data["hidden"]], dash=1.6,
                 gap=1.0)

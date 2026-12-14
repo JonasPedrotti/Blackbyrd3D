@@ -13,7 +13,7 @@ from dataclasses import asdict
 
 import numpy as np
 import pytest
-from PySide6.QtWidgets import QCheckBox, QComboBox
+from PySide6.QtWidgets import QComboBox, QToolButton
 
 from blackbyrd3d.app import MainWindow
 from blackbyrd3d.core import geometry as g
@@ -172,8 +172,8 @@ def test_detailscale_leaves_a_locked_detail_at_its_scale(sheet):
 
 # ------------------------------------------------------------- Properties
 
-def _lock_box(panel) -> QCheckBox:
-    box = panel.findChild(QCheckBox, "detail_locked")
+def _lock_box(panel) -> QToolButton:
+    box = panel.findChild(QToolButton, "detail_locked")
     assert box is not None, "no lock on Properties for a detail"
     return box
 
@@ -191,9 +191,9 @@ def test_properties_offers_the_lock_for_one_detail(sheet):
     assert not box.isHidden()
     assert not box.isChecked()
     _pick(w, *lay.details)
-    assert box.isHidden()
+    assert panel.detail_scale_row.isHidden()
     _pick(w)
-    assert box.isHidden()
+    assert panel.detail_scale_row.isHidden()
 
 
 def test_ticking_the_lock_is_one_undo_step(sheet):

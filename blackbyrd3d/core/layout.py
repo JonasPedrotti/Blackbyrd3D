@@ -37,7 +37,7 @@ STANDARD_SCALES = [1, 2, 5, 10, 20, 50, 100, 200, 500]
 # name it has there. No ratio is on a list twice: 3" = 1'-0" is the 1:4
 # already on it.
 METRIC_SCALES = ("1:1", "1:2", "1:5", "1:10", "1:20", "1:50", "1:100",
-                 "1:200", "1:500", "1:1000")
+                 "1:200", "1:500", "1:1.000")
 IMPERIAL_SCALES = (
     "1:1", "1:2", "1:4", "1:8",
     '1" = 1\'-0"', '3/4" = 1\'-0"', '1/2" = 1\'-0"', '3/8" = 1\'-0"',
@@ -75,7 +75,8 @@ class DetailView:
     perspective: bool = False
     scale_denom: float = 10.0               # model units to the paper mm
     perspective_distance: float = 60.0      # camera distance when perspective
-    display_mode: str = "wireframe"         # wireframe|shaded|hidden|technical
+    display_mode: str = "wireframe"         # one of DETAIL_MODES, lowercased
+    show_hidden: bool = False               # Technical: hidden edges dashed
     locked: bool = False                    # its view and scale (#130)
     # Locked as an item by `lock`: drawn and snapped to, but never picked.
     # Every sheet item has one, and it has nothing to do with `locked`.
@@ -97,6 +98,17 @@ class DetailView:
     # and single objects, by id, as Rhino's HideInDetail leaves them out;
     # assigned anew, never edited in place, as undo keeps a copy
     hidden_objects: list = field(default_factory=list)
+
+    def __post_init__(self):
+        # Hidden was a mode before hidden lines were a switch of Technical
+        if self.display_mode == "hidden":
+            self.display_mode = "technical"
+            self.show_hidden = True
+
+    @property
+    def dashes_hidden(self) -> bool:
+        """Whether hidden edges are drawn, dashed: a switch of Technical."""
+        return self.display_mode == "technical" and self.show_hidden
 
     def left_out(self, scene) -> set:
         """The ids of the objects this detail does not draw or let you
@@ -806,7 +818,7 @@ DETAIL_VIEWS = ("Top", "Front", "Right", "Left", "Back", "Bottom",
 
 # How a detail can draw the model, as Properties and `detailmode` offer
 # it; a display_mode is the name lowercased.
-DETAIL_MODES = ("Technical", "Hidden", "Wireframe", "Shaded", "Plaster",
+DETAIL_MODES = ("Technical", "Wireframe", "Shaded", "Ghosted", "Plaster",
                 "PlasterColor")
 
 
@@ -1840,6 +1852,21 @@ def _drawn_on_paper(lay: Layout, dim) -> bool:
     return detail is None or detail.perspective
 
 
+def _number(text: str) -> float:
+    """A scale's number, read with or without points between thousands:
+    1.000 and 12.500 are a thousand and twelve and a half thousand."""
+    if re.fullmatch(r"\d{1,3}(\.\d{3})+", text):
+        text = text.replace(".", "")
+    return float(text)
+
+
+def _grouped(n: float) -> str:
+    """A scale's number as it is written, thousands parted by points."""
+    if n >= 1000:
+        return f"{round(n):,}".replace(",", ".")
+    return f"{n:g}"
+
+
 def _scale_ratio(text: str, units: str) -> float | None:
     """The ratio of real lengths a typed scale says: N of 1:N."""
     if "=" in text:
@@ -1853,10 +1880,10 @@ def _scale_ratio(text: str, units: str) -> float | None:
         try:
             if ":" in text:
                 a, _, b = text.partition(":")
-                a, b = float(a), float(b)
+                a, b = _number(a), _number(b)
                 ratio = b / a if a > 0 and b > 0 else None
             else:
-                ratio = float(text)
+                ratio = _number(text)
         except ValueError:
             return None
     if ratio is None or not 0 < ratio < math.inf:
@@ -1891,5 +1918,5 @@ def format_scale(denom: float, units: str) -> str:
         if math.isclose(_PRESET_RATIOS[name], ratio, rel_tol=1e-9):
             return name
     if ratio >= 1:
-        return f"1:{ratio:g}"
-    return f"{1 / ratio:g}:1"
+        return f"1:{_grouped(ratio)}"
+    return f"{_grouped(1 / ratio)}:1"

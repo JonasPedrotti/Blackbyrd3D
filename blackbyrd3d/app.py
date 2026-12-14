@@ -824,6 +824,8 @@ class MainWindow(QMainWindow):
             lay = next((l for l in self.scene.layouts if l.id == vp.space),
                        None)
             place = lay.name if lay else "Layout"
+            # each detail draws in its own mode, so the pane's says nothing
+            return f"{place} · Cut" if vp.is_cut() else place
         title = f"{place} · {vp.display_mode.capitalize()}"
         return f"{title} · Cut" if vp.is_cut() else title
 
@@ -869,7 +871,7 @@ class MainWindow(QMainWindow):
         # On a sheet the views turn a detail, the one you are in or the one
         # picked, so they tick its view, and with none to turn or one locked
         # there is nothing for them to do (#131).
-        current, turnable = vp._view_name, True
+        current, turnable, det = vp._view_name, True, None
         if vp.space != "model":
             from .core.layout import detail_view_name
             det = vp.layout_view.view_target()
@@ -885,9 +887,24 @@ class MainWindow(QMainWindow):
             toggle(label, current == name,
                    lambda n=name: vp.go_to_view(n)).setEnabled(turnable)
         menu.addSeparator()
-        for mode in vp.DISPLAY_MODES:
-            toggle(mode.capitalize(), vp.display_mode == mode,
-                   lambda m=mode: vp.set_display_mode(m))
+        if vp.space == "model":
+            for mode in vp.DISPLAY_MODES:
+                toggle(mode.capitalize(), vp.display_mode == mode,
+                       lambda m=mode: vp.set_display_mode(m))
+        else:
+            # the modes a detail draws in, set on the same detail the views
+            # turn
+            from .core.layout import DETAIL_MODES
+            for name in DETAIL_MODES:
+                mode = name.lower()
+                toggle(name, det is not None and det.display_mode == mode,
+                       lambda m=mode: vp.layout_view.set_detail_mode(m)
+                       ).setEnabled(det is not None)
+            hidden = det is not None and det.show_hidden
+            toggle("Hidden lines", hidden,
+                   lambda: vp.layout_view.set_detail_hidden_lines(not hidden)
+                   ).setEnabled(det is not None
+                                and det.display_mode == "technical")
         self._action(menu, "Display settings…", None,
                      lambda: self._show_display_settings(vp))
         self._clip_planes_menu(vp, menu)
