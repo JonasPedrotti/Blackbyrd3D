@@ -2274,7 +2274,8 @@ def rtf_font_family(rich: str) -> str:
 
 def _font_style(family: str, bold: bool, italic: bool) -> str:
     """The installed style of `family` nearest bold and italic, "" for the
-    family's own when it has none of them."""
+    family's own when it has none of them. A family not installed here
+    keeps the style asked for, so the text is still bold where it is."""
     from PySide6.QtGui import QFontDatabase
     from ..core.text import ensure_font_app
     # Without an application Qt aborts the process, which in a parallel
@@ -2283,6 +2284,8 @@ def _font_style(family: str, bold: bool, italic: bool) -> str:
     styles = QFontDatabase.styles(family)
     want = ("Bold Italic" if bold and italic else "Bold" if bold
             else "Italic" if italic else "Regular")
+    if not styles:
+        return "" if want == "Regular" else want
     for name in (want, want.replace("Italic", "Oblique"), "Regular",
                  "Normal", "Book"):
         if name in styles:
