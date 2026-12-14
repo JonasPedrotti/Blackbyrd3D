@@ -156,7 +156,14 @@ class ProgressCard(CardDialog):
             self.show()
             # Painted whole before the job goes on: the work that follows
             # may hold the thread, and a card shown but never painted in
-            # full kept its see-through margin black for good, as later
-            # updates repaint only the label and the bar.
-            QApplication.processEvents()
+            # full kept its see-through margin black. A repaint before the
+            # window is exposed paints nothing, so wait for that first.
+            handle = self.windowHandle()
+            until = time.monotonic() + 0.5
+            while handle is not None and not handle.isExposed() \
+                    and time.monotonic() < until:
+                QApplication.processEvents()
             self.repaint()
+        elif self.isVisible():
+            # the whole card each time, margin included, never only the bar
+            self.update()

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Opening card in the middle.** The card shown while a drawing opens
+  sits centred over the window and no longer has a black frame around it.
+
 ## 0.17.0
 
 - **Byrdie explains Structure.** A new tip points at the Structure tab,

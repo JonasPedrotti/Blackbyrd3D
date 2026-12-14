@@ -62,6 +62,8 @@ class CardDialog(QDialog):
                             | Qt.WindowType.FramelessWindowHint)
         self.setStyleSheet(STYLE)
         self._drag = None
+        self._moved = False
+        self._watching = False
 
         outer = QVBoxLayout(self)
         card = QFrame(self)
@@ -106,17 +108,38 @@ class CardDialog(QDialog):
             self._close.move(obj.width() - _CLOSE_INSET - _CLOSE_SIZE,
                              _CLOSE_INSET)
             self._close.raise_()
+        elif obj is self._host and self.isVisible() and ev.type() in (
+                QEvent.Type.Move, QEvent.Type.Resize,
+                QEvent.Type.WindowStateChange):
+            # a window still settling, maximized just after the card came
+            # up, left it off to one side
+            self.center_on_parent()
         return super().eventFilter(obj, ev)
+
+    @property
+    def _host(self):
+        parent = self.parentWidget()
+        # QWidget's own window(): a parent may hide it under an attribute
+        # of that name, as the Wyrm editor does
+        return QWidget.window(parent) if parent is not None else None
+
+    def center_on_parent(self):
+        """Over the middle of the main window, unless dragged away."""
+        host = self._host
+        if host is None or self._moved:
+            return
+        g = self.frameGeometry()
+        g.moveCenter(host.frameGeometry().center())
+        if g.topLeft() != self.pos():
+            self.move(g.topLeft())
 
     def showEvent(self, ev):
         super().showEvent(ev)
-        parent = self.parentWidget()
-        if parent is not None:
-            g = self.frameGeometry()
-            # QWidget's own window(): a parent may hide it under an
-            # attribute of that name, as the Wyrm editor does
-            g.moveCenter(QWidget.window(parent).frameGeometry().center())
-            self.move(g.topLeft())
+        host = self._host
+        if host is not None and not self._watching:
+            host.installEventFilter(self)
+            self._watching = True
+        self.center_on_parent()
 
     def mousePressEvent(self, ev):
         if ev.button() == Qt.MouseButton.LeftButton:
@@ -125,6 +148,7 @@ class CardDialog(QDialog):
 
     def mouseMoveEvent(self, ev):
         if self._drag is not None:
+            self._moved = True
             self.move(ev.globalPosition().toPoint() - self._drag)
         super().mouseMoveEvent(ev)
 
