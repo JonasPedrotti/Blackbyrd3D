@@ -1094,9 +1094,16 @@ class Scene:
                 tuple(boxes[:, 1].max(axis=0)))
 
     # -- snapshot (undo/redo) --
-    def snapshot(self) -> dict:
+    PAPER_KEYS = ("layouts", "sheet_groups")
+
+    def snapshot(self, part: str = "all") -> dict:
+        """The scene's state for undo. `part` "paper" is the sheets alone,
+        "model" everything but them, so each has its own history."""
         import copy
-        return {
+        if part == "paper":
+            return {"layouts": [lay.clone() for lay in self.layouts],
+                    "sheet_groups": copy.deepcopy(self.sheet_groups)}
+        snap = {
             "units": self.units,
             "objects": {k: v.clone() for k, v in self.objects.items()},
             "order": list(self._order),
@@ -1118,9 +1125,18 @@ class Scene:
             "trajectories": self.trajectories,
             "session": self.session,
         }
+        if part == "model":
+            for key in self.PAPER_KEYS:
+                del snap[key]
+        return snap
 
     def restore(self, snap: dict):
         import copy
+        if "objects" not in snap:
+            self.layouts = [lay.clone() for lay in snap["layouts"]]
+            self.sheet_groups = copy.deepcopy(snap["sheet_groups"])
+            self.notify()
+            return
         self.units = snap.get("units", self.units)
         self.objects = {k: v.clone() for k, v in snap["objects"].items()}
         # objects put back as they were, looks, names and all
@@ -1130,8 +1146,9 @@ class Scene:
         self._counters = dict(snap["counters"])
         self.layers.restore(snap["layers"])
         self.named_views = copy.deepcopy(snap.get("named_views", {}))
-        self.layouts = [lay.clone() for lay in snap.get("layouts", [])]
-        self.sheet_groups = copy.deepcopy(snap.get("sheet_groups", []))
+        if "layouts" in snap:
+            self.layouts = [lay.clone() for lay in snap["layouts"]]
+            self.sheet_groups = copy.deepcopy(snap.get("sheet_groups", []))
         self.block_defs = {k: dict(v) for k, v in
                            snap.get("block_defs", {}).items()}
         self.annot_styles = {k: dict(v) for k, v in

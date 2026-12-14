@@ -502,7 +502,7 @@ class LayoutView:
                     "Run detaillock to unlock it.")
         fields = detail_aimed_at(det, name, self.vp.scene.bbox())
         if fields:
-            self.vp.window_checkpoint("detail view")
+            self.vp.window_checkpoint("detail view", "paper")
             for key, value in fields.items():
                 setattr(det, key, value)
             self.vp.scene.notify("layouts")
@@ -515,7 +515,7 @@ class LayoutView:
         if det is None:
             return "Double-click a detail, or pick one, to set its display."
         if det.display_mode != mode:
-            self.vp.window_checkpoint("detail display")
+            self.vp.window_checkpoint("detail display", "paper")
             det.display_mode = mode
             self.vp.scene.notify("layouts")
         return f"Detail display: {mode}."
@@ -525,7 +525,7 @@ class LayoutView:
         step."""
         det = self.view_target()
         if det is not None and det.show_hidden != on:
-            self.vp.window_checkpoint("detail hidden lines")
+            self.vp.window_checkpoint("detail hidden lines", "paper")
             det.show_hidden = on
             self.vp.scene.notify("layouts")
 
@@ -1637,24 +1637,6 @@ class LayoutView:
         """Leave the detail you are inside, as Escape does."""
         self._come_out()
 
-    def step_into_detail(self, sx: float, sy: float):
-        """Enter the detail under the cursor, and say which one, or None.
-
-        A command waiting for a point never sees a double-click — the press
-        picks a point before the second click arrives — so while one is running
-        it is the single click landing on a detail that steps into it. Nothing
-        happens for the detail already entered: there the click is a point.
-        """
-        lay = self.layout
-        if lay is None:
-            return None
-        px, py = self.screen_to_paper(sx, sy)
-        detail = lay.detail_at(px, py)
-        if detail is None or detail.id == self.entered_detail:
-            return None
-        self._go_into(detail)
-        return detail
-
     def click_outside_exits(self, sx: float, sy: float) -> bool:
         """Returns True if the click exited an entered detail."""
         detail = self._entered()
@@ -1772,7 +1754,7 @@ class LayoutView:
         dx = px - self._drag_last[0]
         dy = py - self._drag_last[1]
         if self._drag_checkpoint is not None:
-            self.vp.window_checkpoint(self._drag_checkpoint)
+            self.vp.window_checkpoint(self._drag_checkpoint, "paper")
             self._drag_checkpoint = None
         from ..core.layout import move_sheet_item, nudge_detail_corners
         for kind, obj in picks:
@@ -1902,7 +1884,7 @@ class LayoutView:
         if lay is None or not self.selected:
             return False
         from ..core.layout import delete_annotation
-        self.vp.window_checkpoint("delete sheet items")
+        self.vp.window_checkpoint("delete sheet items", "paper")
         gone = False
         for kind, obj in self.selected:
             if kind == "detail":

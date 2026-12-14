@@ -1947,7 +1947,6 @@ class Viewport(QOpenGLWidget):
     viewChanged = Signal(str)               # named view set (top/perspective/…)
     cameraMoved = Signal()                  # the camera is somewhere new
     layoutSelectionChanged = Signal()       # sheet items picked or dropped
-    detailEntered = Signal(object)           # stepped into a detail mid-command
     textEditRequested = Signal(str)          # editable model text, by id
     paperTextEditRequested = Signal(str)     # editable paper note, by id
     _tessDone = Signal()                    # a background mesh finished
@@ -7425,9 +7424,9 @@ class Viewport(QOpenGLWidget):
 
     # -------------------------------------------------------------- picking
 
-    def window_checkpoint(self, label: str):
+    def window_checkpoint(self, label: str, scope: str | None = None):
         if self.history is not None:
-            self.history.checkpoint(label)
+            self.history.checkpoint(label, scope)
 
     def window_discard_checkpoint(self):
         if self.history is not None:
@@ -8657,17 +8656,9 @@ class Viewport(QOpenGLWidget):
                     self.gumball.cancel_drag()
                 self.update()
             if self.point_mode:
-                # On a sheet, a command that can draw in the model needs a way
-                # into a detail while it is running: without one its clicks
-                # land on the paper, which is how a rectangle meant for the
-                # model ends up drawn on the sheet.
-                if self.space != "model" and self.point_space != "paper":
-                    detail = self.layout_view.step_into_detail(pos.x(),
-                                                               pos.y())
-                    if detail is not None:
-                        self.detailEntered.emit(detail)
-                        self.update()
-                        return
+                # On a sheet a click is a point on the paper, over a detail
+                # too: only a detail you double-clicked into draws in the
+                # model.
                 # Ctrl stands an axis up from the CPlane rather than taking
                 # the point: this click says where, the height comes after.
                 if (ev.modifiers() & Qt.KeyboardModifier.ControlModifier

@@ -335,7 +335,7 @@ class ScriptEditor(QWidget):
         # This changes a script's file identity, not a model operation. The
         # identity must follow earlier geometry states through undo and redo.
         history = self.window.history
-        for _, snapshot in (*history._undo, *history._redo):
+        for snapshot in history.snapshots():
             self._rename_owner(snapshot.get("history_records", []), old_owner, owner)
         if self._preview is not None and self._running_editor is editor:
             self._rename_owner(self._preview["snapshot"]["history_records"], old_owner, owner)
@@ -508,7 +508,7 @@ class ScriptEditor(QWidget):
             self.status.setText("Document changed · Run again")
             return
         result = self._preview
-        self.window.history.checkpoint("Script: " + self._running_editor.script_title)
+        self.window.history.checkpoint("Script: " + self._running_editor.script_title, "all")
         self.window.scene.restore(result["snapshot"])
         for obj in self.window.scene.all():
             obj._scene = self.window.scene

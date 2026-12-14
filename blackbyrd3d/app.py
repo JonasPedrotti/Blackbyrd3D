@@ -27,7 +27,7 @@ from .commands.base import (
     CommandContext, CommandProcessor, EdgeReq, FileReq, OptionReq, PointReq,
     SelectReq, TextReq, parse_value, resolve, typed_point,
 )
-from .core.history import History
+from .core.history import History, ScopedHistory
 from .core.layout import sheet_label
 from .core.scene import Scene
 from .core.selection import SelectionManager
@@ -76,6 +76,9 @@ APP_TITLE = "Blackbyrd3D"
 # Tool strip categories that start hidden even in a settings file saved
 # before they existed; ticking one on is kept under toolbar.shown.
 _HIDDEN_UNTIL_SHOWN = frozenset({"cam"})
+# what a sheet has no use for: the model is made in model space
+_MODEL_ONLY_TOOLS = frozenset({"planes", "surfaces", "solids", "booleans",
+                               "cam"})
 
 
 
@@ -126,7 +129,7 @@ class MainWindow(QMainWindow):
         if default_units in UNITS:
             self.scene.units = default_units
         self.selection = SelectionManager(self.scene)
-        self.history = History(self.scene)
+        self.history = History(self.scene, scope_of=self._history_scope)
         QApplication.instance().applicationStateChanged.connect(
             self._on_application_state)
 
@@ -245,17 +248,17 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea,
                            self._prop_dock)
 
-        self.layers_panel = LayersPanel(self.scene, self.history,
+        self.layers_panel = LayersPanel(self.scene, ScopedHistory(self.history, "model"),
                                         selection=self.selection)
         # Layers and Sheets share the dock under Properties, a tab each in
         # its title (#38): the set is a list of its own, not the bottom strip.
-        self.sheets_panel = SheetsPanel(self.scene, self.history,
+        self.sheets_panel = SheetsPanel(self.scene, ScopedHistory(self.history, "paper"),
                                         make_sheet=self._new_sheet,
                                         delete_sheet=self.delete_layout)
         self.sheets_panel.openRequested.connect(self.switch_space)
         self.sheets_panel.printRequested.connect(self.print_sheets)
         self.structure_panel = StructurePanel(
-            self.scene, self.history, self.selection,
+            self.scene, ScopedHistory(self.history, "model"), self.selection,
             run_command=lambda name: self.run_command(name))
         self._lists = QStackedWidget()
         self._lists.addWidget(self.layers_panel)
@@ -407,6 +410,14 @@ class MainWindow(QMainWindow):
         parent = vp.parentWidget()
         return not vp.isHidden() and (parent is None
                                       or not parent.isHidden())
+
+    def _history_scope(self) -> str:
+        """Which undo history the active pane works in: a sheet has its own,
+        apart from the model's. Inside a detail both are being worked on."""
+        vp = self.active_viewport if hasattr(self, "_active_vp") else None
+        if vp is None or vp.space == "model":
+            return "model"
+        return "all" if vp.layout_view._entered() is not None else "paper"
 
     @property
     def active_viewport(self):
@@ -988,7 +999,7 @@ class MainWindow(QMainWindow):
         from .core import clipping
         return clipping.switch(
             self.scene, plane_id, view, on,
-            before=lambda: self.history.checkpoint("clipping plane views"))
+            before=lambda: self.history.checkpoint("clipping plane views", "all"))
 
     def _show_display_settings(self, vp):
         """Open one set of controls for the pane whose menu was used."""
@@ -1037,7 +1048,6 @@ class MainWindow(QMainWindow):
         vp.alignRequested.connect(
             lambda how, pane=vp: self._align_in(pane, how))
         vp.pointPicked.connect(self._on_point_picked)
-        vp.detailEntered.connect(self._on_detail_entered)
         vp.textEditRequested.connect(
             lambda obj_id, pane=vp: self._edit_model_text_in_viewport(
                 pane, obj_id))
@@ -2279,13 +2289,6 @@ class MainWindow(QMainWindow):
             self.ctx.last_point = point
             self.processor.provide(point)
 
-    def _on_detail_entered(self, detail):
-        """A click stepped into a detail instead of placing a point."""
-        self.ctx.echo("Now drawing inside the detail "
-                      f"({detail.scale_text(self.scene.units)})"
-                      " — pick again to place the point.")
-        self._update_status()
-
     def _on_mouse_world(self, point):
         # whichever pane the cursor is in, which is not the same as the one
         # last clicked in: the whole point of picking across panes is that
@@ -2701,7 +2704,7 @@ class MainWindow(QMainWindow):
     def _paste_in_model(self, items, progress=None, layer_for=None,
                         fresh=False):
         from .core import geometry as g
-        self.history.checkpoint("paste")
+        self.history.checkpoint("paste", "model")
         if layer_for is not None:
             had = len(self.scene.layers.all())
             items = [(name, shape, layer_for(self.scene.layers, where))
@@ -2737,7 +2740,7 @@ class MainWindow(QMainWindow):
                 fh.write(data)
             before = {o.id for o in self.scene.all()}
             notes = []
-            self.history.checkpoint("paste")
+            self.history.checkpoint("paste", "model")
             try:
                 fileio.import_file(self.scene, path, notes=notes)
             except Exception as exc:                       # noqa: BLE001
@@ -2831,8 +2834,10 @@ class MainWindow(QMainWindow):
     def _file_new(self):
         if not self._save_changes_first():
             return
-        self.history.checkpoint("new")
+        # a checkpoint still, so the session journal sees where New was
+        self.history.checkpoint("new", "all")
         self.scene.clear()
+        self.history.clear()
         memory.release()
         self.apply_view_settings()
         self.show_perspective_alone()
@@ -2844,8 +2849,10 @@ class MainWindow(QMainWindow):
     def start_new(self, units: str = "mm"):
         """Fresh document in the given units (no confirm) — used by the
         welcome screen."""
-        self.history.checkpoint("new")
+        # a checkpoint still, so the session journal sees where New was
+        self.history.checkpoint("new", "all")
         self.scene.clear()
+        self.history.clear()
         memory.release()
         self.apply_view_settings()
         self.show_perspective_alone()
@@ -2984,7 +2991,7 @@ class MainWindow(QMainWindow):
         cleared = False
         try:
             with self._views_held():
-                self.history.checkpoint("open")
+                self.history.checkpoint("open", "all")
                 notes = []
                 if _opens_as_new(path):
                     # A Rhino file opens as the document it is, as Rhino opens
@@ -3013,6 +3020,9 @@ class MainWindow(QMainWindow):
                 if not self.apply_view_settings():
                     self.viewport.zoom_extents()
                 self.mark_saved()
+                # undo never takes the opening back: the drawing before it
+                # is not something a slip of Ctrl+Z should bring back
+                self.history.clear()
                 if not example:
                     self.add_recent(path)
             memory.settle()
@@ -3346,9 +3356,10 @@ class MainWindow(QMainWindow):
         # import (and its history checkpoint) inside the one already running.
         self._importing_file = True
         try:
-            self.history.checkpoint("import")
             ext = os.path.splitext(path)[1].lower()
-            if paper_drop is not None and ext in {".dxf", ".svg"}:
+            on_paper = paper_drop is not None and ext in {".dxf", ".svg"}
+            self.history.checkpoint("import", "paper" if on_paper else "model")
+            if on_paper:
                 layout_id, px, py = paper_drop
                 layout = next((lay for lay in self.scene.layouts
                                if lay.id == layout_id), None)
@@ -3931,7 +3942,7 @@ class MainWindow(QMainWindow):
         new_name = new_name.strip()
         if not new_name or new_name == lay.name:
             return False
-        self.history.checkpoint("rename layout")
+        self.history.checkpoint("rename layout", "paper")
         lay.name = new_name
         self.scene.notify("layouts")
         self.command_line.echo(f"Renamed layout to '{new_name}'.")
@@ -3946,7 +3957,7 @@ class MainWindow(QMainWindow):
         """
         from .core import clipping
         from .core.layout import unique_layout_name
-        self.history.checkpoint("duplicate layout")
+        self.history.checkpoint("duplicate layout", "paper")
         dup = lay.duplicate(
             unique_layout_name(self.scene.layouts, f"{lay.name} copy"))
         clipping.carry_views(self.scene, lay.copied_details(dup))
@@ -3979,7 +3990,7 @@ class MainWindow(QMainWindow):
         """
         if not lay.is_empty() and not self._confirm_layout_delete(lay):
             return False
-        self.history.checkpoint("delete layout")
+        self.history.checkpoint("delete layout", "paper")
         self.scene.layouts.remove(lay)
         # the refresh drops the tab, and moves anything still looking at the
         # sheet down to the tab below it
@@ -4045,6 +4056,10 @@ class MainWindow(QMainWindow):
         self._set_active_viewport(self._pane_for_space(space_id))
         self._refresh_space_tabs()
         self.sheets_panel.set_open(space_id)
+        self._tool_strip.set_space_hidden(
+            [] if space_id == "model" else
+            [i for i, (key, _) in enumerate(self._tool_categories)
+             if key in _MODEL_ONLY_TOOLS])
         if space_id == "model":
             self.command_line.echo("Model space.")
         else:

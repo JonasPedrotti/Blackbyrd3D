@@ -2727,7 +2727,8 @@ class PropertiesPanel(QWidget):
                             before=self._clip_checkpoint)
 
     def _clip_checkpoint(self):
-        self.history.checkpoint("clipping plane views")
+        # the planes are the model's, the detail they cut the sheet's
+        self.history.checkpoint("clipping plane views", "all")
 
     def refresh_clip_views(self):
         """List the selected clipping plane's views again: a pane's view

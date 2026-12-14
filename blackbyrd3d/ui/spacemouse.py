@@ -668,7 +668,7 @@ class SpaceMouseNavigator(QObject):
             pivot = getattr(sel, "gumball_pivot", None)
             if pivot is not None and pivot[0] == frozenset(sel.ids):
                 middle = np.asarray(pivot[1], float)
-            self.window.history.checkpoint("spacemouse move")
+            self.window.history.checkpoint("spacemouse move", "model")
             carry = self._carry = {
                 "originals": {o.id: o.shape for o in objs},
                 "pivot": middle, "matrix": np.eye(4)}

@@ -827,7 +827,7 @@ def set_units(ctx, choice: str, rescale: bool):
     # Before anything changes, so that one undo puts the units back with the
     # model and the sheets. Taken after the units had changed, undo left the
     # new units on the old model; and without a rescale there was none.
-    ctx.history.checkpoint("units")
+    ctx.history.checkpoint("units", "all")
     # What is lettered keeps its sizes, in the built-in styles it was
     # lettered in; a drawing with nothing lettered takes the new units' set.
     from ..core.layout import lettered_in_builtin_styles, style_set

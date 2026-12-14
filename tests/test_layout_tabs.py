@@ -89,7 +89,7 @@ def test_renaming_shows_on_the_tab(win):
 def test_renaming_is_undoable(win):
     lay = _add_layout(win, "Layout 1")
     win.rename_layout(lay, "Site plan")
-    win.history.undo()
+    win.history.undo("paper")
     assert [x.name for x in win.scene.layouts] == ["Layout 1"]
 
 
@@ -118,7 +118,7 @@ def test_deleting_the_only_sheet_falls_back_to_the_model(win):
 def test_deleting_is_undoable(win):
     lay = _add_layout(win, "Layout 1")
     win.delete_layout(lay)
-    win.history.undo()
+    win.history.undo("paper")
     assert [x.name for x in win.scene.layouts] == ["Layout 1"]
 
 
@@ -297,5 +297,5 @@ def test_a_refused_delete_leaves_the_undo_stack_alone(win, monkeypatch):
     lay.revisions.append(["A", "2026-08-11", "issued"])
     monkeypatch.setattr(win, "_confirm_layout_delete", lambda x: False)
     win.delete_layout(lay)
-    win.history.undo()
+    win.history.undo("paper")
     assert [x.name for x in win.scene.layouts] == ["Layout 1"]

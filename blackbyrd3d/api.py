@@ -283,7 +283,7 @@ class SerpApi:
                      degree: int = 3, closed: bool = False,
                      name: str | None = None) -> dict:
         pts = [tuple(float(c) for c in p) for p in points]
-        self.history.checkpoint("create_curve")
+        self.history.checkpoint("create_curve", "model")
         try:
             if kind == "interp":
                 shape = g.make_interp_curve(pts, closed=closed)
@@ -309,7 +309,7 @@ class SerpApi:
         params = params or {}
         objs = self._objs(curves)
         shapes = [o.shape for o in objs]
-        self.history.checkpoint(f"create_surface:{operation}")
+        self.history.checkpoint(f"create_surface:{operation}", "model")
         try:
             if operation == "extrude":
                 direction = tuple(params.get("direction", (0, 0, 1)))
@@ -351,7 +351,7 @@ class SerpApi:
         if any(o.kind == "curve" for o in t_objs + tool_objs):
             raise ApiError("curves boolean only with closed planar curves "
                            "and flat surfaces on one plane")
-        self.history.checkpoint(f"boolean:{operation}")
+        self.history.checkpoint(f"boolean:{operation}", "model")
         try:
             ops = {"union": g.boolean_union,
                    "difference": g.boolean_difference,
@@ -391,7 +391,7 @@ class SerpApi:
                "intersection": g.boolean_intersection}
         if operation not in ops:
             raise ApiError("operation must be union|difference|intersection")
-        self.history.checkpoint(f"boolean:{operation}")
+        self.history.checkpoint(f"boolean:{operation}", "model")
         try:
             if operation == "difference":
                 keep = t_objs[0]
@@ -427,7 +427,7 @@ class SerpApi:
                   params: dict | None = None) -> dict:
         params = params or {}
         objs = self._objs(targets)
-        self.history.checkpoint(f"transform:{operation}")
+        self.history.checkpoint(f"transform:{operation}", "model")
         made = []
         try:
             for o in objs:
@@ -520,31 +520,31 @@ class SerpApi:
             return {"layers": self.scene_info()["layers"]}
         if action == "create":
             under = self._layer(parent) if parent else None
-            self.history.checkpoint("create layer")
+            self.history.checkpoint("create layer", "model")
             layer = mgr.create(name, tuple(color) if color else None,
                                parent=under.id if under else None)
             self.scene.notify()
             return {"created": mgr.full_path(layer.id)}
         layer = self._layer(name)
         if action == "rename":
-            self.history.checkpoint("rename layer")
+            self.history.checkpoint("rename layer", "model")
             mgr.rename(layer.id, new_name)
         elif action == "visible":
-            self.history.checkpoint("layer visibility")
+            self.history.checkpoint("layer visibility", "model")
             mgr.set_visible(layer.id, bool(visible))
         elif action == "current":
             mgr.current_id = layer.id
         elif action == "color":
-            self.history.checkpoint("layer colour")
+            self.history.checkpoint("layer colour", "model")
             mgr.set_color(layer.id, tuple(color))
         elif action == "assign":
-            self.history.checkpoint("assign layer")
+            self.history.checkpoint("assign layer", "model")
             for ref in objects or []:
                 self.scene.update(self._obj(ref).id, layer_id=layer.id)
         elif action == "style":
             self._style_layer(layer.id, style or {})
         elif action == "delete":
-            self.history.checkpoint("delete layer")
+            self.history.checkpoint("delete layer", "model")
             for o in self.scene.all():
                 if o.layer_id == layer.id:
                     self.scene.update(o.id, layer_id="default")
@@ -594,7 +594,7 @@ class SerpApi:
                 raise ApiError("cut_line_width is millimetres on the paper, "
                                "0 for no line") from None
         mgr = self.scene.layers
-        self.history.checkpoint("layer style")
+        self.history.checkpoint("layer style", "model")
         # print width first: a screen width that follows it is worked
         # out from it
         for key in _LAYER_STYLE:
@@ -617,7 +617,7 @@ class SerpApi:
         path = os.path.abspath(os.path.expanduser(path))
         if not os.path.exists(path):
             raise ApiError(f"File not found: {path}")
-        self.history.checkpoint("import")
+        self.history.checkpoint("import", "model")
         notes = []
         try:
             n = fileio.import_file(self.scene, path, notes=notes)
