@@ -302,6 +302,52 @@ def cmd_detailmode(ctx):
              "(technical = hidden lines removed, hidden = dashed).")
 
 
+def detail_moved_onto(detail, model_pt, paper_pt) -> list:
+    """The target that shows `model_pt` at `paper_pt` on the sheet, the
+    detail's scale and direction as they are."""
+    from ..core.layout import detail_basis, detail_project
+    _d, right, up = detail_basis(detail)
+    px, py = detail_project(detail, model_pt)
+    shift = (right * (paper_pt[0] - px) + up * (paper_pt[1] - py)) \
+        * detail.scale_denom
+    return [float(c) for c in np.asarray(detail.target, float) - shift]
+
+
+@command("detailmove")
+def cmd_detailmove(ctx):
+    """Inside a detail, move what it shows: pick a point in the model, then
+    where it goes on the sheet, a corner or the middle of the detail's frame
+    say. The frame stays where it is."""
+    from ..core.layout import detail_project
+    lv = getattr(ctx.viewport, "layout_view", None)
+    detail = lv._entered() if lv is not None else None
+    if detail is None:
+        ctx.echo("This works inside a detail: double-click one on a sheet "
+                 "to go inside it first.")
+        return
+    if detail.locked:
+        ctx.echo("The detail is locked, so its view stays. "
+                 "Run detaillock to unlock it.")
+        return
+    if detail.perspective:
+        ctx.echo("A perspective detail has no point that stays put; "
+                 "set a parallel view first.")
+        return
+    base = yield PointReq("Point in the model to move")
+    if base is None:
+        return
+    # where the base shows now, on paper, so the band starts from it
+    bx, by = detail_project(detail, base)
+    ctx.paper_points = True
+    to = yield PointReq("Where on the sheet it goes",
+                        rubber_from=(bx, by, 0.0))
+    if to is None:
+        return
+    detail.target = detail_moved_onto(detail, base, to)
+    ctx.scene.notify("layouts")
+    ctx.echo("Detail moved.")
+
+
 @command("detaillock")
 def cmd_detaillock(ctx):
     """Lock or unlock a detail's view and scale; its frame still moves."""
