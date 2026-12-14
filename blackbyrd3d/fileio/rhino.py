@@ -2212,16 +2212,13 @@ _RHINO_VERTICAL = ("top", "middle", None, "middle", "middle", "bottom",
                    "bottom")
 # ON::TextHorizontalAlignment: Left, Center, Right and Auto
 _RHINO_HORIZONTAL = ("left", "center", "right", "left")
-# where openNURBS writes them in a Rhino 7 style: after a 0x02 0x0B, 166
-# bytes from its end, the vertical 72 bytes on and the horizontal 4 more.
-# Petersbergkirche's title block bears it out: Februar 2026 hangs from its
-# origin (0, Top), its label stands on its own (5, Bottom) and the Comune's
-# name ends at the paper's right (2, Right).
-_JUSTIFIED_AT = 166
-# Rhino 8 marks it 0x02 0x0F, the tail laid out the same: Moroderhof's
-# labels stand on their origin (5, Bottom) as in Rhino.
-_JUSTIFIED_MARKS = (b"\x02\x0b", b"\x02\x0f")
-_VERTICAL_AT, _HORIZONTAL_AT = 72, 76
+# openNURBS writes them near the end of the style's own chunk, where the
+# writer patches them (rhino_write._FROM_END). Petersbergkirche's title
+# block bears it out: Februar 2026 hangs from its origin (0, Top), its
+# label stands on its own (5, Bottom) and the Comune's name ends at the
+# paper's right (2, Right); Moroderhof's Rhino 8 labels stand on their
+# origin (5, Bottom). The bytes before them belong to the font's PANOSE
+# and differ from font to font, so they cannot mark the place.
 
 
 def style_dim_scale(blob: bytes, style) -> float:
@@ -2241,10 +2238,15 @@ def style_justification(blob: bytes) -> dict:
     """{"vertical", "alignment"} of text in an encoded dimension style,
     empty when they cannot be read: rhino3dm does not offer them, and
     anything but the layout seen is not trusted."""
-    at = len(blob) - _JUSTIFIED_AT
-    if at < 0 or blob[at:at + 2] not in _JUSTIFIED_MARKS:
+    from .rhino_write import _FROM_END, _nested_spans, _style_body
+    try:
+        start, end = _style_body(blob)
+        _nested_spans(blob, start, end)
+        vertical, horizontal = (
+            struct.unpack_from("<I", blob, end - _FROM_END[name])[0]
+            for name in ("vertical", "horizontal"))
+    except (ValueError, struct.error):
         return {}
-    vertical, horizontal = blob[at + _VERTICAL_AT], blob[at + _HORIZONTAL_AT]
     if vertical >= len(_RHINO_VERTICAL) \
             or horizontal >= len(_RHINO_HORIZONTAL):
         return {}

@@ -102,7 +102,7 @@ def test_live_path_commands_offer_one_picker_at_the_path_step(
     messages = []
     window.ctx.add_echo_listener(messages.append)
 
-    def cancel_picker(*, save, title, name="", filters=""):
+    def cancel_picker(*, save, title, name="", filters="", directory=""):
         calls.append({"save": save, "title": title, "name": name,
                       "filters": filters})
         return ""
