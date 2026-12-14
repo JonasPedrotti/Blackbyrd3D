@@ -32,8 +32,12 @@ REQUIRES = "0.9.0"
 _CHUNK = 8 * 1024 * 1024
 
 
+# Every display mesh of a file, objects' and blocks', in one member.
+MESH_PACK = "meshes.npz"
+
+
 def _member_label(name: str) -> str:
-    if name.startswith("meshes/"):
+    if name == MESH_PACK:
         return "Writing display meshes…"
     if name.startswith("blobs/"):
         return "Writing point clouds…"
@@ -101,8 +105,8 @@ def _write_container(doc: dict, path: str, thumbnail: bytes | None,
     # Stored, not deflated: float32 coordinates barely compress and a
     # million-point scan would spend seconds finding that out.
     for name, data in (blobs or {}).items():
-        if name.startswith("meshes/"):
-            members.append((name, data, zipfile.ZIP_DEFLATED, 1))
+        if name == MESH_PACK:
+            members.append((name, data, zipfile.ZIP_DEFLATED, 6))
         else:
             members.append((name, data, zipfile.ZIP_STORED, None))
     total = max(1, sum(len(m[1]) for m in members))
@@ -172,6 +176,7 @@ def _save_scene(scene, path, thumbnail, progress, display_meshes=True):
     trajectories = list(getattr(scene, "trajectories", None) or [])
     session = getattr(scene, "session", None) or None
     blobs = {}
+    packed = []
     # In their own list below, so a reader older than version 3 opens the
     # rest of the drawing with the scan simply absent.
     drawn = [o for o in scene.all() if o.kind not in ("pointcloud", "picture")]
@@ -188,9 +193,8 @@ def _save_scene(scene, path, thumbnail, progress, display_meshes=True):
         if (keep_meshes and obj.kind != "mesh" and obj.mesh_ready
                 and not obj.mesh.is_cloud
                 and "instance" not in objects[-1]):
-            name = f"meshes/{n}.npz"
-            blobs[name] = tessellate.mesh_to_bytes(obj.mesh)
-            objects[-1]["display"] = name
+            objects[-1]["display"] = len(packed)
+            packed.append(obj.mesh)
     doc = {
         "format": "blackbyrd3d",
         "version": PLAIN_VERSION,
@@ -204,7 +208,7 @@ def _save_scene(scene, path, thumbnail, progress, display_meshes=True):
                  linetype=obj.linetype, draw_order=obj.draw_order,
                  annotation=obj.annotation, user_text=obj.user_text)
             for obj in scene.all() if obj.kind == "picture"], blobs),
-        "block_defs": _block_defs_to_json(scene, blobs, keep_meshes),
+        "block_defs": _block_defs_to_json(scene, packed, keep_meshes),
         "layouts": layouts_to_json(scene.layouts),
         "sheet_groups": sheet_groups_to_json(scene.sheet_groups),
         "annot_styles": {k: dict(v) for k, v in scene.annot_styles.items()},
@@ -245,6 +249,8 @@ def _save_scene(scene, path, thumbnail, progress, display_meshes=True):
         "objects": objects,
         "display_meshes": tessellate.mesh_cache_key(),
     }
+    if packed:
+        blobs[MESH_PACK] = tessellate.pack_meshes(packed)
     if clouds or trajectories or session:
         doc["version"] = 3
         doc["requires"] = REQUIRES
@@ -353,7 +359,7 @@ def _save_scene(scene, path, thumbnail, progress, display_meshes=True):
     _write_container(doc, path, thumbnail, blobs, progress.part(0.4, 1.0))
 
 
-def _block_defs_to_json(scene, blobs: dict, keep_meshes: bool) -> dict:
+def _block_defs_to_json(scene, packed: list, keep_meshes: bool) -> dict:
     """The block definitions, each with the meshes its instances are moved
     from, so opening the file meshes none of them again."""
     out = {}
@@ -370,9 +376,8 @@ def _block_defs_to_json(scene, blobs: dict, keep_meshes: bool) -> dict:
         for i, shape in enumerate(bd["shapes"]):
             mesh = scene.block_meshes.get(shape) if keep_meshes else None
             if mesh is not None:
-                name = f"blocks/{bid}/{i}.npz"
-                blobs[name] = tessellate.mesh_to_bytes(mesh)
-                meshes[str(i)] = name
+                meshes[str(i)] = len(packed)
+                packed.append(mesh)
         if meshes:
             entry["meshes"] = meshes
         out[bid] = entry
@@ -856,6 +861,7 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None):
                      draw_order=plane.get("draw_order", 0))
     meshes_fit = (blobs is not None
                   and tessellate.mesh_cache_fits(doc.get("display_meshes")))
+    stored_mesh = _stored_meshes(blobs) if meshes_fit else None
     for bid, bd in doc.get("block_defs", {}).items():
         shapes = [geometry.shape_from_bytes(base64.b64decode(s))
                   for s in bd["shapes"]]
@@ -865,14 +871,10 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None):
         if bd.get("colors"):
             scene.block_defs[bid]["colors"] = [
                 tuple(c) if c else None for c in bd["colors"]]
-        for i, name in (bd.get("meshes") or {}).items():
-            if meshes_fit and 0 <= int(i) < len(shapes):
-                try:
-                    scene.block_meshes.put(
-                        shapes[int(i)],
-                        tessellate.mesh_from_bytes(blobs.read(name)))
-                except Exception:                          # noqa: BLE001
-                    pass                # meshed afresh when first drawn
+        for i, ref in (bd.get("meshes") or {}).items():
+            mesh = stored_mesh(ref) if stored_mesh else None
+            if mesh is not None and 0 <= int(i) < len(shapes):
+                scene.block_meshes.put(shapes[int(i)], mesh)
     from ..core.layout import (layouts_from_json, lettered_by_font_size,
                                lettered_in_builtin_styles,
                                sheet_groups_from_json)
@@ -913,12 +915,8 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None):
         obj = scene.add(shape, name=od["name"],
                         layer_id=id_map.get(od["layer"], "default"),
                         obj_id=od.get("id"))
-        if meshes_fit and od.get("display"):
-            try:
-                obj._mesh = tessellate.mesh_from_bytes(
-                    blobs.read(od["display"]))
-            except Exception:                              # noqa: BLE001
-                pass                    # meshed afresh, as it always was
+        if stored_mesh and od.get("display") is not None:
+            obj._mesh = stored_mesh(od["display"])
         box = od.get("bbox")
         if box and len(box) == 6 and obj.shape_ready:
             obj._bounds = (obj.shape, (tuple(box[:3]), tuple(box[3:])))
@@ -1014,6 +1012,26 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None):
     scene.trajectories = list(doc.get("trajectories", []))
     scene.session = doc.get("session") or None
     _drop_unsaved_default(scene, doc, id_map)
+
+
+def _stored_meshes(blobs):
+    """A reader of the file's display meshes by what an object names: an
+    index into the one pack, or, from a file before it, a member of its
+    own. A mesh that cannot be read is None, and meshed afresh."""
+    try:
+        pack = (tessellate.unpack_meshes(blobs.read(MESH_PACK))
+                if MESH_PACK in blobs.namelist() else None)
+    except Exception:                                      # noqa: BLE001
+        pack = None
+
+    def stored(ref):
+        try:
+            if isinstance(ref, int):
+                return pack[ref] if pack is not None else None
+            return tessellate.mesh_from_bytes(blobs.read(ref))
+        except Exception:                                  # noqa: BLE001
+            return None
+    return stored
 
 
 def _placed_instance(scene, od: dict):

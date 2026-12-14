@@ -105,14 +105,67 @@ def test_an_unreadable_mesh_is_made_afresh(tmp_path):
     path = _saved(tmp_path)
 
     def spoil(members):
-        for name in members:
-            if name.startswith("meshes/"):
-                members[name] = b"not a mesh"
+        members[native.MESH_PACK] = b"not a mesh"
     _rewritten(path, change_member=spoil)
     scene = _opened(path)
     assert not any(obj.mesh_ready for obj in scene.all())
     assert all(obj.mesh.has_faces or len(obj.mesh.local_edges)
                for obj in scene.all())
+
+
+def test_every_mesh_goes_into_one_member(tmp_path):
+    """Sixteen thousand npz members were a third of a floor plan's file
+    and three seconds of opening it."""
+    with zipfile.ZipFile(_saved(tmp_path)) as z:
+        names = z.namelist()
+    assert native.MESH_PACK in names
+    assert not [n for n in names if n.startswith(("meshes/", "blocks/"))]
+
+
+def test_a_file_with_a_member_per_mesh_still_opens_with_them(tmp_path):
+    """What 0.17.0 wrote: every mesh an npz of its own, named by the
+    object."""
+    path = _saved(tmp_path)
+
+    def unpack(members):
+        meshes = tessellate.unpack_meshes(members.pop(native.MESH_PACK))
+        for n, mesh in enumerate(meshes):
+            members[f"meshes/{n}.npz"] = tessellate.mesh_to_bytes(mesh)
+
+    def name(doc):
+        for od in doc["objects"]:
+            od["display"] = f"meshes/{od['display']}.npz"
+        doc["display_meshes"] = "0.17.0/" + tessellate.mesh_cache_key()
+    _rewritten(path, change_doc=name, change_member=unpack)
+    scene = _opened(path)
+    for obj in scene.all():
+        assert obj.mesh_ready
+        fresh = tessellate.tessellate(obj.shape)
+        for field in tessellate._STORED:
+            assert np.array_equal(getattr(obj.mesh, field),
+                                  getattr(fresh, field))
+
+
+def test_a_packed_mesh_comes_back_whole():
+    """Shapes, kinds of number, an origin far out, a box and curvature:
+    what one mesh carried, each of many in a pack carries."""
+    ball = tessellate.tessellate(g.make_sphere((0, 0, 0), 5))
+    line = tessellate.tessellate(g.make_line((0, 0, 0), (10, 0, 0)))
+    far = tessellate.tessellate(g.make_box((4e6, 5e6, 0), 1, 1, 1))
+    meshes = [ball, line, far, tessellate.DisplayMesh()]
+    back = tessellate.unpack_meshes(tessellate.pack_meshes(meshes))
+    assert len(back) == len(meshes)
+    for got, want in zip(back, meshes):
+        for name in (*tessellate._STORED, "curvature"):
+            a, b = getattr(got, name), getattr(want, name)
+            assert a.dtype == b.dtype and np.array_equal(
+                a.reshape(-1), b.reshape(-1)), name
+        assert got.far == want.far
+        assert got.has_curvature == want.has_curvature
+        assert np.allclose(got.origin, want.origin)
+        assert (got.bounds() is None) == (want.bounds() is None)
+        if want.bounds() is not None:
+            assert np.allclose(got.bounds(), want.bounds())
 
 
 def test_without_qt_no_meshes_are_kept(tmp_path, monkeypatch):

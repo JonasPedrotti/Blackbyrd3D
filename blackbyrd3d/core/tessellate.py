@@ -343,6 +343,78 @@ def mesh_to_bytes(mesh: DisplayMesh) -> bytes:
     return npz_bytes(mesh_to_arrays(mesh))
 
 
+# What each stored array is made of past its first axis, so many meshes
+# go into one array per name, end to end.
+_PACKED = {"local": ("<f4", (3,)), "normals": ("<f4", (3,)),
+           "triangles": ("<u4", (3,)), "local_edges": ("<f4", (2, 3)),
+           "local_isos": ("<f4", (2, 3)), "edge_of_segment": ("<i4", ()),
+           "face_of_triangle": ("<i4", ()), "local_points": ("<f4", (3,)),
+           "curvature": ("<f4", ())}
+
+
+def pack_meshes(meshes: list) -> bytes:
+    """Many meshes as one npz: each array end to end, with how long every
+    mesh's part is. Sixteen thousand npz of their own were a third of a
+    floor plan's file and three seconds of opening it."""
+    n = len(meshes)
+    lengths = np.zeros((n, len(_PACKED)), np.int64)
+    parts = {name: [] for name in _PACKED}
+    origin = np.zeros((n, 3), np.float64)
+    far = np.zeros(n, bool)
+    bounds = np.zeros((n, 2, 3), np.float64)
+    has_bounds = np.zeros(n, bool)
+    has_curvature = np.zeros(n, bool)
+    for i, mesh in enumerate(meshes):
+        for j, (name, (dtype, tail)) in enumerate(_PACKED.items()):
+            if name == "curvature" and not mesh.has_curvature:
+                arr = np.zeros(0, dtype)      # zeros, made again on reading
+            else:
+                arr = np.asarray(getattr(mesh, name), dtype).reshape(-1, *tail)
+            parts[name].append(arr)
+            lengths[i, j] = len(arr)
+        origin[i] = mesh.origin
+        far[i] = mesh.far
+        box = mesh.bounds()
+        if box is not None:
+            bounds[i] = box
+            has_bounds[i] = True
+        has_curvature[i] = mesh.has_curvature
+    arrays = {name: (np.concatenate(parts[name]) if parts[name]
+                     else np.zeros((0, *tail), dtype))
+              for name, (dtype, tail) in _PACKED.items()}
+    arrays.update(lengths=lengths, origin=origin, far=far, bounds=bounds,
+                  has_bounds=has_bounds, has_curvature=has_curvature)
+    return npz_bytes(arrays)
+
+
+def unpack_meshes(data: bytes) -> list:
+    """The meshes `pack_meshes` put together, each array a view of one
+    buffer read once."""
+    arrays = npz_arrays(data)
+    if arrays is None:
+        import io
+        with np.load(io.BytesIO(data), allow_pickle=False) as stored:
+            arrays = {name: stored[name] for name in stored.files}
+    lengths = arrays["lengths"]
+    ends = np.cumsum(lengths, axis=0)
+    starts = ends - lengths
+    names = list(_PACKED)
+    meshes = []
+    for i in range(len(lengths)):
+        own = {name: arrays[name][starts[i, j]:ends[i, j]]
+               for j, name in enumerate(names)}
+        if not arrays["has_curvature"][i]:
+            own["curvature"] = np.zeros(len(own["local"]), np.float32)
+        mesh = DisplayMesh(origin=arrays["origin"][i],
+                           has_curvature=bool(arrays["has_curvature"][i]),
+                           _far=bool(arrays["far"][i]), **own)
+        if arrays["has_bounds"][i]:
+            lo, hi = arrays["bounds"][i]
+            mesh._bounds = (lo, hi)
+        meshes.append(mesh)
+    return meshes
+
+
 def npz_bytes(arrays: dict) -> bytes:
     """What `np.savez` writes for `arrays`, an uncompressed zip of .npy
     files, put together directly: through zipfile and numpy's header code
