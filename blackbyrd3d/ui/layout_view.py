@@ -1637,24 +1637,6 @@ class LayoutView:
         """Leave the detail you are inside, as Escape does."""
         self._come_out()
 
-    def step_into_detail(self, sx: float, sy: float):
-        """Enter the detail under the cursor, and say which one, or None.
-
-        A command waiting for a point never sees a double-click — the press
-        picks a point before the second click arrives — so while one is running
-        it is the single click landing on a detail that steps into it. Nothing
-        happens for the detail already entered: there the click is a point.
-        """
-        lay = self.layout
-        if lay is None:
-            return None
-        px, py = self.screen_to_paper(sx, sy)
-        detail = lay.detail_at(px, py)
-        if detail is None or detail.id == self.entered_detail:
-            return None
-        self._go_into(detail)
-        return detail
-
     def click_outside_exits(self, sx: float, sy: float) -> bool:
         """Returns True if the click exited an entered detail."""
         detail = self._entered()

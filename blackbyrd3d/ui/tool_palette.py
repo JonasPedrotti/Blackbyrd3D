@@ -52,6 +52,9 @@ class ToolPalette(QWidget):
         # between groups, never inside one that fits
         self._groups: list[tuple[QFrame | None, list[QToolButton]]] = []
         self._hidden: set[int] = set(hidden)
+        # groups the current space has no use for, apart from the user's
+        # own choice and never saved: a sheet has no solids to make
+        self._space_hidden: set[int] = set()
         for index, group in enumerate(groups):
             rule = None
             if index:
@@ -107,6 +110,16 @@ class ToolPalette(QWidget):
     def group_hidden(self, index: int) -> bool:
         return index in self._hidden
 
+    def _off(self, index: int) -> bool:
+        return index in self._hidden or index in self._space_hidden
+
+    def _show_groups(self) -> None:
+        for index, (_rule, members) in enumerate(self._groups):
+            for button in members:
+                button.setVisible(not self._off(index))
+        self.reflow()
+        self.updateGeometry()
+
     def set_group_hidden(self, index: int, hidden: bool) -> None:
         """Take a whole group off the strip, or put it back where it was."""
         if hidden == (index in self._hidden):
@@ -115,10 +128,14 @@ class ToolPalette(QWidget):
             self._hidden.add(index)
         else:
             self._hidden.discard(index)
-        for button in self._groups[index][1]:
-            button.setVisible(not hidden)
-        self.reflow()
-        self.updateGeometry()
+        self._show_groups()
+
+    def set_space_hidden(self, indices) -> None:
+        """The groups the space being worked in leaves out."""
+        indices = set(indices)
+        if indices != self._space_hidden:
+            self._space_hidden = indices
+            self._show_groups()
 
     def set_lead(self, lead: int) -> None:
         """Start the column this far down."""
@@ -138,7 +155,7 @@ class ToolPalette(QWidget):
     def natural_height(self) -> int:
         """The height of every tool in the one column."""
         shown = [members for index, (_rule, members) in enumerate(self._groups)
-                 if index not in self._hidden and members]
+                 if not self._off(index) and members]
         rules = max(0, len(shown) - 1)
         tools = sum(len(members) for members in shown)
         return MARGIN + tools * PITCH + rules * RULE - GAP + MARGIN
@@ -165,7 +182,7 @@ class ToolPalette(QWidget):
         for index, (rule, members) in enumerate(self._groups):
             if rule is not None:
                 rule.hide()
-            if index in self._hidden:
+            if self._off(index):
                 continue
             whole = len(members) * PITCH
             if y > MARGIN and not fits(RULE + whole):
@@ -230,6 +247,11 @@ class _Strip(QScrollArea):
 
     def set_group_hidden(self, index: int, hidden: bool) -> None:
         self.widget().set_group_hidden(index, hidden)
+        self.place_tools()
+        self.updateGeometry()
+
+    def set_space_hidden(self, indices) -> None:
+        self.widget().set_space_hidden(indices)
         self.place_tools()
         self.updateGeometry()
 

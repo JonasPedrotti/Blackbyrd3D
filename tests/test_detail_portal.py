@@ -5,10 +5,8 @@ still the world plane, so a rectangle drawn in a front view had both corners on
 one line of it and came out degenerate — nothing got made — and a circle came
 out lying flat in world XY, edge-on to the view it was drawn in.
 
-And a command that wants a point swallows double-clicks: the press picks a
-point before the second click arrives, so you could not step into a detail once
-a command was running, and the clicks you meant as a way in landed on the paper
-as paper geometry.
+A command's click never steps into a detail: on a sheet it is a point on the
+paper, over a detail too, until a double-click has taken you inside.
 """
 
 from __future__ import annotations
@@ -206,37 +204,19 @@ def test_a_top_detail_draws_on_the_world_axes(sheet):
 
 # ------------------------------------------------------------- the way in
 
-def test_a_click_on_a_detail_steps_into_it_while_a_point_is_wanted(sheet):
-    """A command that wants a point swallows double-clicks, so the click that
-    lands on a detail is the way in."""
-    w, _lay, details = sheet
-    det = details["front"]
-    w.processor.run("rectangle")
-    _press(w, _at(w, det, 0.25, 0.25))
-    assert w.viewport.layout_view.entered_detail == det.id
-
-
-def test_the_click_that_steps_in_is_not_also_a_point(sheet):
-    """Otherwise it is a paper point nobody meant, and two of them make the
-    rectangle in paper space that was reported."""
+def test_a_click_on_a_detail_is_a_paper_point_while_a_point_is_wanted(sheet):
+    """Only a double-click steps into a detail. A command's click on one is
+    a point on the paper, and never opens the detail by itself."""
     w, lay, details = sheet
     det = details["front"]
     w.processor.run("rectangle")
     _press(w, _at(w, det, 0.25, 0.25))
-    assert w.processor.picked_points == []
-    assert w.processor.busy
-    assert lay.objects == []
-
-
-def test_the_clicks_after_it_draw_through_the_detail(sheet):
-    w, lay, details = sheet
-    det = details["front"]
-    w.processor.run("rectangle")
-    for frac in ((0.25, 0.25), (0.25, 0.25), (0.75, 0.75)):
-        _press(w, _at(w, det, *frac))
+    assert w.viewport.layout_view.entered_detail is None
+    assert len(w.processor.picked_points) == 1
+    _press(w, _at(w, det, 0.75, 0.75))
     assert not w.processor.busy
-    assert len(w.scene.objects) == 2
-    assert lay.objects == []
+    assert len(lay.objects) == 1
+    assert len(w.scene.objects) == 1
 
 
 def test_a_click_in_the_detail_you_are_in_is_a_point(sheet):
@@ -246,15 +226,6 @@ def test_a_click_in_the_detail_you_are_in_is_a_point(sheet):
     w.processor.run("rectangle")
     _press(w, _at(w, det, 0.25, 0.25))
     assert len(w.processor.picked_points) == 1
-
-
-def test_a_click_on_another_detail_moves_the_window(sheet):
-    w, _lay, details = sheet
-    _enter(w, details["front"])
-    w.processor.run("rectangle")
-    _press(w, _at(w, details["top"], 0.5, 0.5))
-    assert w.viewport.layout_view.entered_detail == details["top"].id
-    assert w.processor.picked_points == []
 
 
 def test_a_click_on_bare_paper_is_still_a_paper_point(sheet):
@@ -267,7 +238,7 @@ def test_a_click_on_bare_paper_is_still_a_paper_point(sheet):
     assert len(w.processor.picked_points) == 1
 
 
-def test_a_paper_command_never_steps_in(sheet):
+def test_a_paper_command_writes_on_the_detail_too(sheet):
     """`text` and its like want paper millimetres, and a detail is something
     they get written on top of."""
     w, _lay, details = sheet
@@ -277,17 +248,6 @@ def test_a_paper_command_never_steps_in(sheet):
     _press(w, _at(w, det, 0.25, 0.25))
     assert w.viewport.layout_view.entered_detail is None
     assert len(w.processor.picked_points) == 1
-
-
-def test_stepping_in_says_so(sheet):
-    """The click was taken and no point was placed, so something has to say
-    what happened to it."""
-    w, _lay, details = sheet
-    said = []
-    w.ctx.add_echo_listener(said.append)
-    w.processor.run("rectangle")
-    _press(w, _at(w, details["front"], 0.25, 0.25))
-    assert any("detail" in s.lower() for s in said)
 
 
 if __name__ == "__main__":

@@ -116,3 +116,14 @@ def test_a_step_for_both_goes_back_alone_once_the_other_side_moved_on():
     assert history.undo() == "units"
     assert scene.units == "mm"
     assert [lay.name for lay in scene.layouts] == ["B"]
+
+
+def test_nothing_is_left_to_undo_once_a_drawing_is_opened():
+    scene, where, history = _history()
+    history.checkpoint("units")
+    scene.units = "cm"
+    history.checkpoint("open", "all")
+    history.clear()
+    for where["scope"] in ("model", "paper", "all"):
+        assert history.undo() is None
+    assert scene.units == "cm"

@@ -76,6 +76,9 @@ APP_TITLE = "Blackbyrd3D"
 # Tool strip categories that start hidden even in a settings file saved
 # before they existed; ticking one on is kept under toolbar.shown.
 _HIDDEN_UNTIL_SHOWN = frozenset({"cam"})
+# what a sheet has no use for: the model is made in model space
+_MODEL_ONLY_TOOLS = frozenset({"planes", "surfaces", "solids", "booleans",
+                               "cam"})
 
 
 
@@ -1045,7 +1048,6 @@ class MainWindow(QMainWindow):
         vp.alignRequested.connect(
             lambda how, pane=vp: self._align_in(pane, how))
         vp.pointPicked.connect(self._on_point_picked)
-        vp.detailEntered.connect(self._on_detail_entered)
         vp.textEditRequested.connect(
             lambda obj_id, pane=vp: self._edit_model_text_in_viewport(
                 pane, obj_id))
@@ -2287,13 +2289,6 @@ class MainWindow(QMainWindow):
             self.ctx.last_point = point
             self.processor.provide(point)
 
-    def _on_detail_entered(self, detail):
-        """A click stepped into a detail instead of placing a point."""
-        self.ctx.echo("Now drawing inside the detail "
-                      f"({detail.scale_text(self.scene.units)})"
-                      " — pick again to place the point.")
-        self._update_status()
-
     def _on_mouse_world(self, point):
         # whichever pane the cursor is in, which is not the same as the one
         # last clicked in: the whole point of picking across panes is that
@@ -2839,8 +2834,10 @@ class MainWindow(QMainWindow):
     def _file_new(self):
         if not self._save_changes_first():
             return
+        # a checkpoint still, so the session journal sees where New was
         self.history.checkpoint("new", "all")
         self.scene.clear()
+        self.history.clear()
         memory.release()
         self.apply_view_settings()
         self.show_perspective_alone()
@@ -2852,8 +2849,10 @@ class MainWindow(QMainWindow):
     def start_new(self, units: str = "mm"):
         """Fresh document in the given units (no confirm) — used by the
         welcome screen."""
+        # a checkpoint still, so the session journal sees where New was
         self.history.checkpoint("new", "all")
         self.scene.clear()
+        self.history.clear()
         memory.release()
         self.apply_view_settings()
         self.show_perspective_alone()
@@ -3021,6 +3020,9 @@ class MainWindow(QMainWindow):
                 if not self.apply_view_settings():
                     self.viewport.zoom_extents()
                 self.mark_saved()
+                # undo never takes the opening back: the drawing before it
+                # is not something a slip of Ctrl+Z should bring back
+                self.history.clear()
                 if not example:
                     self.add_recent(path)
             memory.settle()
@@ -4054,6 +4056,10 @@ class MainWindow(QMainWindow):
         self._set_active_viewport(self._pane_for_space(space_id))
         self._refresh_space_tabs()
         self.sheets_panel.set_open(space_id)
+        self._tool_strip.set_space_hidden(
+            [] if space_id == "model" else
+            [i for i, (key, _) in enumerate(self._tool_categories)
+             if key in _MODEL_ONLY_TOOLS])
         if space_id == "model":
             self.command_line.echo("Model space.")
         else:

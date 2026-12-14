@@ -63,6 +63,13 @@ class History:
         newest = max(mine)
         return [s for s, seq in tops.items() if seq == newest]
 
+    def clear(self):
+        """Forget every step: after Open or New there is nothing before
+        the document to go back to."""
+        for stack in self._stacks.values():
+            stack["undo"].clear()
+            stack["redo"].clear()
+
     def discard_checkpoint(self):
         """Drop the most recent checkpoint (cancelled/no-op command)."""
         scopes = self._latest("undo")
