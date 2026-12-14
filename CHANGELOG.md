@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The Linux AppImage starts again. It stopped right away with
+  "python3.12: Not a directory".
+
 ## 0.18.0
 
 - **Sheets have their own undo.** Undo on a sheet takes back only what was

@@ -133,8 +133,15 @@ PY
 )"
 echo "Base image: $BASE_IMAGE"
 
+# Handed over as a bare file name, never as the URL: python-appimage reads the
+# Python version out of that string with a regex that, given the URL, also
+# swallows the release folder (".../python3.12/python3.12.15-...") and
+# writes ${APPDIR}/usr/bin/python3.12/python3.12 into AppRun.
 cd "$DIST"
-"${BUILDER[@]}" build app --base-image "$BASE_IMAGE" "$RECIPE"
+BASE_FILE="$(basename "$BASE_IMAGE")"
+[ -f "$BASE_FILE" ] || curl -fsSL -o "$BASE_FILE" "$BASE_IMAGE"
+chmod +x "$BASE_FILE"
+"${BUILDER[@]}" build app --base-image "$BASE_FILE" "$RECIPE"
 
 BUILT="$(ls "$DIST"/Blackbyrd3D-*.AppImage 2>/dev/null | head -1)"
 ls -lh "$BUILT"
@@ -164,6 +171,15 @@ if [ -n "$BUILT" ]; then
     fi
 
     python3 "$HERE/../prune_bundle.py" "$SITE_PACKAGES"
+
+    # The checks below run the bundled Python directly; this one goes through
+    # AppRun, the way a user starts the AppImage.
+    if ! APPRUN_OUT="$("$PROBE/squashfs-root/AppRun" --version 2>&1)" \
+            || ! grep -q '^Blackbyrd3D ' <<< "$APPRUN_OUT"; then
+        echo "ERROR: AppRun does not start the application:" >&2
+        echo "$APPRUN_OUT" | sed 's/^/  /' >&2
+        exit 1
+    fi
 
     QT_QPA_PLATFORM=offscreen "$PROBE/squashfs-root/usr/bin/python$PYVER" -P - << 'PY'
 import blackbyrd3d.app

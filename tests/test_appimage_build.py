@@ -70,3 +70,17 @@ def test_refuses_to_ship_a_package_it_did_not_mean_to():
     text = _text()
     assert "top-level" in text and "blackbyrd3d" in text, (
         "the script must verify the built wheel installs only blackbyrd3d")
+
+
+def test_hands_python_appimage_the_base_image_as_a_file_name():
+    """Given the URL, python-appimage reads the release folder into the
+    Python version and AppRun calls usr/bin/python3.12/python3.12, which
+    fails on every machine (0.18.0)."""
+    text = _text()
+    assert '--base-image "$BASE_FILE"' in text
+    assert '--base-image "$BASE_IMAGE"' not in text
+
+
+def test_starts_the_bundle_through_apprun():
+    text = _text()
+    assert '"$PROBE/squashfs-root/AppRun" --version' in text
