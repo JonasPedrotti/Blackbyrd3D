@@ -1394,7 +1394,7 @@ def export_layout_dxf(window, layout, path: str) -> list:
                     attribs["lineweight"] = round(width_mm * 100)
                 for poly in polys:
                     add(poly, attribs)
-            if detail.display_mode == "hidden":
+            if detail.display_mode == "technical" and detail.show_hidden:
                 for poly in data["hidden"]:
                     add(poly, {"layer": "HIDDEN"})
         if detail.show_border:

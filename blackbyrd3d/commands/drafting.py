@@ -246,7 +246,8 @@ def cmd_detail(ctx):
         ctx.echo("Detail too small (min 5mm).")
         return
     _frame_to(c2)
-    detail.display_mode = "hidden"
+    detail.display_mode = "technical"
+    detail.show_hidden = True
     lay.details.append(detail)
     owner._detail_placement_settings = (view,
                                         detail.scale_denom * TO_MM[units])
@@ -284,8 +285,9 @@ def cmd_detailscale(ctx):
 
 @command("detailmode")
 def cmd_detailmode(ctx):
-    """Set how the detail you are in draws the model: Technical, Hidden,
-    Wireframe, Shaded, Plaster or PlasterColor."""
+    """Set how the detail you are in draws the model: Technical,
+    Wireframe, Shaded, Ghosted, Plaster or PlasterColor. Hidden lines are a
+    switch of their own, in Properties."""
     lay, detail = _entered_or_only_detail(ctx)
     if detail is None:
         ctx.echo("Enter a detail first (double-click it).")
@@ -294,12 +296,11 @@ def cmd_detailmode(ctx):
     mode = yield OptionReq(
         "Display mode",
         options=list(DETAIL_MODES),
-        default="Hidden")
+        default="Technical")
     detail.display_mode = mode.lower()
     ctx.viewport.layout_view._hlr_cache.pop(detail.id, None)
     ctx.scene.notify()
-    ctx.echo(f"Detail display: {mode.lower()} "
-             "(technical = hidden lines removed, hidden = dashed).")
+    ctx.echo(f"Detail display: {mode.lower()}.")
 
 
 def detail_moved_onto(detail, model_pt, paper_pt) -> list:

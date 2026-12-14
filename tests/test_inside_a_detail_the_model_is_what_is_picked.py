@@ -97,7 +97,7 @@ def test_a_box_picked_inside_is_what_properties_shows(sheet):
     props = w.properties
     assert props.form.isRowVisible(props.layer_combo), \
         "the box's own rows are not the ones shown"
-    assert not props.form.isRowVisible(props.scale_combo), \
+    assert not props.form.isRowVisible(props.detail_scale_row), \
         "the detail's rows are still shown"
 
 
@@ -118,7 +118,7 @@ def test_with_nothing_picked_inside_the_panel_shows_the_detail(sheet):
     assert w.selection.ids == []
     assert _heading(w) == ("Detail", "Top view")
     props = w.properties
-    assert props.form.isRowVisible(props.scale_combo)
+    assert props.form.isRowVisible(props.detail_scale_row)
     assert "objects" in props.subjects()
     # and it is the detail you are in that its rows change
     props._set_scale("1:2")

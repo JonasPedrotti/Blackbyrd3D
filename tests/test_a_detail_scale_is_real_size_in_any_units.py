@@ -378,3 +378,19 @@ def test_new_units_without_rescaling_keep_the_scale_it_was_set_at(window):
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
+
+
+@pytest.mark.parametrize("typed, denom", [
+    ("1:1.000", 1000.0), ("1:1000", 1000.0), ("1:12.500", 12500.0),
+    ("1:2.5", 2.5), ("1:1.5", 1.5)])
+def test_a_scale_reads_with_or_without_thousands_points(typed, denom):
+    from blackbyrd3d.core.layout import parse_scale
+    assert parse_scale(typed, "mm") == pytest.approx(denom)
+
+
+@pytest.mark.parametrize("denom, text", [
+    (1000.0, "1:1.000"), (12500.0, "1:12.500"), (250.0, "1:250"),
+    (2.5, "1:2.5"), (0.5, "2:1")])
+def test_a_scale_is_written_with_thousands_points(denom, text):
+    from blackbyrd3d.core.layout import format_scale
+    assert format_scale(denom, "mm") == text

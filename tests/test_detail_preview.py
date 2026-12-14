@@ -69,7 +69,7 @@ def test_the_detail_still_comes_out_where_you_drew_it(sheet):
     det = lay.details[0]
     assert (det.x, det.y, det.w, det.h) == (20.0, 20.0, 100.0, 80.0)
     assert det.scale_denom == pytest.approx(5.0)
-    assert det.display_mode == "hidden"
+    assert (det.display_mode, det.show_hidden) == ("technical", True)
 
 
 def test_a_frame_too_small_is_still_refused(sheet):
@@ -174,7 +174,7 @@ def test_the_ghost_is_drawn_cheaply_while_it_moves(sheet):
     _to_frame(proc)
     assert proc.preview_for((120.0, 100.0, 0.0)).display_mode == "wireframe"
     proc.provide((120.0, 100.0, 0.0))
-    assert lay.details[0].display_mode == "hidden"
+    assert lay.details[0].display_mode == "technical"
 
 
 # ------------------------------------------------- how it reaches the sheet

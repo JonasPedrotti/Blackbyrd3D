@@ -15,8 +15,9 @@ from dataclasses import dataclass
 import sys
 from typing import NamedTuple
 
-from PySide6.QtCore import QEvent, QSignalBlocker, QSize, QTimer, Signal, Qt
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon
+from PySide6.QtCore import (QEvent, QRectF, QSignalBlocker, QSize, QTimer,
+                            Signal, Qt)
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFontComboBox,
     QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
@@ -147,6 +148,84 @@ class _FontFamilyBox(QFontComboBox):
         # after Qt's own, which makes the list five thirds of the box
         super().resizeEvent(event)
         self.view().window().setFixedWidth(self.width())
+
+
+class _CornerPicker(QWidget):
+    """A detail's frame in small, with its four corners to click; the one
+    its label stands in is filled."""
+
+    picked = Signal(str)
+    _W, _H, _DOT = 40, 26, 9
+
+    def __init__(self):
+        super().__init__()
+        self._corner = "bottom-left"
+        self._hover = None
+        self.setFixedSize(self._W, self._H)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("The corner of the detail its label stands in")
+
+    def corner(self) -> str:
+        return self._corner
+
+    def set_corner(self, corner: str):
+        self._corner = corner
+        self.update()
+
+    def _corner_at(self, pos) -> str:
+        return (("top" if pos.y() < self._H / 2 else "bottom") + "-"
+                + ("left" if pos.x() < self._W / 2 else "right"))
+
+    def _dot(self, corner: str) -> QRectF:
+        d = self._DOT
+        x = 0.5 if corner.endswith("left") else self._W - d - 0.5
+        y = 0.5 if corner.startswith("top") else self._H - d - 0.5
+        return QRectF(x, y, d, d)
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        half = self._DOT / 2
+        p.setPen(QPen(QColor(theme.TEXT_MUTED), 1))
+        p.drawRect(QRectF(half, half, self._W - self._DOT,
+                          self._H - self._DOT))
+        for corner in LABEL_CORNERS:
+            on = corner == self._corner
+            ink = QColor(theme.ACCENT if on or corner == self._hover
+                         else theme.TEXT_MUTED)
+            p.setPen(QPen(ink, 1))
+            p.setBrush(ink if on else self.palette().window())
+            p.drawRoundedRect(self._dot(corner), 1.5, 1.5)
+
+    def mouseMoveEvent(self, event):
+        hover = self._corner_at(event.position())
+        if hover != self._hover:
+            self._hover = hover
+            self.update()
+
+    def leaveEvent(self, _event):
+        self._hover = None
+        self.update()
+
+    def mousePressEvent(self, event):
+        corner = self._corner_at(event.position())
+        if corner != self._corner:
+            self.set_corner(corner)
+            self.picked.emit(corner)
+
+
+def _form_heading(text: str) -> QLabel:
+    """A section's heading across the form, as the View page heads its
+    sections: muted monospace capitals."""
+    label = QLabel(text)
+    font = QFont(theme.mono_family())
+    font.setPixelSize(11)
+    font.setCapitalization(QFont.Capitalization.AllUppercase)
+    font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.5)
+    label.setFont(font)
+    label.setStyleSheet(f"color: {theme.TEXT_MUTED}; padding-top: 10px;")
+    return label
 
 
 def _panel_form() -> QFormLayout:
@@ -1415,62 +1494,65 @@ class PropertiesPanel(QWidget):
         size_line.addWidget(self.sheet_size_unit)
         form.addRow("Size", self.sheet_size_row)
         form.addRow("Margin", self.sheet_size_edits["margin"])
+        # a detail's rows, in three sections: how it looks at the model,
+        # its label, and what it leaves out
+        self.detail_head_view = _form_heading("View")
+        form.addRow(self.detail_head_view)
         form.addRow("View", self.detail_view_combo)
-        form.addRow("Scale", self.scale_combo)
-        # a detail only: its lock, which keeps the view and the scale while
-        # the frame still moves and resizes (#130)
-        self.detail_locked = QCheckBox("Keep the view and scale")
+        # the lock keeps the view and the scale while the frame still moves
+        # and resizes (#130)
+        self.detail_locked = QToolButton()
         self.detail_locked.setObjectName("detail_locked")
+        self.detail_locked.setCheckable(True)
+        self.detail_locked.setIconSize(QSize(16, 16))
+        self.detail_locked.setStyleSheet("padding: 2px;")
         self.detail_locked.setToolTip(
-            "Panning, zooming and named views leave a locked detail as it "
-            "is. Its frame still moves and resizes.")
+            "Lock the view and scale: panning, zooming and named views leave "
+            "the detail as it is. Its frame still moves and resizes.")
         self.detail_locked.clicked.connect(self._change_detail_lock)
-        form.addRow("Lock", self.detail_locked)
+        self.detail_scale_row = QWidget()
+        scale_line = QHBoxLayout(self.detail_scale_row)
+        scale_line.setContentsMargins(0, 0, 0, 0)
+        scale_line.setSpacing(4)
+        scale_line.addWidget(self.scale_combo, 1)
+        scale_line.addWidget(self.detail_locked)
+        form.addRow("Scale", self.detail_scale_row)
         # how the detail draws the model, as `detailmode` sets it
         self.detail_mode_combo = QComboBox()
         self.detail_mode_combo.setObjectName("detail_mode")
         self.detail_mode_combo.addItems(list(DETAIL_MODES))
         self.detail_mode_combo.setToolTip(
-            "Technical: lines, hidden edges left out. Hidden: lines, hidden "
-            "edges dashed. Wireframe, Shaded, Plaster and PlasterColor draw "
-            "the model as the viewport does.")
+            "Technical draws lines with hidden edges left out. The others "
+            "draw the model as the viewport does.")
         self.detail_mode_combo.currentTextChanged.connect(
             self._change_detail_mode)
         form.addRow("Display", self.detail_mode_combo)
-        # the frame round the detail and its scale in the corner
-        self.detail_show_row = QWidget()
-        show_line = QHBoxLayout(self.detail_show_row)
-        show_line.setContentsMargins(0, 0, 0, 0)
+        self.detail_hidden_lines = QCheckBox("Hidden lines")
+        self.detail_hidden_lines.setObjectName("detail_hidden_lines")
+        self.detail_hidden_lines.setToolTip(
+            "Edges behind the model, dashed. Technical only.")
+        self.detail_hidden_lines.clicked.connect(
+            self._change_detail_hidden_lines)
         self.detail_border = QCheckBox("Border")
         self.detail_border.setObjectName("detail_border")
         self.detail_border.clicked.connect(self._change_detail_border)
-        self.detail_label = QCheckBox("Scale")
-        self.detail_label.setObjectName("detail_label")
-        self.detail_label.setToolTip("The detail's scale, as 1:1000, in its "
-                                     "label")
-        self.detail_label.clicked.connect(self._change_detail_label)
+        self.detail_show_row = QWidget()
+        show_line = QHBoxLayout(self.detail_show_row)
+        show_line.setContentsMargins(0, 0, 0, 0)
+        show_line.addWidget(self.detail_hidden_lines)
         show_line.addWidget(self.detail_border)
-        show_line.addWidget(self.detail_label)
         show_line.addStretch(1)
-        form.addRow("Show", self.detail_show_row)
-        # the label's own line of text over the scale, and where both stand
+        form.addRow("", self.detail_show_row)
+        # the label: a line of text over the scale, and where both stand
+        self.detail_head_label = _form_heading("Label")
+        form.addRow(self.detail_head_label)
         self.detail_title = QLineEdit()
         self.detail_title.setObjectName("detail_title")
         self.detail_title.setPlaceholderText("Text over the scale")
         self.detail_title.editingFinished.connect(self._change_detail_title)
-        form.addRow("Label text", self.detail_title)
-        self.detail_label_row = QWidget()
-        label_line = QHBoxLayout(self.detail_label_row)
-        label_line.setContentsMargins(0, 0, 0, 0)
-        label_line.setSpacing(4)
-        self.detail_corner = QComboBox()
+        self.detail_corner = _CornerPicker()
         self.detail_corner.setObjectName("detail_corner")
-        for corner in LABEL_CORNERS:
-            self.detail_corner.addItem(corner.replace("-", " ").capitalize(),
-                                       corner)
-        self.detail_corner.setToolTip("The corner of the detail its label "
-                                      "stands in")
-        self.detail_corner.activated.connect(self._change_detail_corner)
+        self.detail_corner.picked.connect(self._change_detail_corner)
         self.detail_offset = _CompactSpin()
         self.detail_offset.setObjectName("detail_offset")
         self.detail_offset.setRange(0.0, 100.0)
@@ -1481,13 +1563,6 @@ class PropertiesPanel(QWidget):
         self.detail_offset.setToolTip("How far the label stands in from the "
                                       "corner, on paper")
         self.detail_offset.valueChanged.connect(self._change_detail_offset)
-        label_line.addWidget(self.detail_corner, 1)
-        label_line.addWidget(self.detail_offset)
-        form.addRow("Label at", self.detail_label_row)
-        self.detail_look_row = QWidget()
-        look_line = QHBoxLayout(self.detail_look_row)
-        look_line.setContentsMargins(0, 0, 0, 0)
-        look_line.setSpacing(4)
         self.detail_label_size = _CompactSpin()
         self.detail_label_size.setObjectName("detail_label_size")
         self.detail_label_size.setRange(0.5, 50.0)
@@ -1499,16 +1574,36 @@ class PropertiesPanel(QWidget):
                                           "is on paper")
         self.detail_label_size.valueChanged.connect(
             self._change_detail_label_size)
-        self.detail_label_ground = QCheckBox("White background")
+        self.detail_label_ground = QCheckBox("Background")
         self.detail_label_ground.setObjectName("detail_label_background")
         self.detail_label_ground.setToolTip("White behind the label, so the "
                                             "drawing does not run through it")
         self.detail_label_ground.clicked.connect(
             self._change_detail_label_ground)
-        look_line.addWidget(self.detail_label_size)
-        look_line.addWidget(self.detail_label_ground)
-        look_line.addStretch(1)
-        form.addRow("Label size", self.detail_look_row)
+        self.detail_label = QCheckBox("Scale")
+        self.detail_label.setObjectName("detail_label")
+        self.detail_label.setToolTip("The detail's scale, as 1:1000, in its "
+                                     "label")
+        self.detail_label.clicked.connect(self._change_detail_label)
+        # what the label says, where it stands, how big it is
+        self.detail_label_switches = QWidget()
+        switch_line = QHBoxLayout(self.detail_label_switches)
+        switch_line.setContentsMargins(0, 0, 0, 0)
+        switch_line.addWidget(self.detail_label)
+        switch_line.addWidget(self.detail_label_ground)
+        switch_line.addStretch(1)
+        form.addRow("Text", self.detail_title)
+        form.addRow("", self.detail_label_switches)
+        self.detail_corner_row = QWidget()
+        corner_line = QHBoxLayout(self.detail_corner_row)
+        corner_line.setContentsMargins(0, 0, 0, 0)
+        corner_line.setSpacing(8)
+        corner_line.addWidget(self.detail_corner)
+        corner_line.addWidget(self.detail_offset, 1)
+        form.addRow("Size", self.detail_label_size)
+        form.addRow("Corner", self.detail_corner_row)
+        self.detail_head_visibility = _form_heading("Visibility")
+        form.addRow(self.detail_head_visibility)
         # a detail only: the layers it leaves out (#38)
         self.detail_layers = _DetailLayers(self._set_detail_layers)
         form.addRow("Hidden here", self.detail_layers)
@@ -3169,14 +3264,14 @@ class PropertiesPanel(QWidget):
         self.form.setRowVisible(self.layer_combo, not (paper or detail))
         self.form.setRowVisible(self.linetype_combo, paper)
         self.form.setRowVisible(self.lineweight_edit, paper)
-        self.form.setRowVisible(self.scale_combo, detail)
-        self.form.setRowVisible(self.detail_view_combo, detail)
-        self.form.setRowVisible(self.detail_locked, detail)
-        self.form.setRowVisible(self.detail_mode_combo, detail)
-        self.form.setRowVisible(self.detail_show_row, detail)
-        self.form.setRowVisible(self.detail_title, detail)
-        self.form.setRowVisible(self.detail_label_row, detail)
-        self.form.setRowVisible(self.detail_look_row, detail)
+        for row in (self.detail_head_view, self.detail_view_combo,
+                    self.detail_scale_row, self.detail_mode_combo,
+                    self.detail_show_row,
+                    self.detail_head_label, self.detail_title,
+                    self.detail_label_switches, self.detail_corner_row,
+                    self.detail_label_size,
+                    self.detail_head_visibility):
+            self.form.setRowVisible(row, detail)
         # one detail's own; refresh shows it again for a single detail
         self.form.setRowVisible(self.detail_layers, False)
         self.form.setRowVisible(self.detail_clips, False)
@@ -3450,6 +3545,8 @@ class PropertiesPanel(QWidget):
         shown but not offered."""
         with QSignalBlocker(self.detail_locked):
             self.detail_locked.setChecked(detail.locked)
+        self.detail_locked.setIcon(QIcon(icons.view_glyph(
+            "locked" if detail.locked else "unlocked", detail.locked)))
         self.detail_view_combo.setEnabled(not detail.locked)
         self.scale_combo.setEnabled(not detail.locked)
 
@@ -3461,6 +3558,10 @@ class PropertiesPanel(QWidget):
                 self.detail_mode_combo.setCurrentIndex(-1)
             else:
                 self.detail_mode_combo.setCurrentText(mode)
+        with QSignalBlocker(self.detail_hidden_lines):
+            self.detail_hidden_lines.setChecked(detail.show_hidden)
+        self.detail_hidden_lines.setEnabled(
+            detail.display_mode == "technical")
         with QSignalBlocker(self.detail_border):
             self.detail_border.setChecked(detail.show_border)
         with QSignalBlocker(self.detail_label):
@@ -3468,9 +3569,7 @@ class PropertiesPanel(QWidget):
         with QSignalBlocker(self.detail_title):
             if self.detail_title.text() != detail.label_title:
                 self.detail_title.setText(detail.label_title)
-        with QSignalBlocker(self.detail_corner):
-            self.detail_corner.setCurrentIndex(
-                max(self.detail_corner.findData(detail.label_corner), 0))
+        self.detail_corner.set_corner(detail.label_corner)
         with QSignalBlocker(self.detail_offset):
             self.detail_offset.setValue(detail.label_offset)
         with QSignalBlocker(self.detail_label_size):
@@ -3485,6 +3584,12 @@ class PropertiesPanel(QWidget):
         if detail.display_mode != name.lower():
             self._paper_edit("detail display", detail,
                              display_mode=name.lower())
+
+    def _change_detail_hidden_lines(self, on: bool):
+        detail = self._detail_pick()
+        if self._updating or detail is None or detail.show_hidden == bool(on):
+            return
+        self._paper_edit("detail hidden lines", detail, show_hidden=bool(on))
 
     def _change_detail_border(self, on: bool):
         detail = self._detail_pick()
@@ -3505,9 +3610,8 @@ class PropertiesPanel(QWidget):
             return
         self._paper_edit("detail label text", detail, label_title=text)
 
-    def _change_detail_corner(self, index: int):
+    def _change_detail_corner(self, corner: str):
         detail = self._detail_pick()
-        corner = self.detail_corner.itemData(index)
         if self._updating or detail is None or detail.label_corner == corner:
             return
         self._paper_edit("detail label corner", detail, label_corner=corner)
@@ -3961,8 +4065,10 @@ class PropertiesPanel(QWidget):
         for row in self._level_rows():
             self.form.setRowVisible(row, bool(objs))
         # a mark's length or area says nothing; its height is its figure
+        # a detail's frame size is in its header already
         self.form.setRowVisible(self.measure_label,
-                                not objs and self._bare_sheet() is None)
+                                not objs and self._bare_sheet() is None
+                                and self._detail_pick() is None)
         if not objs:
             return
         level = objs[0].shape

@@ -6,7 +6,9 @@ Properties is one undo step."""
 from __future__ import annotations
 
 import pytest
-from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QLineEdit
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QDoubleSpinBox, QLineEdit
 
 from blackbyrd3d.core.layout import (LABEL_HEIGHT, LABEL_PITCH, DetailView,
                                      detail_label_placed, layouts_from_json,
@@ -23,12 +25,12 @@ def _detail(**extra):
 
 def test_bottom_left_as_it_always_was():
     (line,) = detail_label_placed(_detail(), "m")
-    assert line == ("1:1000", 11.5, 21.5, "left")
+    assert line == ("1:1.000", 11.5, 21.5, "left")
 
 
 def test_the_title_stands_on_the_line_over_the_scale():
     lines = detail_label_placed(_detail(label_title="Lageplan"), "m")
-    assert [t for t, *_ in lines] == ["Lageplan", "1:1000"]
+    assert [t for t, *_ in lines] == ["Lageplan", "1:1.000"]
     assert lines[0][2] == pytest.approx(lines[1][2] + PITCH)
 
 
@@ -67,15 +69,16 @@ def test_properties_set_text_corner_and_offset(sheet):
     det = lay.details[0]
     _pick(w, det)
     title = w.properties.findChild(QLineEdit, "detail_title")
-    corner = w.properties.findChild(QComboBox, "detail_corner")
+    corner = w.properties.detail_corner
     offset = w.properties.findChild(QDoubleSpinBox, "detail_offset")
     assert not title.isHidden() and not corner.isHidden()
     title.setText("Lageplan")
     title.editingFinished.emit()
     assert det.label_title == "Lageplan"
-    corner.setCurrentIndex(corner.findData("top-right"))
-    corner.activated.emit(corner.currentIndex())
+    QTest.mouseClick(corner, Qt.MouseButton.LeftButton,
+                     pos=QPoint(corner.width() - 2, 2))
     assert det.label_corner == "top-right"
+    assert corner.corner() == "top-right"
     offset.setValue(5.0)
     assert det.label_offset == 5.0
     w.history.undo()
