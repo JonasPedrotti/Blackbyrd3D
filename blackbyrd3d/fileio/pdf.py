@@ -14,8 +14,8 @@ from PySide6.QtGui import (
 )
 
 from ..core import linetype as _lt
-from ..core.layout import (PLOT_HATCH_MM, PLOT_HIDDEN_MM, measured_text,
-                           plot_mm)
+from ..core.layout import (LABEL_HEIGHT, PLOT_HATCH_MM, PLOT_HIDDEN_MM,
+                           detail_label_placed, measured_text, plot_mm)
 
 
 def export_layout_pdf(window, layout, path: str):
@@ -129,14 +129,18 @@ def _paint_layout(painter: QPainter, window, layout, k: float, tell=None):
             x0, y0 = pt(detail.x, detail.y + detail.h)
             painter.drawRect(int(x0), int(y0),
                              int(detail.w * k), int(detail.h * k))
-        if detail.show_label:
+        placed = detail_label_placed(detail, window.scene.units)
+        if placed:
             painter.setPen(QPen(QColor(90, 95, 105)))
             font = QFont("sans")
-            font.setPixelSize(int(2.6 * k))
+            font.setPixelSize(int(LABEL_HEIGHT * k))
             painter.setFont(font)
-            lx, ly = pt(detail.x + 1.5, detail.y + 1.5)
-            painter.drawText(int(lx), int(ly),
-                             detail.scale_text(window.scene.units))
+            metrics = painter.fontMetrics()
+            for text, x, y, align in placed:
+                lx, ly = pt(x, y)
+                if align == "right":
+                    lx -= metrics.horizontalAdvance(text)
+                painter.drawText(int(lx), int(ly), text)
         if tell is not None:
             tell(done / (len(details) + 1))
 

@@ -1233,16 +1233,19 @@ def _add_box(msp, x, y, w, h, attribs):
                        close=True, dxfattribs=dict(attribs))
 
 
-def _add_sheet_text(msp, x, y, em, text, attribs, centred=False):
+def _add_sheet_text(msp, x, y, em, text, attribs, centred=False,
+                    right=False):
     """Sheet text given as the font's em, as the print letters it, written
     at the height of its capitals, which is what DXF calls its height."""
     from ezdxf.enums import TextEntityAlignment
     from ..core.text import cap_height_ratio
     if text:
+        align = (TextEntityAlignment.BOTTOM_CENTER if centred
+                 else TextEntityAlignment.RIGHT if right
+                 else TextEntityAlignment.LEFT)
         msp.add_text(text, height=em * cap_height_ratio(),
-                     dxfattribs=dict(attribs)).set_placement(
-            (x, y), align=(TextEntityAlignment.BOTTOM_CENTER if centred
-                           else TextEntityAlignment.LEFT))
+                     dxfattribs=dict(attribs)).set_placement((x, y),
+                                                             align=align)
 
 
 def export_layout_dxf(window, layout, path: str) -> list:
@@ -1307,10 +1310,11 @@ def export_layout_dxf(window, layout, path: str) -> list:
                     add(poly, {"layer": "HIDDEN"})
         if detail.show_border:
             _add_box(msp, x0, y0, detail.w, detail.h, {"layer": "ANNOT"})
-        if detail.show_label:
-            _add_sheet_text(msp, x0 + 1.5, y0 + 1.5, 2.6,
-                            detail.scale_text(window.scene.units),
-                            {"layer": "ANNOT"})
+        from ..core.layout import LABEL_HEIGHT, detail_label_placed
+        for text, lx, ly, align in detail_label_placed(
+                detail, window.scene.units):
+            _add_sheet_text(msp, lx, ly, LABEL_HEIGHT, text, {"layer": "ANNOT"},
+                            right=align == "right")
 
     # geometry drawn on the paper itself: already in paper millimetres, which
     # is what a 2D DXF wants, so it goes out as it is

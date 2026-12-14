@@ -76,7 +76,12 @@ class DetailView:
     # Every sheet item has one, and it has nothing to do with `locked`.
     item_locked: bool = False
     show_border: bool = True
-    show_label: bool = True
+    show_label: bool = True                 # the scale, as "1:1000"
+    # a line of text over the scale, the corner both stand in and how far
+    # in from it, in paper mm
+    label_title: str = ""
+    label_corner: str = "bottom-left"
+    label_offset: float = 1.5
     section_offset: float | None = None   # cut plane distance from target
     # layers this detail leaves out, as Rhino's per-detail visibility does
     # (a sublayer goes with its parent); the model itself is untouched
@@ -108,6 +113,44 @@ class DetailView:
         if self.perspective:
             return "perspective"
         return format_scale(self.scale_denom, units)
+
+
+LABEL_CORNERS = ("bottom-left", "bottom-right", "top-left", "top-right")
+LABEL_HEIGHT = 2.6        # the label's em, paper mm
+LABEL_PITCH = 1.5         # baseline to baseline, in ems
+
+
+def detail_label_lines(detail, units: str, extra: str = "") -> list:
+    """What a detail's label says, top line first: its title, then its
+    scale (with `extra` after it), each only when there is one to show."""
+    lines = []
+    if detail.label_title.strip():
+        lines.append(detail.label_title.strip())
+    if detail.show_label:
+        lines.append(detail.scale_text(units) + extra)
+    return lines
+
+
+def detail_label_placed(detail, units: str, extra: str = "") -> list:
+    """The label's lines as (text, x, baseline y, "left" or "right") in
+    paper mm, set in from the detail's chosen corner by its offset."""
+    lines = detail_label_lines(detail, units, extra)
+    if not lines:
+        return []
+    corner = (detail.label_corner if detail.label_corner in LABEL_CORNERS
+              else "bottom-left")
+    gap = max(float(detail.label_offset), 0.0)
+    pitch = LABEL_HEIGHT * LABEL_PITCH
+    right = corner.endswith("right")
+    x = detail.x + detail.w - gap if right else detail.x + gap
+    if corner.startswith("bottom"):
+        last = detail.y + gap
+        ys = [last + pitch * (len(lines) - 1 - i) for i in range(len(lines))]
+    else:
+        first = detail.y + detail.h - gap - LABEL_HEIGHT
+        ys = [first - pitch * i for i in range(len(lines))]
+    align = "right" if right else "left"
+    return [(text, x, y, align) for text, y in zip(lines, ys)]
 
 
 @dataclass
