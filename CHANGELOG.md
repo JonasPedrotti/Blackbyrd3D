@@ -19,6 +19,8 @@
 - **3dm text keeps its justification.** Text from Rhino stands at its top,
   middle or bottom and left, centre or right whatever its font, also where
   that font is not installed.
+- **3dm text stays bold.** Bold or italic text in a font not installed
+  here keeps its style, so it shows bold again where the font is.
 
 - **Opening card in the middle.** The card shown while a drawing opens
   sits centred over the window and no longer has a black frame around it.
