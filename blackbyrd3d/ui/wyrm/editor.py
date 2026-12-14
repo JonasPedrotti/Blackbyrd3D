@@ -732,7 +732,7 @@ class WyrmEditor(QWidget):
         from ...core.text_object import TextShape
         from ...script_runtime import isolated_copy
         scene = self.window.scene
-        self.window.history.checkpoint("Wyrm: Cast")
+        self.window.history.checkpoint("Wyrm: Cast", "model")
         def model_copy(shape):
             # a mesh goes in as flat triangles, the way the graph shows it,
             # lettering as text to edit, not as its outlines, and a level

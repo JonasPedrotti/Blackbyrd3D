@@ -7425,9 +7425,9 @@ class Viewport(QOpenGLWidget):
 
     # -------------------------------------------------------------- picking
 
-    def window_checkpoint(self, label: str):
+    def window_checkpoint(self, label: str, scope: str | None = None):
         if self.history is not None:
-            self.history.checkpoint(label)
+            self.history.checkpoint(label, scope)
 
     def window_discard_checkpoint(self):
         if self.history is not None:

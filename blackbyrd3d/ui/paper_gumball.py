@@ -193,7 +193,7 @@ class PaperGumball:
         rotating = handle == ("rot", PAD_AXIS)
         if handle[0] == "rot" and (not rotating or not self._can_rotate()):
             return False
-        self.vp.window_checkpoint("gumball " + handle[0])
+        self.vp.window_checkpoint("gumball " + handle[0], "paper")
         original_selection = list(self.lv.selected)
         copies = []
         if modifiers is not None and _alt_held(modifiers) \

@@ -761,7 +761,7 @@ def test_the_whole_drag_is_one_undo(sheet):
     _w, lv, _det, _note = sheet
     vp = lv.vp
     taken = []
-    vp.window_checkpoint = lambda label: taken.append(label)
+    vp.window_checkpoint = lambda label, scope=None: taken.append(label)
     gb, press = _drag(lv, ("move", 0), 5.0, 0.0)
     _pull(lv, gb, press, 9.0, 0.0)
     gb.end_drag()
