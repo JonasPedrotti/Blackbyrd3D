@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Move a detail's content exactly.** `detailmove` puts a point of the
+  model onto a point of the sheet, a corner of the detail's frame say,
+  inside a detail or on one only picked on the sheet.
+- **Detail labels.** A line of text over the scale, the scale on or off,
+  any of the four corners, an offset from it, a size and a white
+  background, all in Properties.
 - **Orthophotos in details.** A detail on a sheet shows the model's
   pictures, under the linework of a hidden line view, and prints them too.
 - **Smaller .byrd files.** All display meshes, blocks' too, are saved
