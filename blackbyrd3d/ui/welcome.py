@@ -190,8 +190,14 @@ def _folder(painter, cx, cy):
 
 
 def _recent_detail(path: str) -> str:
-    """The folder a document is in and when it was last saved."""
-    folder = os.path.basename(os.path.dirname(path)) or path
+    """The folder a document is in, with the one above it, and when it was
+    last saved."""
+    here = os.path.dirname(os.path.normpath(path))
+    folder = os.path.basename(here)
+    above = os.path.basename(os.path.dirname(here))
+    if folder and above:
+        folder = f"{above}/{folder}"
+    folder = folder or here or path
     try:
         when = time.strftime("%d.%m.%Y %H:%M",
                              time.localtime(os.path.getmtime(path)))

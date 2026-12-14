@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Recent files show more of their path.** The welcome screen names the
+  folder above a document's folder too, as Projects/Housing.
 - **Detail display, tidied.** Hidden lines are a switch of Technical
   instead of a mode of their own, Ghosted is offered, and on a sheet the
   pane's menu sets the detail's mode. A detail's Properties come in View,
