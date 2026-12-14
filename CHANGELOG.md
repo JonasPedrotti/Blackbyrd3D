@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.18.0
 
 - **Sheets have their own undo.** Undo on a sheet takes back only what was
   done on the paper, undo in the model only what was done to the model.
