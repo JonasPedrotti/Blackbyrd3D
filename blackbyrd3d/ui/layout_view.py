@@ -765,7 +765,10 @@ class LayoutView:
         view = look_at(eye, target, up)
         return proj, view
 
-    def _paint_detail_3d(self, detail, mode):
+    def _detail_gl_frame(self, detail):
+        """Where a detail lies on screen in GL pixels, cut to the pane, and
+        its camera cut to that: (x, y, w, h, mvp, view), or None when off
+        screen."""
         vp = self.vp
         ratio = vp.devicePixelRatioF()
         x0, y0 = self.paper_to_screen(detail.x, detail.y)
@@ -784,16 +787,42 @@ class LayoutView:
         vx0, vy0 = max(px, 0), max(py, 0)
         vx1, vy1 = min(px + pw, sw), min(py + ph, sh)
         if vx1 <= vx0 or vy1 <= vy0:
-            return
+            return None
         vw, vh = vx1 - vx0, vy1 - vy0
+        proj, view = self.detail_matrices(detail, pw, ph)
+        proj = detail_crop(px, py, pw, ph, vx0, vy0, vw, vh) @ proj
+        return vx0, vy0, vw, vh, proj @ view, view
+
+    def _restore_gl_viewport(self):
+        vp = self.vp
+        ratio = vp.devicePixelRatioF()
+        GL.glViewport(0, 0, int(vp.width() * ratio),
+                      int(vp.height() * ratio))
+
+    def _paint_detail_pictures(self, detail):
+        """The model's pictures under a hidden-line detail's linework."""
+        if not self.vp.detail_pictures(detail):
+            return
+        frame = self._detail_gl_frame(detail)
+        if frame is None:
+            return
+        vx0, vy0, vw, vh, mvp64, _view = frame
+        GL.glViewport(vx0, vy0, vw, vh)
+        self.vp.draw_detail_pictures(detail, mvp64, depth_test=False)
+        self._restore_gl_viewport()
+
+    def _paint_detail_3d(self, detail, mode):
+        vp = self.vp
+        ratio = vp.devicePixelRatioF()
+        frame = self._detail_gl_frame(detail)
+        if frame is None:
+            return
+        vx0, vy0, vw, vh, mvp64, view = frame
         GL.glEnable(GL.GL_SCISSOR_TEST)
         GL.glScissor(vx0, vy0, vw, vh)
         GL.glViewport(vx0, vy0, vw, vh)
         GL.glClearColor(0.98, 0.98, 0.97, 1.0)
         GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
-        proj, view = self.detail_matrices(detail, pw, ph)
-        proj = detail_crop(px, py, pw, ph, vx0, vy0, vw, vh) @ proj
-        mvp64 = proj @ view
         with vp._into_detail(vw / ratio, vh / ratio, ratio,
                              None if detail.perspective
                              else detail.scale_denom,
@@ -802,9 +831,9 @@ class LayoutView:
                              light_background=True,
                              hidden_layers=detail.hidden_layers,
                              hidden_objects=detail.hidden_objects)
+        vp.draw_detail_pictures(detail, mvp64)
         GL.glDisable(GL.GL_SCISSOR_TEST)
-        GL.glViewport(0, 0, int(vp.width() * ratio),
-                      int(vp.height() * ratio))
+        self._restore_gl_viewport()
 
     def _hlr_cached(self, detail):
         """The key a detail's hidden lines are kept under, and what is kept
@@ -1048,6 +1077,7 @@ class LayoutView:
                      max(int(abs(y0 - y1) * ratio), 1))
         self._fill_rect(paper_mvp, detail.x, detail.y, detail.w, detail.h,
                         (0.985, 0.985, 0.975, 1.0))
+        self._paint_detail_pictures(detail)
 
         # hatches first, fill and all, so every other line lies over them
         self._paint_detail_hatches(paper_mvp, data, cx, cy, s)

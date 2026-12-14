@@ -243,6 +243,7 @@ def _paint_detail_vector(painter, layout_view, detail, layout, k):
                     QPointF(a[0] * k, (layout.paper_h - a[1]) * k),
                     QPointF(b[0] * k, (layout.paper_h - b[1]) * k))
 
+    _paint_detail_pictures(painter, layout_view, detail, layout, k)
     # Hatches under everything else, each on its background and in its
     # colour, as the sheet shows them (#91).
     paint_fills("hatches")
@@ -356,6 +357,77 @@ def _triangles_path(tris, k: float, paper_h: float) -> QPainterPath:
         path.addPolygon(QPolygonF([QPointF(x, y) for x, y in tri]))
         path.closeSubpath()
     return path
+
+
+def picture_transform(plane, width: int, height: int, to_dev):
+    """The QTransform that lays an image of width x height pixels on its
+    plane as `to_dev` (model point -> device x, y) sees it. Orthographic,
+    so the plane's three corners settle it."""
+    from PySide6.QtGui import QTransform
+    o, u, v = (np.asarray(plane[key], float) for key in ("origin", "u", "v"))
+    a = np.asarray(to_dev(o), float)
+    du = np.asarray(to_dev(o + u), float) - a
+    dv = np.asarray(to_dev(o + v), float) - a
+    # row 0 of the image is the plane's far side, along v
+    return QTransform(du[0] / width, du[1] / width,
+                      -dv[0] / height, -dv[1] / height,
+                      a[0] + dv[0], a[1] + dv[1])
+
+
+def _paint_detail_pictures(painter, layout_view, detail, layout, k):
+    """The model's pictures in a vector detail, an orthophoto above all,
+    rastered at about 300 dpi to the detail's own frame so the page holds
+    only what shows, not the whole image."""
+    if detail.perspective:
+        return
+    pictures = layout_view.vp.detail_pictures(detail)
+    if not pictures:
+        return
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QImage
+
+    from ..ui.layout_view import detail_direction
+    from ..ui.viewport import _read_texture_image
+    q = 12.0
+    px_w = max(int(detail.w * q), 1)
+    px_h = max(int(detail.h * q), 1)
+    _d, right, up = detail_direction(detail)
+    target = np.asarray(detail.target, float)
+    s = 1.0 / detail.scale_denom
+
+    def to_buf(p):
+        rel = np.asarray(p, float) - target
+        return ((detail.w / 2 + float(rel @ right) * s) * q,
+                (detail.h / 2 - float(rel @ up) * s) * q)
+
+    buf = QImage(px_w, px_h, QImage.Format.Format_ARGB32_Premultiplied)
+    buf.fill(Qt.GlobalColor.transparent)
+    bp = QPainter(buf)
+    bp.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    bp.setRenderHint(QPainter.RenderHint.Antialiasing)
+    drawn = False
+    for pic in pictures:
+        plane = pic.plane
+        img = _read_texture_image(plane.get("path", ""),
+                                  plane.get("image_data"))
+        if img.isNull():
+            continue
+        tris = np.asarray(pic.vertices, float)[np.asarray(pic.triangles)]
+        flat = np.asarray([to_buf(p) for p in tris.reshape(-1, 3)])
+        flat[:, 1] = px_h - flat[:, 1]      # _triangles_path flips it back
+        bp.save()
+        bp.setClipPath(_triangles_path(flat.reshape(-1, 3, 2), 1.0, px_h))
+        bp.setOpacity(float(plane.get("alpha", 1.0)))
+        bp.setTransform(picture_transform(plane, img.width(), img.height(),
+                                          to_buf))
+        bp.drawImage(0, 0, img)
+        bp.restore()
+        drawn = True
+    bp.end()
+    if drawn:
+        painter.drawImage(QRectF(detail.x * k,
+                                 (layout.paper_h - detail.y - detail.h) * k,
+                                 detail.w * k, detail.h * k), buf)
 
 
 def _paint_detail_raster(painter, window, detail, layout, k):
