@@ -302,6 +302,71 @@ def cmd_detailmode(ctx):
              "(technical = hidden lines removed, hidden = dashed).")
 
 
+def detail_moved_onto(detail, model_pt, paper_pt) -> list:
+    """The target that shows `model_pt` at `paper_pt` on the sheet, the
+    detail's scale and direction as they are."""
+    from ..core.layout import detail_basis, detail_project
+    _d, right, up = detail_basis(detail)
+    px, py = detail_project(detail, model_pt)
+    shift = (right * (paper_pt[0] - px) + up * (paper_pt[1] - py)) \
+        * detail.scale_denom
+    return [float(c) for c in np.asarray(detail.target, float) - shift]
+
+
+@command("detailmove")
+def cmd_detailmove(ctx):
+    """Move what a detail shows, the one you are inside or the one picked
+    on the sheet: pick a point in the model, then where it goes on the
+    sheet, a corner or the middle of the detail's frame say. The frame
+    stays where it is."""
+    lv = getattr(ctx.viewport, "layout_view", None)
+    detail = lv._entered() if lv is not None else None
+    if detail is not None:
+        yield from _move_detail_content(ctx, detail)
+        return
+    picked = [item for kind, item in getattr(lv, "selected", ())
+              if kind == "detail"]
+    if len(picked) != 1:
+        ctx.echo("Pick one detail on the sheet, or double-click it to go "
+                 "inside, then run detailmove.")
+        return
+    # its model points are picked through it, so in it goes for the while,
+    # and out again after, with the detail still picked
+    detail = picked[0]
+    lv._go_into(detail)
+    try:
+        yield from _move_detail_content(ctx, detail)
+    finally:
+        lv._come_out()
+        lv.selected = [("detail", detail)]
+        lv.vp.layoutSelectionChanged.emit()
+
+
+def _move_detail_content(ctx, detail):
+    from ..core.layout import detail_project
+    if detail.locked:
+        ctx.echo("The detail is locked, so its view stays. "
+                 "Run detaillock to unlock it.")
+        return
+    if detail.perspective:
+        ctx.echo("A perspective detail has no point that stays put; "
+                 "set a parallel view first.")
+        return
+    base = yield PointReq("Point in the model to move")
+    if base is None:
+        return
+    # where the base shows now, on paper, so the band starts from it
+    bx, by = detail_project(detail, base)
+    ctx.paper_points = True
+    to = yield PointReq("Where on the sheet it goes",
+                        rubber_from=(bx, by, 0.0))
+    if to is None:
+        return
+    detail.target = detail_moved_onto(detail, base, to)
+    ctx.scene.notify("layouts")
+    ctx.echo("Detail moved.")
+
+
 @command("detaillock")
 def cmd_detaillock(ctx):
     """Lock or unlock a detail's view and scale; its frame still moves."""

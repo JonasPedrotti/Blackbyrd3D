@@ -143,6 +143,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `detaildelete` | Delete the detail you are in. |
 | `detaillock` | Lock or unlock a detail's view and scale; its frame still moves. |
 | `detailmode` | Set how the detail you are in draws the model: Technical, Hidden, Wireframe, Shaded, Plaster or PlasterColor. |
+| `detailmove` | Move what a detail shows, the one you are inside or the one picked on the sheet: pick a point in the model, then where it goes on the sheet, a corner or the middle of the detail's frame say. The frame stays where it is. |
 | `detailscale` | Set the scale of the detail you are in, e.g. 1:20. |
 | `detailsection` | Cut the detail you are in with a section plane: what is in front is removed, cut faces are hatched. |
 | `dim` (`dimension`, `dimlinear`, `dimaligned`) | Linear dimension between two points, on a layout or in the model. Slanted points in the model, across the plane or through space, are dimensioned at once along their line. |

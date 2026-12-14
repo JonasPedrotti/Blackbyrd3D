@@ -129,14 +129,8 @@ def _paint_layout(painter: QPainter, window, layout, k: float, tell=None):
             x0, y0 = pt(detail.x, detail.y + detail.h)
             painter.drawRect(int(x0), int(y0),
                              int(detail.w * k), int(detail.h * k))
-        if detail.show_label:
-            painter.setPen(QPen(QColor(90, 95, 105)))
-            font = QFont("sans")
-            font.setPixelSize(int(2.6 * k))
-            painter.setFont(font)
-            lx, ly = pt(detail.x + 1.5, detail.y + 1.5)
-            painter.drawText(int(lx), int(ly),
-                             detail.scale_text(window.scene.units))
+        from ..ui.annot_paint import draw_detail_label
+        draw_detail_label(painter, pt, k, detail, window.scene.units)
         if tell is not None:
             tell(done / (len(details) + 1))
 
@@ -378,9 +372,10 @@ def _paint_detail_pictures(painter, layout_view, detail, layout, k):
     """The model's pictures in a vector detail, an orthophoto above all,
     rastered at about 300 dpi to the detail's own frame so the page holds
     only what shows, not the whole image."""
-    if detail.perspective:
+    vp = getattr(layout_view, "vp", None)
+    if vp is None or detail.perspective:
         return
-    pictures = layout_view.vp.detail_pictures(detail)
+    pictures = vp.detail_pictures(detail)
     if not pictures:
         return
     from PySide6.QtCore import QRectF
