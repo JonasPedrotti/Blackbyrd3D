@@ -93,13 +93,12 @@ def test_a_saved_instance_is_written_as_where_it_stands(scene, tmp_path):
     native.save_scene(scene, path)
     with zipfile.ZipFile(path) as z:
         doc = json.loads(z.read("document.json"))
-        names = z.namelist()
     assert doc["version"] == 13 and doc["requires"] == "0.12.2"
     placed = [od for od in doc["objects"] if "instance" in od]
     assert len(placed) == sum(1 for o in scene.all()
                               if scene.instance_base(o) is not None)
     assert all(od["brep"] is None for od in placed)
-    assert any(n.startswith("blocks/") for n in names)
+    assert any(bd.get("meshes") for bd in doc["block_defs"].values())
 
     again = Scene()
     native.load_scene(again, path)

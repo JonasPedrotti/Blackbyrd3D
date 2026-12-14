@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Smaller .byrd files.** All display meshes, blocks' too, are saved
+  together in one compressed part, so a big drawing's file is a third to
+  almost half smaller and opens faster. Older versions still open these
+  files and mesh them again.
 - **Big drawings open ready to work.** A .byrd keeps its display meshes
   across updates and its objects' boxes, opening no longer hangs at 100%,
   and snaps are prepared behind the opening card, so nothing stutters
