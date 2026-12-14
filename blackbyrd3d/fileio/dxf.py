@@ -97,16 +97,26 @@ def dxf_layer_names(layers) -> dict:
 
 
 def export_dxf(scene, path: str, only_ids: list | None = None):
+    from ..core.text_object import TextShape
+
     # Told, or ezdxf labels the drawing metres whatever it holds (#101).
     doc = ezdxf.new("R2010", units=_INSUNITS[scene.units])
     msp = doc.modelspace()
+    from . import layers_in_use
+
     names = dxf_layer_names(scene.layers)
+    kept = layers_in_use(scene, only_ids)
     for layer in scene.layers.all():
-        if layer.name == "Default":
+        if layer.name == "Default" or (kept is not None
+                                       and layer.id not in kept):
             continue
         # The layer's look, as the import reads it back: its colour, its
         # print width as a lineweight, its linetype and its switches.
-        dxf_layer = doc.layers.add(names[layer.id])
+        # A layer called 0 or Defpoints, as Rhino and AutoCAD files bring
+        # along, is one every DXF already has.
+        name = names[layer.id]
+        dxf_layer = (doc.layers.get(name) if doc.layers.has_entry(name)
+                     else doc.layers.add(name))
         dxf_layer.rgb = tuple(round(c * 255) for c in layer.color)
         dxf_layer.dxf.lineweight = _lineweight(layer.print_width)
         kind = _dxf_linetype(doc, layer.linetype)
@@ -129,6 +139,9 @@ def export_dxf(scene, path: str, only_ids: list | None = None):
         if obj.linetype and obj.linetype != "ByLayer":
             attribs["linetype"] = (_dxf_linetype(doc, obj.linetype)
                                    or "CONTINUOUS")
+        if isinstance(obj.shape, TextShape):
+            _write_text(doc, msp, obj.shape, attribs)
+            continue
         if obj.kind == "hatch":
             out = _write_hatch(msp, obj.shape, attribs)
             _hatch_look_out(scene, obj, out)
@@ -162,7 +175,19 @@ def export_dxf(scene, path: str, only_ids: list | None = None):
                                  for v in mesh.vertices]
                 data.faces = [tuple(int(i) for i in t)
                               for t in mesh.triangles]
+    _drop_unused_defpoints(doc)
     doc.saveas(path)
+
+
+def _drop_unused_defpoints(doc):
+    """ezdxf makes a Defpoints layer for every drawing; only dimensions
+    need it. Layer 0 stays: every DXF must have it."""
+    if not doc.layers.has_entry("Defpoints"):
+        return
+    if any(e.dxf.get("layer", "").lower() == "defpoints"
+           for e in doc.entitydb.values() if e.dxf.hasattr("layer")):
+        return
+    doc.layers.remove("Defpoints")
 
 
 def _write_dimension(msp, dim, attribs):
@@ -786,6 +811,70 @@ def _text_of(e):
     shift = np.eye(4)
     shift[0, 3], shift[1, 3] = dx, dy
     return lettering.transformed(place @ shift)
+
+
+def _text_style(doc, font_family: str) -> str:
+    """The text style a font goes by, made the first time it is needed.
+    Its font file is named after the family, as _font_of reads it back."""
+    if font_family in ("", "sans"):
+        return "Standard"
+    if not doc.styles.has_entry(font_family):
+        doc.styles.add(font_family, font=f"{font_family}.ttf")
+    return font_family
+
+
+def _write_text(doc, msp, text, attribs):
+    """A text as DXF text, placed, turned, stretched and anchored as it
+    stands here: one line as TEXT, more as MTEXT. Its height is the height
+    of a capital, as DXF has it."""
+    from ezdxf.enums import TextEntityAlignment
+    from ezdxf.math import OCS
+
+    from ..core.text import _metrics
+
+    frame = text.frame
+    x_axis = frame[:3, 0]
+    y_axis = frame[:3, 1]
+    normal = np.asarray(text.plane_normal, float)
+    origin = frame[:3, 3]
+    width = float(np.linalg.norm(x_axis)) or 1.0
+    x_dir = x_axis / width
+    attribs = dict(attribs, style=_text_style(doc, text.font_family))
+    lines = text.text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    vertical = text.vertical
+    if len(lines) == 1:
+        ocs = OCS(tuple(normal))
+        along = ocs.from_wcs(tuple(x_dir))
+        attribs.update(extrusion=tuple(normal), width=width,
+                       rotation=math.degrees(math.atan2(along.y, along.x)))
+        row = {None: "", "bottom": "", "middle": "MIDDLE_",
+               "top": "TOP_"}[vertical]
+        col = {"left": "LEFT", "center": "CENTER",
+               "right": "RIGHT"}[text.alignment]
+        align = TextEntityAlignment[row + col]
+        msp.add_text(text.text, height=text.height, dxfattribs=attribs
+                     ).set_placement(tuple(ocs.from_wcs(tuple(origin))),
+                                     align=align)
+        return
+    if vertical is None:
+        # the first baseline on the origin: MTEXT's nearest is its top
+        origin = origin + y_axis * text.height
+        vertical = "top"
+    row = {"top": 0, "middle": 3, "bottom": 6}[vertical]
+    col = {"left": 1, "center": 2, "right": 3}[text.alignment]
+    try:
+        metrics = _metrics(text.font_family)
+        spacing = metrics.lineSpacing() / metrics.capHeight() / (5 / 3)
+    except Exception:                                      # noqa: BLE001
+        spacing = 1.0
+    body = (text.text.replace("\\", "\\\\").replace("{", "\\{")
+            .replace("}", "\\}").replace("\r\n", "\n").replace("\r", "\n")
+            .replace("\n", "\\P"))
+    attribs.update(insert=tuple(origin), char_height=text.height,
+                   attachment_point=row + col, text_direction=tuple(x_dir),
+                   extrusion=tuple(normal),
+                   line_spacing_factor=min(max(spacing, 0.25), 4.0))
+    msp.add_mtext(body, dxfattribs=attribs)
 
 
 def _font_of(e) -> str:

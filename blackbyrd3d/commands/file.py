@@ -145,8 +145,8 @@ def cmd_export(ctx):
     """Export what is picked: picked before, it goes without asking."""
     objs = yield SelectReq("Select objects to export")
     ids = [o.id for o in objs]
-    path = yield FileReq("Export path (.step/.stp/.obj/.byrd)",
-                         default=_beside_project(ctx, "untitled.step"),
+    path = yield FileReq("Export path (.byrd/.3dm/.dxf/.stl/.step)",
+                         default=_beside_project(ctx, "untitled.byrd"),
                          save=True,
                          title="Export", filters=fileio.export_filter())
     path = _expand(path)

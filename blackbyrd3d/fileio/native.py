@@ -195,6 +195,7 @@ def _save_scene(scene, path, thumbnail, progress, display_meshes=True):
                 and "instance" not in objects[-1]):
             objects[-1]["display"] = len(packed)
             packed.append(obj.mesh)
+    kept_layers = getattr(scene, "only_layer_ids", None)
     doc = {
         "format": "blackbyrd3d",
         "version": PLAIN_VERSION,
@@ -244,6 +245,7 @@ def _save_scene(scene, path, thumbnail, progress, display_meshes=True):
                 "parent": layer.parent,
             }
             for layer in scene.layers.all()
+            if kept_layers is None or layer.id in kept_layers
         ],
         "current_layer": scene.layers.current_id,
         "objects": objects,

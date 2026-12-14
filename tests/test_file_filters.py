@@ -260,3 +260,52 @@ def test_the_pdf_chooser_hands_back_the_name_as_typed(monkeypatch):
     path = _export_path_for(monkeypatch, "/tmp/sheets.pdf", "PDF (*.pdf)",
                             filters="PDF (*.pdf)")
     assert path == "/tmp/sheets.pdf"
+
+
+# --- the offered name follows the picked format -----------------------------
+# Export offered untitled.step; picking DXF in the dropdown left the name as
+# it was, the typed-extension rule kept .step, and a STEP file was written.
+
+def test_the_offered_extension_follows_the_picked_format():
+    assert fileio.ensure_suffix("/tmp/untitled.step", "DXF (*.dxf)",
+                                offered="untitled.step") == "/tmp/untitled.dxf"
+
+
+def test_a_typed_extension_still_wins_over_the_offered_one():
+    assert fileio.ensure_suffix("/tmp/part.3dm", "DXF (*.dxf)",
+                                offered="untitled.step") == "/tmp/part.3dm"
+
+
+def test_the_offered_name_in_its_own_format_stays():
+    assert fileio.ensure_suffix("/tmp/untitled.step", "STEP (*.step *.stp)",
+                                offered="untitled.step") == \
+        "/tmp/untitled.step"
+
+
+def test_the_chooser_opens_on_the_offered_names_format():
+    assert fileio.filter_for_name(fileio.export_filter(), "untitled.step") \
+        == "STEP (*.step *.stp)"
+    assert fileio.filter_for_name(fileio.export_filter(), "untitled") == ""
+
+
+def test_the_export_chooser_writes_dxf_when_dxf_is_picked(monkeypatch):
+    from blackbyrd3d import app as app_mod
+
+    class Rec(app_mod.QFileDialog):
+        def exec(self):
+            return 1
+
+        def selectedFiles(self):
+            return ["/tmp/untitled.step"]
+
+        def selectedNameFilter(self):
+            return "DXF (*.dxf)"
+
+    monkeypatch.setattr(app_mod, "QFileDialog", Rec)
+    win = app_mod.MainWindow()
+    try:
+        path = win._pick_file(save=True, title="Export",
+                              name="/tmp/untitled.step")
+    finally:
+        win.close()
+    assert path == "/tmp/untitled.dxf"

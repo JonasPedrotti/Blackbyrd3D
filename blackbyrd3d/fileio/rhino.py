@@ -3095,7 +3095,11 @@ def export_3dm(scene, path: str, only_ids: list | None = None,
     model.Settings.ModelUnitSystem = _RHINO_UNITS[scene.units]
     layer_index = {}
     layer_guid = {}
+    from . import layers_in_use
+    kept = layers_in_use(scene, only_ids)
     for layer in _parents_first(scene.layers):
+        if kept is not None and layer.id not in kept:
+            continue
         rl = r3.Layer()
         rl.Name = layer.name
         rl.Color = (int(layer.color[0] * 255), int(layer.color[1] * 255),

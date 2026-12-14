@@ -2857,6 +2857,10 @@ class MainWindow(QMainWindow):
             # back as "part.stl" — follow whichever format is selected.
             def _suffix(f):
                 dlg.setDefaultSuffix(fileio.suffix_for_filter(f))
+            if name:
+                fitting = fileio.filter_for_name(filters, name)
+                if fitting:
+                    dlg.selectNameFilter(fitting)
             _suffix(dlg.selectedNameFilter())
             dlg.filterSelected.connect(_suffix)
             if name:
@@ -2872,7 +2876,8 @@ class MainWindow(QMainWindow):
             # Some formats mean more than an extension — "Rhino 6 (*.3dm)"
             # carries the version — so the caller can ask what was picked.
             self._picked_filter = dlg.selectedNameFilter()
-            return (fileio.ensure_suffix(path, dlg.selectedNameFilter())
+            return (fileio.ensure_suffix(path, dlg.selectedNameFilter(),
+                                         offered=os.path.basename(name))
                     if save else path)
         self._picked_filter = ""
         return ""

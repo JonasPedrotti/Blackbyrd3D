@@ -28,18 +28,18 @@ IMPORT_FORMATS = [
 
 EXPORT_FORMATS = [
     ("Blackbyrd3D", (".byrd",)),
-    ("STEP", (".step", ".stp")),
     # One entry per Rhino version: the version is picked where the format is,
     # because a file for a colleague on Rhino 6 must not need 8 to open (#5).
     ("Rhino 8", (".3dm",)),
     ("Rhino 7", (".3dm",)),
     ("Rhino 6", (".3dm",)),
     ("Rhino 5", (".3dm",)),
+    ("DXF", (".dxf",)),
+    ("STL — 3D printing", (".stl",)),
+    ("STEP", (".step", ".stp")),
     ("Wavefront OBJ", (".obj",)),
     ("Autodesk FBX", (".fbx",)),
-    ("STL — 3D printing", (".stl",)),
     ("3MF — 3D printing", (".3mf",)),
-    ("DXF", (".dxf",)),
     ("glTF binary", (".glb",)),
     ("USD", (".usda", ".usd")),
     ("PLY point cloud", (".ply",)),
@@ -127,19 +127,36 @@ def _filter_exts(name_filter: str) -> set:
             if g.startswith("*.")}
 
 
-def ensure_suffix(path: str, name_filter: str) -> str:
+def filter_for_name(filters: str, name: str) -> str:
+    """The first of `filters` that lists `name`'s extension, or ""."""
+    ext = os.path.splitext(name)[1].lower()
+    if not ext:
+        return ""
+    return next((f for f in filters.split(";;") if ext in _filter_exts(f)),
+                "")
+
+
+def ensure_suffix(path: str, name_filter: str, offered: str = "") -> str:
     """Give a saved path an extension when the user typed none, so a bare
     "part" saves as the format they picked instead of failing to dispatch. A
     typed extension we can actually write wins over the dropdown, and so does
     one the chosen filter itself names: a command's own chooser, PDF or SVG
     or a video, writes formats Export does not, and "sheets.pdf" came back
     as "sheets.pdf.pdf" (#39). Anything else ("my.part") keeps its text and
-    gains the chosen suffix."""
+    gains the chosen suffix.
+
+    `offered` is the name the chooser came up with. Its extension, left as
+    it was while another format got picked, was never typed: Export offered
+    untitled.step, DXF was picked, and a STEP file was written."""
     suffix = suffix_for_filter(name_filter)
     if not suffix:
         return path
     ext = os.path.splitext(path)[1].lower()
-    if ext in EXPORT_EXTS or ext in _filter_exts(name_filter):
+    exts = _filter_exts(name_filter)
+    if (offered and ext and ext not in exts
+            and ext == os.path.splitext(offered)[1].lower()):
+        return f"{path[:-len(ext)]}.{suffix}"
+    if ext in EXPORT_EXTS or ext in exts:
         return path
     return f"{path}.{suffix}"
 
@@ -522,6 +539,20 @@ def _hand_current_away(scene, layer_id: str):
             return
 
 
+def layers_in_use(scene, only_ids) -> set | None:
+    """The layers an export of `only_ids` writes: the ones its objects sit
+    on and the layers above them. None, every layer, when exporting all."""
+    if not only_ids:
+        return None
+    ids = set(only_ids)
+    used = set()
+    for obj in scene.all():
+        if obj.id in ids:
+            used.add(obj.layer_id)
+            used.update(la.id for la in scene.layers.ancestors(obj.layer_id))
+    return used
+
+
 class _Only:
     """The scene as a .byrd of some of its objects sees it: those objects,
     with every layer, block and style, and the history that builds them
@@ -540,6 +571,10 @@ class _Only:
 
     def all(self):
         return [o for o in self._scene.all() if o.id in self._ids]
+
+    @property
+    def only_layer_ids(self):
+        return layers_in_use(self._scene, self._ids)
 
     @property
     def history_records(self):
