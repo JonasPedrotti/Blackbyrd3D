@@ -12,6 +12,19 @@ to install.
 | **Windows** | [`Blackbyrd3D-Setup-x86_64.exe`](https://github.com/JonasPedrotti/Blackbyrd3D/releases/latest/download/Blackbyrd3D-Setup-x86_64.exe) — installer ([Privacy](../privacy.md)) |
 | **macOS** (Apple Silicon, macOS 14 or newer) | [`Blackbyrd3D-arm64.dmg`](https://github.com/JonasPedrotti/Blackbyrd3D/releases/latest/download/Blackbyrd3D-arm64.dmg) - drag to Applications, then on first launch **System Settings > Privacy & Security > Open Anyway** |
 
+On Linux, give the AppImage a home of its own before the first start,
+since the app menu entry points at that file:
+
+```bash
+mkdir -p ~/Applications
+mv ~/Downloads/Blackbyrd3D-x86_64.AppImage ~/Applications/
+chmod +x ~/Applications/Blackbyrd3D-x86_64.AppImage
+~/Applications/Blackbyrd3D-x86_64.AppImage
+```
+
+The first start adds Blackbyrd3D to the app menu. *Help > Remove
+Blackbyrd3D from the App Menu* takes it out again.
+
 The GUI needs a GPU with OpenGL 3.3 drivers (any normal desktop). Headless
 use (`byrd3d-batch`, the MCP server, file conversion) works anywhere.
 

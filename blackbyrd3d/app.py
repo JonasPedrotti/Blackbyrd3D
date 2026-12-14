@@ -4175,7 +4175,9 @@ class MainWindow(QMainWindow):
 
     def _remove_from_desktop(self):
         from .utils import file_assoc
-        _, message = file_assoc.remove_from_desktop()
+        removed, message = file_assoc.remove_from_desktop()
+        if removed:
+            self.cfg.set("file_assoc", "menu_removed", True)
         self.command_line.echo(message)
 
     def whats_new_due(self):
@@ -5046,6 +5048,8 @@ def run_app(app, splash=None):
     from .ui.welcome import WelcomeScreen, should_show as _welcome
     from .utils import file_assoc
 
+    if file_assoc.join_the_app_menu(window.cfg):
+        window.command_line.echo("Blackbyrd3D is now in your app menu.")
     file_assoc.follow_the_appimage()
 
     def after_welcome():
