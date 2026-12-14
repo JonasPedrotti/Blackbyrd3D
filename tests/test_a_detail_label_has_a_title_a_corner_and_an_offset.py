@@ -106,3 +106,44 @@ def test_the_dxf_writes_title_and_scale_right_aligned(sheet, tmp_path):
     assert texts["Lageplan"].dxf.halign == 2          # right
     assert texts["Lageplan"].dxf.align_point[0] == pytest.approx(
         det.x + det.w - det.label_offset)
+
+
+def test_the_size_sets_the_lettering_and_the_line_spacing():
+    lines = detail_label_placed(
+        _detail(label_title="Plan", label_corner="top-left",
+                label_offset=2.0, label_height=5.0), "m")
+    assert lines[0][2] == pytest.approx(100 - 2.0 - 5.0)
+    assert lines[1][2] == pytest.approx(lines[0][2] - 5.0 * LABEL_PITCH)
+
+
+def _white_pixels(background: bool) -> int:
+    from PySide6.QtGui import QColor, QImage, QPainter
+    from blackbyrd3d.ui.annot_paint import draw_detail_label
+    k = 10.0
+    img = QImage(1200, 1100, QImage.Format.Format_RGB32)
+    img.fill(QColor(0, 0, 0))
+    painter = QPainter(img)
+    draw_detail_label(painter, lambda x, y: (x * k, (110 - y) * k), k,
+                      _detail(label_title="Plan",
+                              label_background=background), "m")
+    painter.end()
+    return sum(img.pixelColor(x, y).red() == 255
+               for x in range(100, 400, 3) for y in range(700, 1100, 3))
+
+
+def test_a_white_background_is_painted_behind_the_label(_qapp):
+    assert _white_pixels(False) == 0
+    assert _white_pixels(True) > 100
+
+
+def test_properties_set_size_and_background(sheet):
+    w, lay = sheet
+    _pick(w, lay.details[0])
+    size = w.properties.findChild(QDoubleSpinBox, "detail_label_size")
+    assert size is not None and not size.isHidden()
+    assert size.value() == pytest.approx(LABEL_HEIGHT)
+    size.setValue(4.0)
+    det = w.scene.layouts[0].details[0]
+    assert det.label_height == 4.0
+    _box(w, "detail_label_background").click()
+    assert det.label_background

@@ -1144,21 +1144,13 @@ class LayoutView:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         self._paint_cut_fills(painter)
         # detail scale labels
-        from ..core.layout import LABEL_HEIGHT, detail_label_placed
-        painter.setPen(QPen(QColor(90, 95, 105)))
-        font = QFont("sans")
-        font.setPixelSize(max(int(LABEL_HEIGHT * self.px_per_mm), 7))
-        painter.setFont(font)
-        metrics = painter.fontMetrics()
+        from .annot_paint import draw_detail_label
         for detail in lay.details:
             # its view's lock: the frame's own is shown by its fading
-            extra = "  [view locked]" if detail.locked else ""
-            for text, x, y, align in detail_label_placed(
-                    detail, self.vp.scene.units, extra):
-                sx, sy = self.paper_to_screen(x, y)
-                if align == "right":
-                    sx -= metrics.horizontalAdvance(text)
-                painter.drawText(int(sx), int(sy), text)
+            draw_detail_label(painter, self.paper_to_screen, self.px_per_mm,
+                              detail, self.vp.scene.units,
+                              "  [view locked]" if detail.locked else "",
+                              min_px=7)
         self._paint_selection(painter)
         from . import annot_paint
         scene = self.vp.scene

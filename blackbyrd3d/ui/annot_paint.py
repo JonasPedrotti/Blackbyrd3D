@@ -51,6 +51,42 @@ def _line(painter, to_dev, a, b):
                      QPointF(*to_dev(b[0], b[1])))
 
 
+LABEL_INK = QColor(90, 95, 105)
+
+
+def draw_detail_label(painter, to_dev, k, detail, units, extra="",
+                      min_px=1):
+    """A detail's label, its title over its scale, on white when it asks
+    for it. `k` is device units to the paper mm, `min_px` the smallest
+    lettering worth drawing."""
+    from PySide6.QtCore import QPointF, QRectF
+    from ..core.layout import detail_label_placed, label_height_of
+    placed = detail_label_placed(detail, units, extra)
+    if not placed:
+        return
+    font = QFont("sans")
+    font.setPixelSize(max(int(round(label_height_of(detail) * k)), min_px))
+    painter.setFont(font)
+    metrics = painter.fontMetrics()
+    rows = []
+    for text, x, y, align in placed:
+        dx, dy = to_dev(x, y)
+        width = metrics.horizontalAdvance(text)
+        rows.append((text, dx - width if align == "right" else dx, dy,
+                     width))
+    if detail.label_background:
+        pad = 0.15 * metrics.height()
+        left = min(r[1] for r in rows) - pad
+        right = max(r[1] + r[3] for r in rows) + pad
+        top = min(r[2] for r in rows) - metrics.ascent() - pad
+        bottom = max(r[2] for r in rows) + metrics.descent() + pad
+        painter.fillRect(QRectF(left, top, right - left, bottom - top),
+                         QColor(255, 255, 255))
+    painter.setPen(QPen(LABEL_INK))
+    for text, dx, dy, _width in rows:
+        painter.drawText(QPointF(dx, dy), text)
+
+
 def draw_note(painter, to_dev, k, note, scene=None):
     height = note_text_height(note, scene)
     if note.background:

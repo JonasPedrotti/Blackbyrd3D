@@ -36,7 +36,8 @@ from ..core.layout import (DETAIL_MODES, DETAIL_VIEWS, LABEL_CORNERS,
                            PAPER_SIZES, SECTION_FILLS,
                            DetailView, PaperObject, TextNote,
                            detail_aimed_at, detail_view_name,
-                           hatch_patterns_of, parse_scale, pattern_label,
+                           hatch_patterns_of, label_height_of,
+                           parse_scale, pattern_label,
                            scale_presets, section_fills_of, sheet_label)
 from ..core.dimension import DimensionShape
 from ..core.level import LevelShape
@@ -1483,6 +1484,31 @@ class PropertiesPanel(QWidget):
         label_line.addWidget(self.detail_corner, 1)
         label_line.addWidget(self.detail_offset)
         form.addRow("Label at", self.detail_label_row)
+        self.detail_look_row = QWidget()
+        look_line = QHBoxLayout(self.detail_look_row)
+        look_line.setContentsMargins(0, 0, 0, 0)
+        look_line.setSpacing(4)
+        self.detail_label_size = _CompactSpin()
+        self.detail_label_size.setObjectName("detail_label_size")
+        self.detail_label_size.setRange(0.5, 50.0)
+        self.detail_label_size.setDecimals(1)
+        self.detail_label_size.setSingleStep(0.5)
+        self.detail_label_size.setSuffix(" mm")
+        self.detail_label_size.setKeyboardTracking(False)
+        self.detail_label_size.setToolTip("How high the label's lettering "
+                                          "is on paper")
+        self.detail_label_size.valueChanged.connect(
+            self._change_detail_label_size)
+        self.detail_label_ground = QCheckBox("White background")
+        self.detail_label_ground.setObjectName("detail_label_background")
+        self.detail_label_ground.setToolTip("White behind the label, so the "
+                                            "drawing does not run through it")
+        self.detail_label_ground.clicked.connect(
+            self._change_detail_label_ground)
+        look_line.addWidget(self.detail_label_size)
+        look_line.addWidget(self.detail_label_ground)
+        look_line.addStretch(1)
+        form.addRow("Label size", self.detail_look_row)
         # a detail only: the layers it leaves out (#38)
         self.detail_layers = _DetailLayers(self._set_detail_layers)
         form.addRow("Hidden here", self.detail_layers)
@@ -3150,6 +3176,7 @@ class PropertiesPanel(QWidget):
         self.form.setRowVisible(self.detail_show_row, detail)
         self.form.setRowVisible(self.detail_title, detail)
         self.form.setRowVisible(self.detail_label_row, detail)
+        self.form.setRowVisible(self.detail_look_row, detail)
         # one detail's own; refresh shows it again for a single detail
         self.form.setRowVisible(self.detail_layers, False)
         self.form.setRowVisible(self.detail_clips, False)
@@ -3446,6 +3473,10 @@ class PropertiesPanel(QWidget):
                 max(self.detail_corner.findData(detail.label_corner), 0))
         with QSignalBlocker(self.detail_offset):
             self.detail_offset.setValue(detail.label_offset)
+        with QSignalBlocker(self.detail_label_size):
+            self.detail_label_size.setValue(label_height_of(detail))
+        with QSignalBlocker(self.detail_label_ground):
+            self.detail_label_ground.setChecked(detail.label_background)
 
     def _change_detail_mode(self, name: str):
         detail = self._detail_pick()
@@ -3488,6 +3519,22 @@ class PropertiesPanel(QWidget):
             return
         self._paper_edit("detail label offset", detail,
                          label_offset=float(value))
+
+    def _change_detail_label_size(self, value: float):
+        detail = self._detail_pick()
+        if (self._updating or detail is None
+                or abs(detail.label_height - value) < 1e-9):
+            return
+        self._paper_edit("detail label size", detail,
+                         label_height=float(value))
+
+    def _change_detail_label_ground(self, on: bool):
+        detail = self._detail_pick()
+        if (self._updating or detail is None
+                or detail.label_background == bool(on)):
+            return
+        self._paper_edit("detail label background", detail,
+                         label_background=bool(on))
 
     def _change_detail_lock(self, on: bool):
         detail = self._detail_pick()

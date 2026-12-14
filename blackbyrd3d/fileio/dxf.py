@@ -1310,10 +1310,11 @@ def export_layout_dxf(window, layout, path: str) -> list:
                     add(poly, {"layer": "HIDDEN"})
         if detail.show_border:
             _add_box(msp, x0, y0, detail.w, detail.h, {"layer": "ANNOT"})
-        from ..core.layout import LABEL_HEIGHT, detail_label_placed
+        from ..core.layout import detail_label_placed, label_height_of
         for text, lx, ly, align in detail_label_placed(
                 detail, window.scene.units):
-            _add_sheet_text(msp, lx, ly, LABEL_HEIGHT, text, {"layer": "ANNOT"},
+            _add_sheet_text(msp, lx, ly, label_height_of(detail), text,
+                            {"layer": "ANNOT"},
                             right=align == "right")
 
     # geometry drawn on the paper itself: already in paper millimetres, which

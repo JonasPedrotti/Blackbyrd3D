@@ -55,6 +55,11 @@ def _uid() -> str:
     return uuid.uuid4().hex[:8]
 
 
+LABEL_CORNERS = ("bottom-left", "bottom-right", "top-left", "top-right")
+LABEL_HEIGHT = 2.6        # the label's em, paper mm
+LABEL_PITCH = 1.5         # baseline to baseline, in ems
+
+
 @dataclass
 class DetailView:
     id: str = field(default_factory=_uid)
@@ -82,6 +87,8 @@ class DetailView:
     label_title: str = ""
     label_corner: str = "bottom-left"
     label_offset: float = 1.5
+    label_height: float = LABEL_HEIGHT
+    label_background: bool = False         # white behind the label
     section_offset: float | None = None   # cut plane distance from target
     # layers this detail leaves out, as Rhino's per-detail visibility does
     # (a sublayer goes with its parent); the model itself is untouched
@@ -115,9 +122,10 @@ class DetailView:
         return format_scale(self.scale_denom, units)
 
 
-LABEL_CORNERS = ("bottom-left", "bottom-right", "top-left", "top-right")
-LABEL_HEIGHT = 2.6        # the label's em, paper mm
-LABEL_PITCH = 1.5         # baseline to baseline, in ems
+def label_height_of(detail) -> float:
+    """The label's em in paper mm, the usual one for a size that is none."""
+    height = float(detail.label_height)
+    return height if height > 0 else LABEL_HEIGHT
 
 
 def detail_label_lines(detail, units: str, extra: str = "") -> list:
@@ -140,14 +148,15 @@ def detail_label_placed(detail, units: str, extra: str = "") -> list:
     corner = (detail.label_corner if detail.label_corner in LABEL_CORNERS
               else "bottom-left")
     gap = max(float(detail.label_offset), 0.0)
-    pitch = LABEL_HEIGHT * LABEL_PITCH
+    height = label_height_of(detail)
+    pitch = height * LABEL_PITCH
     right = corner.endswith("right")
     x = detail.x + detail.w - gap if right else detail.x + gap
     if corner.startswith("bottom"):
         last = detail.y + gap
         ys = [last + pitch * (len(lines) - 1 - i) for i in range(len(lines))]
     else:
-        first = detail.y + detail.h - gap - LABEL_HEIGHT
+        first = detail.y + detail.h - gap - height
         ys = [first - pitch * i for i in range(len(lines))]
     align = "right" if right else "left"
     return [(text, x, y, align) for text, y in zip(lines, ys)]
