@@ -62,11 +62,43 @@ def test_what_was_never_meshed_is_not_carried(tmp_path):
     assert not any(obj.mesh_ready for obj in scene.all())
 
 
-def test_meshes_from_another_release_are_made_afresh(tmp_path):
+def test_meshes_made_another_way_are_made_afresh(tmp_path):
     path = _saved(tmp_path)
     _rewritten(path, change_doc=lambda doc: doc.update(
         display_meshes="0.0.1/1"))
     assert not any(obj.mesh_ready for obj in _opened(path).all())
+
+
+def test_meshes_from_another_release_drawn_the_same_are_kept(tmp_path):
+    path = _saved(tmp_path)
+    key = tessellate.mesh_cache_key()
+    _rewritten(path, change_doc=lambda doc: doc.update(
+        display_meshes=f"0.16.1/{key}"))
+    assert all(obj.mesh_ready for obj in _opened(path).all())
+
+
+def test_a_measured_object_opens_knowing_its_box(tmp_path, monkeypatch):
+    """A big solid took half a second to measure, and the snaps measured
+    every object again after each open: one measured comes back with its
+    box, unmeasured. One never measured carries none."""
+    scene = Scene()
+    ball = scene.add(g.make_sphere((0, 0, 0), 5), name="Ball")
+    line = scene.add(g.make_line((0, 0, 0), (10, 0, 0)), name="Line")
+    scene.add(g.make_line((0, 5, 0), (10, 5, 0)), name="Unmeasured")
+    boxes = {"Ball": ball.bbox(), "Line": line.bbox()}
+    path = str(tmp_path / "drawing.byrd")
+    native.save_scene(scene, path)
+    with zipfile.ZipFile(path) as z:
+        doc = json.loads(z.read("document.json"))
+    kept = {od["name"]: od.get("bbox") for od in doc["objects"]}
+    assert kept == {name: [*lo, *hi] for name, (lo, hi) in boxes.items()} \
+        | {"Unmeasured": None}
+    opened = _opened(path)
+    monkeypatch.setattr(g, "bbox", lambda shape: (_ for _ in ()).throw(
+        AssertionError("measured again")))
+    for obj in opened.all():
+        if obj.name in boxes:
+            assert obj.bbox() == boxes[obj.name]
 
 
 def test_an_unreadable_mesh_is_made_afresh(tmp_path):

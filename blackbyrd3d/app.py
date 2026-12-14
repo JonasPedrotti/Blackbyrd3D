@@ -2973,6 +2973,7 @@ class MainWindow(QMainWindow):
                 self._import_showing_progress(path, replace=True, notes=notes)
                 if self.journal is not None:
                     self.journal.note_load(path)
+                self._warm_snaps_in_card()
                 from .examples import is_example
                 example = is_example(path)
                 self._opened_path = None if example else path
@@ -3001,6 +3002,24 @@ class MainWindow(QMainWindow):
         except Exception as exc:                              # noqa: BLE001
             self._abandon_open(cleared)
             QMessageBox.warning(self, "Open failed", str(exc))
+
+    def _warm_snaps_in_card(self):
+        """What the first snaps would stop for, worked out while the card
+        still says the drawing is opening: the user would rather wait there
+        than have it stutter for seconds once it can be worked on. The
+        drawing is in by now, so Cancel only stops the waiting; the panes
+        prepare the rest while idle, as they always did."""
+        cards = self._held_card or []
+
+        def report(fraction, message=""):
+            for card in cards:
+                card.setLabelText("Preparing snaps…")
+                card.setValue(int(fraction * 100))
+            QApplication.processEvents()
+            return not any(card.wasCanceled() for card in cards)
+
+        self.viewport.snaps.warm_all(fileio.throttled(report)
+                                     if cards else None)
 
     @contextlib.contextmanager
     def _views_held(self):

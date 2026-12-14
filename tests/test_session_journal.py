@@ -506,6 +506,44 @@ def test_a_fingerprint_measures_an_unchanged_object_once(rig, monkeypatch):
     assert sizes[2] == pytest.approx(125.0)
 
 
+def test_a_fingerprint_leaves_what_an_open_gave_unmeasured(
+        rig, tmp_path, monkeypatch):
+    """A replay reads an opened file again, so a fingerprint does not
+    measure what the file gave: an exact box of every object in a big
+    drawing held the window up for seconds after every open. What was
+    changed since is measured, and the replay still checks out."""
+    import blackbyrd3d.core.journal as journal_mod
+    from blackbyrd3d import fileio
+    scene, sel, hist, ctx, proc, journal = rig
+    donor = Scene()
+    donor.add(g.make_box((0, 0, 0), 4.0, 4.0, 4.0))
+    donor.add(g.make_sphere((20, 0, 0), 3.0))
+    path = str(tmp_path / "donor.byrd")
+    fileio.export_file(donor, path)
+    hist.checkpoint("open")
+    fileio.import_file(scene, path, replace=True)
+    journal.note_load(path)
+    measured = []
+    real = journal_mod.fingerprint_size
+
+    def counting(shape, kind):
+        measured.append(kind)
+        return real(shape, kind)
+
+    monkeypatch.setattr(journal_mod, "fingerprint_size", counting)
+    journal.write_fingerprint()
+    assert measured == []
+    box = scene.all()[0]
+    scene.replace_shape(box.id, g.make_box((0, 0, 0), 5, 5, 5))
+    journal.write_fingerprint()
+    assert measured == ["solid"]
+    journal.close()
+    r = Replayer(load_events(journal.path))
+    r.run()
+    assert r.fingerprints_checked == 2
+    assert r.verify() == []
+
+
 def test_the_fingerprint_catches_a_divergence(rig):
     scene, sel, hist, ctx, proc, journal = rig
     proc.run("box 0,0,0 10,10,0 10")

@@ -289,8 +289,9 @@ class DisplayMesh:
         return out
 
 
-# Raise whenever tessellate() draws the same shape differently, so meshes
-# a file carries from before are made afresh rather than shown as they were.
+# Raise whenever a shape is meshed differently, here or in a text, hatch,
+# dimension or level of its own, so meshes a file carries from before are
+# made afresh rather than shown as they were. A new release alone keeps them.
 MESH_CACHE_VERSION = 3
 
 _STORED = ("local", "normals", "triangles", "local_edges", "local_isos",
@@ -299,8 +300,14 @@ _STORED = ("local", "normals", "triangles", "local_edges", "local_isos",
 
 def mesh_cache_key() -> str:
     """What a stored mesh must have been made by to be used as it is."""
-    from .. import __version__
-    return f"{__version__}/{MESH_CACHE_VERSION}"
+    return str(MESH_CACHE_VERSION)
+
+
+def mesh_cache_fits(key) -> bool:
+    """Whether meshes stored under `key` are drawn as this release draws
+    them. Files up to 0.17.0 wrote "release/version"; the release is no
+    reason to mesh a drawing again."""
+    return str(key or "").rsplit("/", 1)[-1] == mesh_cache_key()
 
 
 def mesh_to_arrays(mesh: DisplayMesh) -> dict:

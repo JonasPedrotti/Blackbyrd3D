@@ -203,6 +203,7 @@ class SessionJournal:
         self._pending_ckpts: list[str] = []
         self._last_cp = None
         self._sizes: dict = {}       # id -> (shape, kind, size), see write_fingerprint
+        self._from_file: dict = {}   # id -> shape as a file gave it
         from .. import __version__
         self._write({"ev": "session", "ver": self.VERSION,
                      "app": __version__})
@@ -345,6 +346,8 @@ class SessionJournal:
         if self._pending_ckpts:
             self._pending_ckpts.pop()    # the open's own checkpoint
         made = [oid for oid in self.scene._order if oid not in self._shadow]
+        self._from_file = {}
+        self._remember_from_file(made)
         self._write({"ev": "load", "path": path, "made": made,
                      **file_stamp(path)})
         self._refresh_shadow()
@@ -362,10 +365,20 @@ class SessionJournal:
         if self._pending_ckpts:
             self._pending_ckpts.pop()    # the import's own checkpoint
         made = [oid for oid in self.scene._order if oid not in self._shadow]
+        self._remember_from_file(made)
         self._write({"ev": "import", "path": path, "made": made,
                      **file_stamp(path)})
         self._refresh_shadow()
         self._dirty = False
+
+    def _remember_from_file(self, ids):
+        """What a replay reads from the same file again, so a fingerprint
+        need not measure it: an exact box of every object in a big drawing
+        held the window up for ten seconds after it opened."""
+        for oid in ids:
+            obj = self.scene.objects.get(oid)
+            if obj is not None and obj.shape_ready:
+                self._from_file[oid] = obj.shape
 
     @_safe
     def note_document(self, path: str):
@@ -449,6 +462,9 @@ class SessionJournal:
                 # layers hold hundreds of hatches that was minutes of
                 # work after every open, and what deferring exists to avoid.
                 objs.append({"id": o.id, "kind": o.kind, "deferred": True})
+                continue
+            if self._from_file.get(o.id) is o.shape:
+                objs.append({"id": o.id, "kind": o.kind, "file": True})
                 continue
             known = self._sizes.get(o.id)
             if known is not None and known[0] is o.shape and known[1] == o.kind:
