@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Sheets have their own undo.** Undo on a sheet takes back only what was
+  done on the paper, undo in the model only what was done to the model.
+  Opening a drawing can no longer be undone, a click on a detail while
+  drawing stays on the paper, and a sheet's toolbar leaves out planes,
+  surfaces, solids, booleans and CAM.
 - **Recent files show more of their path.** The welcome screen names the
   folder above a document's folder too, as Projects/Housing.
 - **Detail display, tidied.** Hidden lines are a switch of Technical
