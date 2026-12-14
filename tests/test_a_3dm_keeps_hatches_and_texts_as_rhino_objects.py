@@ -216,3 +216,11 @@ def test_texts_ride_on_rhinos_default_style(tmp_path):
 
     ids = {str(t.Geometry.DimensionStyleId) for t in _of(model, r3.Text)}
     assert ids == {"25b90869-0022-4e04-b498-98b4175f65fd"}
+
+
+def test_a_font_not_installed_here_keeps_its_bold_and_italic(_qapp):
+    from blackbyrd3d.fileio.rhino import _font_style
+    missing = "No Such Font Blackbyrd"
+    assert _font_style(missing, True, False) == "Bold"
+    assert _font_style(missing, True, True) == "Bold Italic"
+    assert _font_style(missing, False, False) == ""
