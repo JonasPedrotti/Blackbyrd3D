@@ -301,8 +301,9 @@ def test_selhatch_selects_the_hatches(env):
 
 # --- it is not lost on the way out ------------------------------------------
 
-def test_a_line_hatch_leaves_a_3dm_as_its_curves(tmp_path):
-    """rhino3dm cannot write a hatch; a line hatch must not vanish."""
+def test_a_line_hatch_leaves_a_3dm_as_a_hatch(tmp_path):
+    """A line hatch must not vanish, nor fall apart into its lines
+    (test_a_3dm_keeps_hatches_and_texts_as_rhino_objects)."""
     import rhino3dm as r3
     from blackbyrd3d.core.scene import Scene
     from blackbyrd3d.fileio.rhino import export_3dm
@@ -312,9 +313,8 @@ def test_a_line_hatch_leaves_a_3dm_as_its_curves(tmp_path):
 
     export_3dm(scene, path)
 
-    curves = [o for o in r3.File3dm.Read(path).Objects
-              if isinstance(o.Geometry, r3.Curve)]
-    assert len(curves) >= 10, "its ten lines, and its boundary"
+    (hatch,) = r3.File3dm.Read(path).Objects
+    assert isinstance(hatch.Geometry, r3.Hatch)
 
 
 def test_a_hatch_snaps_to_its_boundary_not_its_lines():

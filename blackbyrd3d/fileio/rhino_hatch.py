@@ -32,6 +32,43 @@ TCODE_OPENNURBS_CLASS_DATA = 0x00020000 | TCODE_CRC | 0x7FFC
 
 FILL_SOLID, FILL_LINES = 0, 1
 
+# Rhino's system patterns by the index every file knows them by, as
+# (angle in degrees, base, offset, dashes) families
+SOLID_INDEX = -1
+SYSTEM_PATTERNS = {
+    -2: ("Hatch1", ((0.0, (0.0, 0.0), (0.0, 0.125), ()),)),
+    -3: ("Hatch2", ((0.0, (0.0, 0.0), (0.0, 0.375), ()),
+                    (0.0, (0.0, 0.0625), (0.0, 0.375), ()))),
+    -4: ("Hatch3", ((0.0, (0.0, 0.0), (0.0, 0.5), ()),
+                    (0.0, (0.0, 0.0625), (0.0, 0.5), ()),
+                    (0.0, (0.0, 0.125), (0.0, 0.5), ()))),
+    -5: ("HatchDash", ((0.0, (0.0, 0.0), (0.0, 0.25), ()),
+                       (0.0, (0.0, 0.125), (0.0, 0.25), (0.125, -0.125)))),
+    -6: ("Grid", ((0.0, (0.0, 0.0), (0.0, 0.25), ()),
+                  (90.0, (0.0, 0.0), (0.0, 0.25), ()))),
+    -7: ("Grid60", ((0.0, (0.0, 0.0), (0.0, 0.25), ()),
+                    (60.0, (0.0, 0.0), (0.0, 0.25), ()),
+                    (120.0, (0.0, 0.0), (0.0, 0.25), ()))),
+    -8: ("Plus", ((0.0, (-0.125, 0.0), (0.0, 1.0), (0.25, -0.75)),
+                  (90.0, (0.0, -0.125), (0.0, 1.0), (0.25, -0.75)))),
+    -9: ("Squares", ((0.0, (0.0, 0.0), (0.0, 0.25), (0.25, -0.25)),
+                     (90.0, (0.0, 0.0), (0.0, 0.25), (0.25, -0.25)))),
+}
+
+
+
+def system_pattern(index: int):
+    """The HatchPattern a file means by a negative index, which no table
+    holds, or None."""
+    if index == SOLID_INDEX:
+        return HatchPattern("Solid", solid=True)
+    name, families = SYSTEM_PATTERNS.get(index, (None, ()))
+    if name is None:
+        return None
+    return HatchPattern(name, "", tuple(
+        PatternLine(angle, base, offset, dashes)
+        for angle, base, offset, dashes in families))
+
 
 class _Reader:
     """Little-endian values off a byte string, from `at`."""

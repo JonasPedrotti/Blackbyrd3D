@@ -118,7 +118,7 @@ def test_3dm_export_and_reimport(scene, tmp_path):
     assert model is not None
     geos = [o.Geometry for o in model.Objects]
     assert any(isinstance(gg, r3.Curve) for gg in geos)
-    assert any(isinstance(gg, r3.Mesh) for gg in geos)
+    assert any(isinstance(gg, r3.Brep) for gg in geos)
 
     # and re-import into blackbyrd3d
     loaded = Scene()

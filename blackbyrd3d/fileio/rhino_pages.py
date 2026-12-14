@@ -458,7 +458,9 @@ class _PageReader:
         brep = r3.Brep.TryConvertBrep(geo)
         if brep is None:
             return
-        rhino_pattern = self.patterns.get(geo.PatternIndex)
+        from .rhino_hatch import system_pattern
+        rhino_pattern = (self.patterns.get(geo.PatternIndex)
+                         or system_pattern(geo.PatternIndex))
         scale = float(geo.PatternScale) or 1.0
         angle = math.degrees(float(geo.PatternRotation))
         if rhino_pattern is None:
