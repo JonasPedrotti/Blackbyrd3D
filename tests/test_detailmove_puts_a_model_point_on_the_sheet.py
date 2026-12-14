@@ -64,7 +64,7 @@ def test_a_locked_detail_keeps_its_view(env):
     assert det.target == before
 
 
-def test_outside_a_detail_it_says_where_to_go(env):
+def test_with_no_detail_picked_it_says_what_to_do(env):
     from tests.conftest import StubViewport
     scene, sel, hist, ctx, proc = env
     _sheet(scene)
@@ -73,4 +73,61 @@ def test_outside_a_detail_it_says_where_to_go(env):
     ctx.echo = said.append
     proc.run("detailmove")
     assert proc.active is None
-    assert any("inside a detail" in line for line in said)
+    assert any("Pick one detail" in line for line in said)
+
+
+class _Signal:
+    def emit(self, *args):
+        pass
+
+
+def _picked_on_the_sheet(ctx, detail):
+    """A sheet with `detail` picked on it and nothing entered."""
+    from tests.conftest import StubViewport
+
+    pane = StubViewport("sheet")
+    pane.update = lambda: None
+    pane.layoutSelectionChanged = _Signal()
+    lv = pane.layout_view
+    lv.vp = pane
+    lv.selected = [("detail", detail)]
+    lv._entered = lambda: (detail if lv.entered_detail == detail.id
+                           else None)
+
+    def go_into(d):
+        lv.entered_detail, lv.selected = d.id, []
+
+    def come_out():
+        lv.entered_detail = None
+
+    lv._go_into, lv._come_out = go_into, come_out
+    ctx.viewport = pane
+    return lv
+
+
+def test_a_detail_only_picked_moves_too_and_stays_picked(env):
+    scene, sel, hist, ctx, proc = env
+    det = _sheet(scene)
+    lv = _picked_on_the_sheet(ctx, det)
+    proc.run("detailmove")
+    assert lv.entered_detail == det.id
+    point = (694300.0, 5187500.0, 401.6)
+    proc.provide(point)
+    proc.provide((200.0, 190.0, 0.0))
+    assert proc.active is None
+    assert detail_project(det, point) == pytest.approx((200.0, 190.0),
+                                                       abs=1e-9)
+    assert lv.entered_detail is None
+    assert lv.selected == [("detail", det)]
+
+
+def test_cancelling_a_picked_detail_comes_back_out(env):
+    scene, sel, hist, ctx, proc = env
+    det = _sheet(scene)
+    before = list(det.target)
+    lv = _picked_on_the_sheet(ctx, det)
+    proc.run("detailmove")
+    proc.cancel()
+    assert lv.entered_detail is None
+    assert lv.selected == [("detail", det)]
+    assert det.target == before

@@ -315,16 +315,35 @@ def detail_moved_onto(detail, model_pt, paper_pt) -> list:
 
 @command("detailmove")
 def cmd_detailmove(ctx):
-    """Inside a detail, move what it shows: pick a point in the model, then
-    where it goes on the sheet, a corner or the middle of the detail's frame
-    say. The frame stays where it is."""
-    from ..core.layout import detail_project
+    """Move what a detail shows, the one you are inside or the one picked
+    on the sheet: pick a point in the model, then where it goes on the
+    sheet, a corner or the middle of the detail's frame say. The frame
+    stays where it is."""
     lv = getattr(ctx.viewport, "layout_view", None)
     detail = lv._entered() if lv is not None else None
-    if detail is None:
-        ctx.echo("This works inside a detail: double-click one on a sheet "
-                 "to go inside it first.")
+    if detail is not None:
+        yield from _move_detail_content(ctx, detail)
         return
+    picked = [item for kind, item in getattr(lv, "selected", ())
+              if kind == "detail"]
+    if len(picked) != 1:
+        ctx.echo("Pick one detail on the sheet, or double-click it to go "
+                 "inside, then run detailmove.")
+        return
+    # its model points are picked through it, so in it goes for the while,
+    # and out again after, with the detail still picked
+    detail = picked[0]
+    lv._go_into(detail)
+    try:
+        yield from _move_detail_content(ctx, detail)
+    finally:
+        lv._come_out()
+        lv.selected = [("detail", detail)]
+        lv.vp.layoutSelectionChanged.emit()
+
+
+def _move_detail_content(ctx, detail):
+    from ..core.layout import detail_project
     if detail.locked:
         ctx.echo("The detail is locked, so its view stays. "
                  "Run detaillock to unlock it.")
