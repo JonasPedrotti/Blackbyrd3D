@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Detail display, tidied.** Hidden lines are a switch of Technical
+  instead of a mode of their own, Ghosted is offered, and on a sheet the
+  pane's menu sets the detail's mode. A detail's Properties come in View,
+  Label and Visibility sections, with corners picked on a small frame, and
+  scales read 1:1.000. Older drawings open unchanged.
 - **DXF export fixed.** A drawing with a layer called 0 exports again,
   picking DXF in the chooser writes DXF, texts go out as DXF text, and an
   export of picked objects holds only their layers. The chooser starts on
