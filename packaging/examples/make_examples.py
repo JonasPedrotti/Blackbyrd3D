@@ -737,6 +737,8 @@ NO_GRID = {"flange", "stool", "quarter", "scan"}
 # screenshot, which runs from SPLIT_TOP to SPLIT_BOTTOM of the pane's width
 SPLIT = {"quarter": "ghosted"}
 SPLIT_TOP, SPLIT_BOTTOM = 0.71, 0.43
+# the drawing pane's size in the screenshots
+SHOT_SIZE = (1440, 900)
 
 EXAMPLES = (
     ("flange", build_flange, "top", "shaded"),
@@ -760,19 +762,21 @@ def _png(img) -> bytes:
 
 
 def _shot(window):
-    """What is on screen, overlays included: grab() leaves out what is
-    painted over the GL panes."""
+    """The drawing alone, without the window's menus, panels and the
+    labels and tabs that float over the pane."""
     from PySide6.QtGui import QCursor
     QCursor.setPos(window.screen().geometry().bottomRight())
     window.selection.clear()
+    window.viewport.world_axes_visible = False
+    window.viewport.update()
     _wait(400)
-    return window.screen().grabWindow(window.winId()).toImage()
+    return window.viewport.grabFramebuffer()
 
 
 def _split_shot(window, name, img):
     """`img` with the viewport right of a slanting cut in the display
     mode SPLIT names: two modes in one picture."""
-    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtCore import QPointF
     from PySide6.QtGui import QPainter, QPainterPath, QPen, QColor
     if name not in SPLIT:
         return img
@@ -783,36 +787,26 @@ def _split_shot(window, name, img):
     other = _shot(window)
     vp.set_display_mode(before)
     _wait(500)
-    dpr = img.devicePixelRatio()
-    tl = vp.mapTo(window, QPoint(0, 0))
-    x0, y0 = tl.x() * dpr, tl.y() * dpr
-    x1, y1 = x0 + vp.width() * dpr, y0 + vp.height() * dpr
-    row = window._space_tab_row
-    rtl = row.mapTo(window, QPoint(0, 0))
-    tabs = QPainterPath()
-    tabs.addRect(rtl.x() * dpr, rtl.y() * dpr,
-                 row.width() * dpr, row.height() * dpr)
     out = img.copy()
     out.setDevicePixelRatio(1.0)
     other.setDevicePixelRatio(1.0)
+    w, h = out.width(), out.height()
     p = QPainter(out)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    top = QPointF(x0 + (x1 - x0) * SPLIT_TOP, y0)
-    bottom = QPointF(x0 + (x1 - x0) * SPLIT_BOTTOM, y1)
+    top = QPointF(w * SPLIT_TOP, 0)
+    bottom = QPointF(w * SPLIT_BOTTOM, h)
     right = QPainterPath(top)
-    right.lineTo(x1, y0)
-    right.lineTo(x1, y1)
+    right.lineTo(w, 0)
+    right.lineTo(w, h)
     right.lineTo(bottom)
     right.closeSubpath()
-    p.setClipPath(right.subtracted(tabs))
+    p.setClipPath(right)
     p.drawImage(0, 0, other)
-    whole = QPainterPath()
-    whole.addRect(0, 0, out.width(), out.height())
-    p.setClipPath(whole.subtracted(tabs))
-    p.setPen(QPen(QColor(255, 255, 255, 200), 2 * dpr))
+    p.setClipping(False)
+    p.setPen(QPen(QColor(255, 255, 255, 200), 2 * img.devicePixelRatio()))
     p.drawLine(top, bottom)
     p.end()
-    out.setDevicePixelRatio(dpr)
+    out.setDevicePixelRatio(img.devicePixelRatio())
     return out
 
 
@@ -841,6 +835,13 @@ def main():
     window = MainWindow()
     window.resize(1440, 900)
     window.show()
+    _wait(800)
+    # grow the window until the drawing pane itself is SHOT_SIZE
+    vp = window.viewport
+    window.show_perspective_alone()
+    _wait(300)
+    window.resize(window.width() + SHOT_SIZE[0] - vp.width(),
+                  window.height() + SHOT_SIZE[1] - vp.height())
     _wait(800)
     args = sys.argv[1:]
     shots_only = "--shots-only" in args
