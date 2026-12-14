@@ -3211,6 +3211,33 @@ class Viewport(QOpenGLWidget):
             pictures.append(PictureShape(self._ghost_picture))
         self._draw_pictures(pictures, mvp)
 
+    def detail_pictures(self, detail) -> list:
+        """The model's pictures a detail shows, an orthophoto first of all."""
+        left_out = detail.left_out(self.scene)
+        return [obj.shape for obj in self.scene.visible_objects()
+                if obj.kind == "picture" and obj.id not in left_out]
+
+    def draw_detail_pictures(self, detail, mvp64, depth_test: bool = True):
+        """A detail's pictures through its own camera. Without a depth test
+        they lie under whatever is drawn next, as a hidden-line view needs."""
+        pictures = self.detail_pictures(detail)
+        if not pictures:
+            return
+        anchor = view_anchor(detail.target)
+        old = self._frame_anchor
+        self._frame_anchor = anchor
+        try:
+            if depth_test:
+                GL.glEnable(GL.GL_DEPTH_TEST)
+                GL.glDepthFunc(GL.GL_LEQUAL)
+            else:
+                GL.glDisable(GL.GL_DEPTH_TEST)
+            self._draw_pictures(pictures, anchored(mvp64, anchor))
+        finally:
+            self._frame_anchor = old
+            GL.glDepthFunc(GL.GL_LESS)
+            GL.glEnable(GL.GL_DEPTH_TEST)
+
     def _draw_pictures(self, pictures, mvp):
         """Draw already-resolved picture shapes in the caller's space."""
         if not pictures:
@@ -7384,6 +7411,7 @@ class Viewport(QOpenGLWidget):
                                    light_background=True,
                                    hidden_layers=detail.hidden_layers,
                                    hidden_objects=detail.hidden_objects)
+            self.draw_detail_pictures(detail, mvp64)
             img = fbo.toImage()
             fbo.release()
             ratio = self.devicePixelRatioF()
