@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **The AppImage puts itself in the app menu.** Its first start adds
+  Blackbyrd3D with its icon, without asking about file types first.
+
 ## 0.18.1
 
 - **The Linux AppImage starts again.** It stopped right away with

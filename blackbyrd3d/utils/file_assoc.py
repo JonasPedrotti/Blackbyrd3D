@@ -246,6 +246,25 @@ def _make_default_linux() -> tuple[bool, str]:
                   ".wyrm files.")
 
 
+def join_the_app_menu(config) -> bool:
+    """Put a started AppImage into the app menu, as an install would.
+
+    chmod +x and a first start is all an AppImage gets, and without this
+    the app was only in the menu once someone said yes to the file type
+    question. Skipped once the user took the entry away. True when added."""
+    if not (sys.platform.startswith("linux") and os.environ.get("APPIMAGE")):
+        return False
+    if config.get("file_assoc", "menu_removed", default=False):
+        return False
+    paths = _paths()
+    if os.path.exists(paths["desktop"]):
+        return False
+    _write(paths["desktop"], desktop_entry(exec_line()))
+    _write_icons(paths)
+    _refresh(paths)
+    return True
+
+
 def follow_the_appimage() -> bool:
     """Point the desktop entry at the AppImage running now, if it moved.
 

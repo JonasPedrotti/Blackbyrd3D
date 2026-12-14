@@ -290,3 +290,37 @@ def test_the_registration_can_be_taken_back(monkeypatch, tmp_path):
     assert not (share / "applications" / "blackbyrd3d.desktop").exists()
     assert not (share / "mime" / "packages" / "blackbyrd3d.xml").exists()
     assert not list((share / "icons").rglob("*.png"))
+
+
+def test_a_started_appimage_joins_the_app_menu(monkeypatch, tmp_path, config):
+    """chmod +x and one start is how people install an AppImage; the menu
+    entry must not wait for the file type question."""
+    share, _ = _linux_home(monkeypatch, tmp_path, "/home/u/Applications/B.AppImage")
+    assert file_assoc.join_the_app_menu(config)
+    desktop = (share / "applications" / "blackbyrd3d.desktop").read_text()
+    assert "Exec=/home/u/Applications/B.AppImage %F" in desktop
+    assert not file_assoc.join_the_app_menu(config), "already there"
+
+
+def test_an_entry_already_there_is_left_alone(monkeypatch, tmp_path, config):
+    share, _ = _linux_home(monkeypatch, tmp_path)
+    apps = share / "applications"
+    apps.mkdir(parents=True)
+    entry = "[Desktop Entry]\nExec=/src/.venv/bin/python -m blackbyrd3d.app %F\n"
+    (apps / "blackbyrd3d.desktop").write_text(entry)
+    assert not file_assoc.join_the_app_menu(config)
+    assert (apps / "blackbyrd3d.desktop").read_text() == entry
+
+
+def test_a_removed_entry_does_not_come_back(monkeypatch, tmp_path, config):
+    share, _ = _linux_home(monkeypatch, tmp_path)
+    config.set("file_assoc", "menu_removed", True)
+    assert not file_assoc.join_the_app_menu(config)
+    assert not (share / "applications").exists()
+
+
+def test_only_an_appimage_joins_the_menu(monkeypatch, tmp_path, config):
+    share, _ = _linux_home(monkeypatch, tmp_path)
+    monkeypatch.delenv("APPIMAGE")
+    assert not file_assoc.join_the_app_menu(config)
+    assert not (share / "applications").exists()
