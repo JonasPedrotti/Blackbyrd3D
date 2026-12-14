@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Big drawings open ready to work.** A .byrd keeps its display meshes
+  across updates and its objects' boxes, opening no longer hangs at 100%,
+  and snaps are prepared behind the opening card, so nothing stutters
+  afterwards. Older versions still open these files.
 - **Export from the project's folder.** The export's file chooser opens
   where the open project lies, and a .byrd exported from a selection has
   a preview of only the exported objects.

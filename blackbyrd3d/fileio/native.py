@@ -416,7 +416,19 @@ def _object_to_json(obj) -> dict:
         **({"instance": {"member": obj.block_member,
                          "matrix": blocks.flat(placed[1])}}
            if placed is not None else {}),
+        **_known_box(obj),
     }
+
+
+def _known_box(obj) -> dict:
+    """The exact box of an object, if it was measured: a solid took up to
+    half a second, and the snaps measured every object again behind the
+    card of every open. A mesh knows its own at once."""
+    cached = obj._bounds
+    if obj.kind == "mesh" or cached is None or cached[0] is not obj._shape:
+        return {}
+    lo, hi = cached[1]
+    return {"bbox": [float(c) for c in (*lo, *hi)]}
 
 
 def _hatching_0121_loses(scene) -> bool:
@@ -842,8 +854,8 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None):
                      user_text=user_text.cleaned(plane.get("user_text")),
                      linetype=plane.get("linetype", "ByLayer"),
                      draw_order=plane.get("draw_order", 0))
-    meshes_fit = (blobs is not None and doc.get("display_meshes")
-                  == tessellate.mesh_cache_key())
+    meshes_fit = (blobs is not None
+                  and tessellate.mesh_cache_fits(doc.get("display_meshes")))
     for bid, bd in doc.get("block_defs", {}).items():
         shapes = [geometry.shape_from_bytes(base64.b64decode(s))
                   for s in bd["shapes"]]
@@ -907,6 +919,9 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None):
                     blobs.read(od["display"]))
             except Exception:                              # noqa: BLE001
                 pass                    # meshed afresh, as it always was
+        box = od.get("bbox")
+        if box and len(box) == 6 and obj.shape_ready:
+            obj._bounds = (obj.shape, (tuple(box[:3]), tuple(box[3:])))
         if od.get("id"):
             object_id_map[od["id"]] = obj.id
         updates = {}

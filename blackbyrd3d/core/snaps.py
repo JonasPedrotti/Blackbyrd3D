@@ -806,6 +806,20 @@ class SnapIndex:
                 pass
         return True
 
+    def warm_all(self, progress=None):
+        """All of warm_step at once, for an open to finish behind its card:
+        a big drawing stuttered for seconds after it came up otherwise.
+        `progress(fraction)` answering False stops it."""
+        self.rewarm()
+        self.warm_step(0.0)
+        total = max(1, len(self._warm_queue))
+        if progress is not None and progress(0.0) is False:
+            return
+        while not self.warm_step(0.05):
+            if (progress is not None
+                    and progress(1.0 - len(self._warm_queue) / total) is False):
+                return
+
     def projected(self, point):
         """`point` at the Project height when Project is on."""
         if not self.project_enabled or point is None:

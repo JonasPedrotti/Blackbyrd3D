@@ -263,8 +263,9 @@ class Replayer:
             if obj is None:
                 self._mismatches.append(f"{r['id']}: missing after replay")
                 continue
-            if r.get("deferred"):
-                # not yet converted when recorded; its kind was a guess
+            if r.get("deferred") or r.get("file"):
+                # not yet converted when recorded, its kind a guess; or as
+                # the file gave it, which this run read again
                 continue
             if obj.kind != r["kind"]:
                 self._mismatches.append(
