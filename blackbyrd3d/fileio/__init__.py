@@ -387,6 +387,8 @@ def _add_items(scene, items: list, adding, layer_map=None,
         if meta.get("user_text"):
             # each object its own copy: several share one meta
             added.user_text = dict(meta["user_text"])
+        if meta.get("annotation"):
+            added.annotation = dict(meta["annotation"])
         if meta.get("clip_plane"):
             added.clip_plane = {**meta["clip_plane"],
                                 "on_in": list(meta["clip_plane"]["on_in"])}

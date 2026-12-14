@@ -5,8 +5,9 @@ extrusions and NURBS surfaces come in as untrimmed NURBS faces; meshes are
 sewn into shells. Layers (names/colors) and each object's Attribute User
 Text are preserved both ways.
 
-Export: curves as exact NURBS; surfaces and solids as meshes (render
-meshes — Rhino re-imports them fine; exact BREP export goes via STEP).
+Export: curves as exact NURBS; hatches and texts as Rhino hatches and
+texts (rhino_write); surfaces and solids as meshes (render meshes; exact
+BREP export goes via STEP).
 """
 
 from __future__ import annotations
@@ -37,7 +38,11 @@ from .obj import _shell_from_triangles
 from .progress import Cancelled, Progress
 # Safe to import at module level: the parallel importer only reaches back
 # into this module from inside its functions.
-from .rhino_hatch import read_hatch_patterns
+from .rhino_hatch import read_hatch_patterns, system_pattern
+from . import rhino_brep, rhino_write
+from ..core.dimension import DimensionShape
+from ..core.hatch import HatchShape
+from ..core.text_object import TextShape
 from . import rhino_parallel as _parallel
 from .rhino_parallel import (MIN_PARALLEL_BYTES, _spawn_executable,
                              import_3dm_parallel, worker_count)
@@ -1825,7 +1830,16 @@ def object_to_shapes(geo, report=None, patterns=None, source=None) -> list:
     step = report or Progress()
     shapes = []
     if isinstance(geo, r3.Dimension):
-        dim = dimension_to_shape(geo, _DIM_STYLES)
+        styles = _DIM_STYLES
+        if source is not None:
+            own = (text_overrides(source[0]).get(source[1]) or {}).get(
+                "dimension")
+            if own:
+                # a dimension set apart from its style: the style it
+                # rides on, with its own look over it
+                styles = {**styles, str(geo.DimensionStyleId): {
+                    **styles.get(str(geo.DimensionStyleId), {}), **own}}
+        dim = dimension_to_shape(geo, styles)
         return [dim] if dim is not None else []
     if isinstance(geo, r3.Hatch):
         return hatch_to_shapes(geo, _HATCH_PATTERNS if patterns is None
@@ -1950,6 +1964,16 @@ def clipping_plane(attrs, geo, meta: dict):
     return attrs.Name or name, face
 
 
+def text_dot(attrs, geo, meta: dict):
+    """(name, point) for a Rhino text dot, its words put in `meta` as the
+    point's label; None for anything else."""
+    if not isinstance(geo, r3.TextDot):
+        return None
+    loc = geo.Point
+    meta["annotation"] = {"text": str(geo.Text)}
+    return attrs.Name or "", geometry.make_point((loc.X, loc.Y, loc.Z))
+
+
 # Image bytes by texture path, read once however many frames show them.
 _IMAGES: dict = {}
 
@@ -2041,20 +2065,24 @@ def read_dim_styles(model) -> dict:
     out = {}
     for style in model.DimStyles:
         try:
-            arrow = str(style.ArrowType1).rsplit(".", 1)[-1].lower()
-            out[str(style.Id)] = {
-                "text_height": float(style.TextHeight),
-                "arrow_size": float(style.ArrowLength),
-                "arrow": "tick" if "tick" in arrow else "arrow",
-                "length_factor": float(style.LengthFactor) or 1.0,
-                "extension_offset": float(style.ExtensionLineOffset),
-                "extension_beyond": float(style.ExtensionLineExtension),
-                "text_gap": float(style.TextGap),
-                "font_family": _font_name(style),
-            }
+            out[str(style.Id)] = _dimension_look(style)
         except Exception:                                       # noqa: BLE001
             continue
     return out
+
+
+def _dimension_look(style) -> dict:
+    arrow = str(style.ArrowType1).rsplit(".", 1)[-1].lower()
+    return {
+        "text_height": float(style.TextHeight),
+        "arrow_size": float(style.ArrowLength),
+        "arrow": "tick" if "tick" in arrow else "arrow",
+        "length_factor": float(style.LengthFactor) or 1.0,
+        "extension_offset": float(style.ExtensionLineOffset),
+        "extension_beyond": float(style.ExtensionLineExtension),
+        "text_gap": float(style.TextGap),
+        "font_family": _font_name(style),
+    }
 
 
 def _lettering(style) -> dict:
@@ -2163,6 +2191,7 @@ def _read_text_overrides(path: str) -> dict:
                 style = r3.DimensionStyle.Decode(dict(
                     template, data=base64.b64encode(blob).decode()))
                 lettering = _lettering(style)
+                lettering["dimension"] = _dimension_look(style)
                 field = r3.DimensionStyle.Field
                 if not style.IsFieldOverridden(field.TextHeight):
                     del lettering["text_height"]
@@ -2555,6 +2584,8 @@ def hatch_to_shapes(geo, patterns: dict) -> list:
             if hasattr(shape, "ShapeType"):
                 faces.extend(geometry.faces_of(shape))
     pattern = patterns.get(geo.PatternIndex)
+    if pattern is None:
+        pattern = system_pattern(geo.PatternIndex)
     frame = np.eye(4)
     frame[:3, 0] = (plane.XAxis.X, plane.XAxis.Y, plane.XAxis.Z)
     frame[:3, 1] = (plane.YAxis.X, plane.YAxis.Y, plane.YAxis.Z)
@@ -2976,6 +3007,11 @@ def import_3dm(path: str, progress=None, units: str = "mm",
             counter += 1
             out.append((*clip, meta))
             continue
+        dot = text_dot(attrs, geo, meta)
+        if dot is not None:
+            counter += 1
+            out.append((dot[0] or f"3dm object {counter:02d}", dot[1], meta))
+            continue
         picture = picture_frame(attrs, geo, model)
         if picture is not None:
             counter += 1
@@ -3080,62 +3116,350 @@ def export_3dm(scene, path: str, only_ids: list | None = None,
     objs = scene.all()
     if only_ids:
         objs = [o for o in objs if o.id in only_ids]
-    materials = {}
+    out = _Out(scene, model, int(version), layer_index)
     # each group an object sits in one of the file's, outermost first: Rhino
     # keeps an object in all of them, and nests them by what they hold
-    group_index = {}
     for obj in objs:
         for gid in group_chain(obj.group_id):
-            if gid not in group_index:
-                model.Groups.Add(r3.Group())
-                group_index[gid] = len(group_index)
-    for n, obj in enumerate(objs):
+            out.group(gid)
+    if any(o.clip_plane for o in objs):
+        lo, hi = _extent(objs)
+        out.view_ids = rhino_write.standard_views(model, lo, hi)
+    instances, loose = _instances(scene, objs)
+    for n, obj in enumerate(loose):
         if progress is not None:
-            progress(n / len(objs))
+            progress(n / max(1, len(loose) + len(instances)))
+        out.add(obj)
+    for n, (bid, members, matrix) in enumerate(instances):
+        if progress is not None:
+            progress((len(loose) + n) / (len(loose) + len(instances)))
+        out.place(bid, members, matrix)
+
+    if not model.Write(path, int(version)):
+        raise IOError(f"Could not write 3dm file: {path}")
+    rhino_write.write_pattern_table(path, out.patterns.table)
+
+
+def _extent(objs) -> tuple:
+    lo, hi = np.full(3, np.inf), np.full(3, -np.inf)
+    for obj in objs:
+        try:
+            a, b = geometry.bbox(obj.shape)
+        except Exception:                                       # noqa: BLE001
+            continue
+        lo, hi = np.minimum(lo, a), np.maximum(hi, b)
+    if not np.isfinite(lo).all():
+        return (0.0, 0.0, 0.0), (1.0, 1.0, 1.0)
+    return tuple(lo), tuple(hi)
+
+
+def _instances(scene, objs) -> tuple:
+    """([(block id, members, placement)], the rest): the objects that
+    together place one block whole and untouched, as Rhino places a
+    block, and every other object on its own."""
+    found, loose = {}, []
+    for obj in objs:
+        chain = group_chain(obj.group_id)
+        base = scene.instance_base(obj)
+        if obj.block_id not in scene.block_defs or not chain \
+                or base is None:
+            loose.append(obj)
+            continue
+        found.setdefault((obj.block_id, chain[-1]), []).append(
+            (obj, base[1]))
+    instances = []
+    for (bid, _group), placed in found.items():
+        members = [o for o, _m in placed]
+        shapes = scene.block_defs[bid].get("shapes", ())
+        matrix = placed[0][1]
+        whole = (sorted(o.block_member for o in members)
+                 == list(range(len(shapes))))
+        if whole and all(np.allclose(m, matrix, atol=1e-9)
+                         for _o, m in placed):
+            instances.append((bid, members, matrix))
+        else:
+            loose.extend(members)
+    return instances, loose
+
+
+class _Out:
+    """Everything going into one .3dm: what each object is written as,
+    and the patterns, looks, materials, groups and blocks they share."""
+
+    def __init__(self, scene, model, version: int, layer_index: dict):
+        self.scene, self.model, self.version = scene, model, version
+        self.layer_index = layer_index
+        self.patterns = rhino_write.Patterns()
+        self.looks = rhino_write.Looks()
+        self.materials = {}
+        self.groups = {}
+        self.definitions = {}
+        self.view_ids = {}
+        self.pictures = {}
+
+    def group(self, gid=None) -> int:
+        """The file's group for `gid`, or a new one of its own."""
+        if gid is None or gid not in self.groups:
+            self.model.Groups.Add(r3.Group())
+            index = len(self.model.Groups) - 1
+            if gid is None:
+                return index
+            self.groups[gid] = index
+        return self.groups[gid]
+
+    def attributes(self, obj, groups=True) -> r3.ObjectAttributes:
         attrs = r3.ObjectAttributes()
         attrs.Name = obj.name
-        attrs.LayerIndex = layer_index.get(obj.layer_id, 0)
+        attrs.LayerIndex = self.layer_index.get(obj.layer_id, 0)
         # Hidden goes with the object: a file saved mid-work should open
         # elsewhere looking the way it was left (GitHub #5).
         attrs.Visible = bool(obj.visible)
-        # An object that overrides its layer has to say so, or opening a file
-        # and saving it flattens every object onto its layer's colour.
+        # An object that overrides its layer has to say so, or opening a
+        # file and saving it flattens every object onto its layer's colour.
         if obj.color is not None:
-            attrs.ObjectColor = (int(obj.color[0] * 255),
-                                 int(obj.color[1] * 255),
-                                 int(obj.color[2] * 255), 255)
-            attrs.ColorSource = r3.ObjectColorSource.ColorFromObject
+            _colour(attrs, obj.color)
         if obj.material:
-            attrs.MaterialIndex = _write_material(model, materials,
+            attrs.MaterialIndex = _write_material(self.model, self.materials,
                                                   obj.material)
             attrs.MaterialSource = r3.ObjectMaterialSource.MaterialFromObject
         for key, value in (obj.user_text or {}).items():
             attrs.SetUserString(key, value)
-        for gid in group_chain(obj.group_id):
-            attrs.AddToGroup(group_index[gid])
-        # rhino3dm cannot write a hatch, so a line hatch leaves as the
-        # curves it is drawn with rather than as a mesh with no faces,
-        # which is nothing; a solid one leaves as its filled mesh (#33)
-        if obj.kind == "curve" or (obj.kind == "hatch"
-                                   and not obj.shape.solid):
-            exported = False
-            for edge in geometry.edges_of(obj.shape):
-                nc = _shape_to_r3_curve(edge)
-                if nc is not None:
-                    model.Objects.AddCurve(nc, attrs)
-                    exported = True
-            if exported:
-                continue
-        mesh = tessellate(obj.shape)
+        if groups:
+            for gid in group_chain(obj.group_id):
+                attrs.AddToGroup(self.group(gid))
+        if obj.draw_order:
+            attrs.DisplayOrder = int(obj.draw_order)
+        return attrs
+
+    def add(self, obj):
+        items = self.geometries(obj, obj.shape)
+        own = self.group() if len(items) > 1 and _of_parts(obj.shape) \
+            else None
+        for geo, tweak in items:
+            attrs = self.attributes(obj)
+            if own is not None:
+                attrs.AddToGroup(own)
+            if tweak is not None:
+                tweak(attrs)
+            self.model.Objects.Add(geo, attrs)
+
+    def place(self, bid, members, matrix):
+        """A block instance: its definition written once, then placed."""
+        if bid not in self.definitions:
+            geos, attrs = [], []
+            for obj in sorted(members, key=lambda o: o.block_member):
+                base = self.scene.block_defs[bid]["shapes"][obj.block_member]
+                for geo, tweak in self.geometries(obj, base):
+                    a = self.attributes(obj, groups=False)
+                    a.Name = _member_name(obj.name, len(members))
+                    if tweak is not None:
+                        tweak(a)
+                    geos.append(geo)
+                    attrs.append(a)
+            name = self.scene.block_defs[bid].get("name") or "Block"
+            index = self.model.InstanceDefinitions.Add(
+                name, "", "", "", r3.Point3d(0, 0, 0), tuple(geos),
+                tuple(attrs))
+            self.definitions[bid] = self.model.InstanceDefinitions[index].Id
+        xform = r3.Transform(1.0)
+        for r in range(4):
+            for c in range(4):
+                setattr(xform, f"M{r}{c}", float(matrix[r, c]))
+        first = members[0]
+        attrs = self.attributes(first, groups=False)
+        attrs.Name = _instance_name(first.name, len(members))
+        attrs.ColorSource = r3.ObjectColorSource.ColorFromLayer
+        for gid in group_chain(first.group_id)[:-1]:
+            attrs.AddToGroup(self.group(gid))
+        self.model.Objects.AddInstanceObject(
+            r3.InstanceReference(self.definitions[bid], xform), attrs)
+
+    # ------------------------------------------------ one shape, as Rhino's
+
+    def geometries(self, obj, shape) -> list:
+        """[(Rhino geometry, attribute tweak or None)] for one shape."""
+        from ..core.hatch import HatchGroup
+        from ..core.level import LevelShape
+        from ..core.mesh import MeshShape
+        from ..core.picture import PictureShape
+        rw = rhino_write
+        if isinstance(shape, TextShape):
+            text = rw.text_of(shape, self.looks)
+            return [(text, None)] if text is not None else \
+                self._curves(shape)
+        if isinstance(shape, DimensionShape):
+            dim = rw.dimension_of(shape, self.looks)
+            return [(dim, None)] if dim is not None else self._curves(shape)
+        if isinstance(shape, LevelShape):
+            curves, hatches, texts = shape.cast()
+            return [item for part in (*curves, *hatches, *texts)
+                    for item in self.geometries(obj, part)]
+        if isinstance(shape, HatchGroup):
+            return [item for part in _children(shape)
+                    for item in self.geometries(obj, part)]
+        if isinstance(shape, HatchShape):
+            return self._hatch(obj, shape)
+        if isinstance(shape, PictureShape):
+            return self._picture(obj, shape)
+        if isinstance(shape, MeshShape):
+            return self._mesh(shape)
+        kind = geometry.shape_kind(shape)
+        if kind == "pointcloud":
+            return []
+        if kind == "point" and shape.ShapeType() != occ.VERTEX:
+            return [item for part in _children(shape)
+                    for item in self.geometries(obj, part)]
+        if kind == "point":
+            p = r3.Point3d(*geometry.point_coords(shape))
+            text = (obj.annotation or {}).get("text")
+            return [(r3.TextDot(text, p) if text else r3.Point(p), None)]
+        if kind == "curve":
+            curves = rw.curves_of(shape)
+            if curves:
+                return [(c, None) for c in curves]
+            return self._curves(shape)
+        if kind in ("surface", "solid"):
+            if obj.clip_plane and kind == "surface":
+                clip = self._clipping(obj, shape)
+                if clip:
+                    return clip
+            brep = rhino_brep.brep_object(shape)
+            if brep is not None:
+                return [(brep, None)]
+        if kind == "compound":
+            parts = _children(shape)
+            if len(parts) > 1:
+                return [item for part in parts
+                        for item in self.geometries(obj, part)]
+        return self._mesh(shape)
+
+    def _curves(self, shape) -> list:
+        """Its edges as NURBS curves, what anything drawn in lines falls
+        back to."""
+        out = []
+        for edge in geometry.edges_of(shape):
+            nc = _shape_to_r3_curve(edge)
+            if nc is not None:
+                out.append((nc, None))
+        return out
+
+    def _mesh(self, shape) -> list:
+        mesh = tessellate(shape)
         if not mesh.has_faces:
-            continue
+            return []
         rm = r3.Mesh()
         for v in mesh.vertices:
             rm.Vertices.Add(float(v[0]), float(v[1]), float(v[2]))
         for t in mesh.triangles:
             rm.Faces.AddFace(int(t[0]), int(t[1]), int(t[2]))
         rm.Normals.ComputeNormals()
-        model.Objects.AddMesh(rm, attrs)
+        return [(rm, None)]
 
-    if not model.Write(path, int(version)):
-        raise IOError(f"Could not write 3dm file: {path}")
+    def _hatch(self, obj, shape) -> list:
+        """A Rhino hatch in the colour it is filled with here: Rhino fills
+        a hatch in the object's. Rhino 5 knows no system patterns, so a
+        line hatch goes to it as the lines it is drawn with, and a solid
+        one as its filled mesh (#33)."""
+        if self.version >= 6:
+            index, scale = self.patterns.index_and_scale(shape)
+            hatch = rhino_write.hatch_object(shape.region, shape.frame, index,
+                                             scale, math.radians(shape.angle))
+            if hatch is not None:
+                tweak = None
+                if str((obj.hatch_style or {}).get("color", "")
+                       ).startswith("#"):
+                    color, _ground = self.scene.hatch_look_of(obj)
+                    if color is not None:
+                        def tweak(attrs, color=color):
+                            _colour(attrs, color)
+                return [(hatch, tweak)]
+        if not shape.solid:
+            return self._curves(shape)
+        return self._mesh(shape)
+
+    def _clipping(self, obj, shape) -> list:
+        import uuid
+        face = geometry.faces_of(shape)
+        if len(face) != 1:
+            return []
+        object_id = uuid.uuid4()
+        geo = rhino_write.clipping_object(face[0], obj.clip_plane,
+                                          self.view_ids, object_id)
+        if geo is None:
+            return []
+
+        def tweak(attrs):
+            attrs.Id = object_id
+        return [(geo, tweak)]
+
+    def _picture(self, obj, shape) -> list:
+        """A picture frame as Rhino's Picture makes one: a rectangle
+        wearing a material whose bitmap is the image, the image embedded
+        in the file."""
+        data = shape.plane.get("image_data")
+        if not data or shape.plane.get("region_brep"):
+            return self._mesh(shape)
+        path = self._embedded(shape.plane.get("path") or "picture.png", data)
+        if path is None:
+            return self._mesh(shape)
+        material = r3.Material()
+        material.Name = os.path.basename(path)
+        material.SetBitmapTexture(path)
+        index = self.model.Materials.Add(material)
+
+        def tweak(attrs):
+            attrs.MaterialIndex = index
+            attrs.MaterialSource = r3.ObjectMaterialSource.MaterialFromObject
+        return [(rhino_write.picture_object(shape), tweak)]
+
+    def _embedded(self, name: str, data: bytes) -> str | None:
+        """The path a picture's image is embedded in the file under."""
+        import hashlib
+        import tempfile
+        key = hashlib.sha1(data).hexdigest()
+        if key in self.pictures:
+            return self.pictures[key]
+        folder = os.path.join(tempfile.gettempdir(), "blackbyrd3d-pictures",
+                              key[:12])
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, os.path.basename(name) or "picture.png")
+        with open(path, "wb") as fh:
+            fh.write(data)
+        embedded = r3.EmbeddedFile.Read(path)
+        if embedded is None:
+            return None
+        self.model.EmbeddedFiles.Add(embedded)
+        self.pictures[key] = path
+        return path
+
+
+def _instance_name(name: str, total: int) -> str:
+    """The instance a piece of a block was named after on the way in."""
+    return name if total == 1 else name.rsplit(": ", 1)[0]
+
+
+def _member_name(name: str, total: int) -> str:
+    """The piece's own name, without the instance's in front."""
+    return "" if total == 1 else name.rsplit(": ", 1)[-1]
+
+
+def _colour(attrs, color):
+    attrs.ObjectColor = (*(int(round(c * 255)) for c in color[:3]), 255)
+    attrs.ColorSource = r3.ObjectColorSource.ColorFromObject
+
+
+def _children(shape) -> list:
+    from OCP.TopoDS import TopoDS_Iterator
+    out, it = [], TopoDS_Iterator(shape)
+    while it.More():
+        out.append(it.Value())
+        it.Next()
+    return out
+
+
+def _of_parts(shape) -> bool:
+    """Whether a shape is one object here and several in Rhino, which a
+    group of its own keeps together."""
+    from ..core.hatch import HatchGroup
+    from ..core.level import LevelShape
+    return isinstance(shape, (LevelShape, HatchGroup))

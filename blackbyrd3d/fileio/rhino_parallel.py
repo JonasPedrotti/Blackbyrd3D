@@ -405,6 +405,10 @@ def _convert(indices: list[int]):
         if clip is not None:
             out.append((i, [(clip[0], meta, [_encode(clip[1])])], None))
             continue
+        dot = rhino.text_dot(attrs, geo, meta)
+        if dot is not None:
+            out.append((i, [(dot[0], meta, [_encode(dot[1])])], None))
+            continue
         picture = rhino.picture_frame(attrs, geo, _MODEL)
         if picture is not None:
             out.append((i, [(attrs.Name or "", meta, [_encode(picture)])],

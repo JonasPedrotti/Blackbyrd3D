@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **3dm export keeps every type.** Texts, hatches, dimensions, solids,
+  surfaces, lines, arcs, text dots, blocks, pictures and clipping planes
+  open in Rhino as Rhino's own objects instead of meshes and outlines.
+
 - **Opening card in the middle.** The card shown while a drawing opens
   sits centred over the window and no longer has a black frame around it.
 
