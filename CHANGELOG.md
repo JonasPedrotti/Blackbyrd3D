@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.18.1
 
-- The Linux AppImage starts again. It stopped right away with
+- **The Linux AppImage starts again.** It stopped right away with
   "python3.12: Not a directory".
 
 ## 0.18.0
