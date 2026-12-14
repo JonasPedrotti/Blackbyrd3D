@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **DXF export fixed.** A drawing with a layer called 0 exports again,
+  picking DXF in the chooser writes DXF, texts go out as DXF text, and an
+  export of picked objects holds only their layers. The chooser starts on
+  .byrd and lists .byrd, .3dm, DXF, STL and STEP first.
 - **Move a detail's content exactly.** `detailmove` puts a point of the
   model onto a point of the sheet, a corner of the detail's frame say,
   inside a detail or on one only picked on the sheet.

@@ -77,7 +77,7 @@ def test_export_starts_in_the_open_projects_folder(env, tmp_path):
 
     proc.run("export")
 
-    assert proc.request.default == str(tmp_path / "plans" / "untitled.step")
+    assert proc.request.default == str(tmp_path / "plans" / "untitled.byrd")
     proc.cancel()
 
 
@@ -89,5 +89,5 @@ def test_export_with_no_project_starts_at_home(env):
 
     proc.run("export")
 
-    assert proc.request.default == os.path.join("~", "untitled.step")
+    assert proc.request.default == os.path.join("~", "untitled.byrd")
     proc.cancel()
