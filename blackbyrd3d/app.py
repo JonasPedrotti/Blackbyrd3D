@@ -517,11 +517,20 @@ class MainWindow(QMainWindow):
     # -------------------------------------------------- keeping the panels put
 
     def _panel_column(self) -> list:
-        """The docks making up the right-hand column, if it is there at all.
-        A floating panel is its own window and says nothing about how much of
-        this one the column should hold."""
-        return [d for d in self._panel_docks
-                if d.isVisibleTo(self) and not d.isFloating()]
+        """The docks making up the panel column, on the right or else on the
+        left, if it is there at all. A floating panel is its own window and
+        says nothing about how much of this one the column should hold, and
+        one docked along the top or bottom is as wide as the window. A tab
+        behind another is left out: Qt parks it at a negative position."""
+        shown = [d for d in self._panel_docks
+                 if d.isVisibleTo(self) and not d.isFloating()
+                 and d.geometry().left() >= 0]
+        for area in (Qt.DockWidgetArea.RightDockWidgetArea,
+                     Qt.DockWidgetArea.LeftDockWidgetArea):
+            column = [d for d in shown if self.dockWidgetArea(d) == area]
+            if column:
+                return column
+        return []
 
     def _keep_panel_width(self):
         column = self._panel_column()
@@ -595,13 +604,11 @@ class MainWindow(QMainWindow):
 
     def _align_composer(self):
         ws = self.command_workspace
-        # Only what shows on the right: a panel docked elsewhere, or a tab
-        # behind another, which Qt parks at a negative position, would make
-        # the inset as wide as the window and grow it without end.
+        # measured to a column on the left, the inset would be as wide as
+        # the window and grow it without end
         column = [d for d in self._panel_column()
                   if self.dockWidgetArea(d)
-                  == Qt.DockWidgetArea.RightDockWidgetArea
-                  and d.geometry().left() >= 0]
+                  == Qt.DockWidgetArea.RightDockWidgetArea]
         inset = 0
         if column and ws.isVisible():
             ws_right = ws.mapTo(self, QPoint(ws.width(), 0)).x()
@@ -689,7 +696,7 @@ class MainWindow(QMainWindow):
                 and obj in self._panel_docks
                 and not getattr(self, "_settling", False)
                 and self.width() == self._settled_width
-                and not obj.isFloating() and obj.isVisibleTo(self)):
+                and obj in self._panel_column()):
             self._panel_width = event.size().width()
         return super().eventFilter(obj, event)
 

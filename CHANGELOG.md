@@ -6,7 +6,8 @@
   Blackbyrd3D with its icon, without asking about file types first.
 - **Panels dock on any side again.** Docking Properties or Layers left, top
   or bottom, or stacking them as tabs, no longer grows the window without
-  end, and a layout saved that way opens normally again.
+  end, also not when the window is resized, and a layout saved that way
+  opens normally again.
 
 ## 0.18.1
 
