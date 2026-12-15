@@ -595,7 +595,13 @@ class MainWindow(QMainWindow):
 
     def _align_composer(self):
         ws = self.command_workspace
-        column = self._panel_column()
+        # Only what shows on the right: a panel docked elsewhere, or a tab
+        # behind another, which Qt parks at a negative position, would make
+        # the inset as wide as the window and grow it without end.
+        column = [d for d in self._panel_column()
+                  if self.dockWidgetArea(d)
+                  == Qt.DockWidgetArea.RightDockWidgetArea
+                  and d.geometry().left() >= 0]
         inset = 0
         if column and ws.isVisible():
             ws_right = ws.mapTo(self, QPoint(ws.width(), 0)).x()
