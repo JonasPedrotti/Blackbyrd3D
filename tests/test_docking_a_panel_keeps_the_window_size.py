@@ -50,3 +50,18 @@ def test_panels_stacked_as_tabs_do_not_grow_the_window(win):
     width = win.width()
     win.tabifyDockWidget(win._prop_dock, win._layer_dock)
     _assert_stays(win, width)
+
+
+@pytest.mark.parametrize("area", ["Left", "Top", "Bottom", "Right"])
+def test_the_window_still_resizes_with_a_panel_docked_there(win, area):
+    """A panel along the top or bottom is as wide as the window. Held as
+    the column's width, it kept the window from ever getting smaller."""
+    held = win._panel_width
+    win.addDockWidget(getattr(Qt.DockWidgetArea, f"{area}DockWidgetArea"),
+                      win._layer_dock)
+    QTest.qWait(600)
+    assert win._panel_width == held
+    for width in (2200, 1800):
+        win.resize(width, 900)
+        _assert_stays(win, width)
+        assert win._prop_dock.width() == held
