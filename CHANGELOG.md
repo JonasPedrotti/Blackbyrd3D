@@ -23,6 +23,8 @@
 - **Mate works on geometry from Rhino.** Flat and round faces that came in
   as NURBS are taken, only faces Mate can use light up, and a click on
   another one asks again instead of ending the command.
+- **Zoom Extents finds models at survey coordinates.** It took them for a
+  single point and zoomed into nothing.
 
 ## 0.18.1
 
