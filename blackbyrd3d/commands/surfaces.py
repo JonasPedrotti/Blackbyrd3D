@@ -130,6 +130,14 @@ def cmd_extrude(ctx):
     closed = any(isinstance(c.shape, TextShape) or g.is_closed_curve(c.shape)
                  for c in curves)
     direction = _extrude_direction(ctx, curves)
+    flat = [c for c in curves if not isinstance(c.shape, TextShape)
+            and g.sweep_adds_nothing(c.shape, direction)]
+    if flat:
+        ctx.echo(f"Left out, as extruding would add nothing to what lies "
+                 f"along the direction: {', '.join(c.name for c in flat)}.")
+        curves = [c for c in curves if c not in flat]
+        if not curves:
+            return
 
     def _make(dist, cap):
         both = ctx.opt("BothSides", "No") == "Yes"
@@ -161,7 +169,11 @@ def cmd_extrude(ctx):
         try:
             return g.make_compound(_make(d, cap=_cap()))
         except g.GeometryError:
+            pass
+        try:
             return g.make_compound(_make(d, cap=False))
+        except g.GeometryError:
+            return None
 
     dp = yield PointReq(
         "Extrusion distance (click, or type a number)",
@@ -178,7 +190,9 @@ def cmd_extrude(ctx):
     keep = ctx.opt("KeepOriginal", "Yes") == "Yes"
     made = [ctx.scene.add(s) for s in _make(dist, cap)]
     if not keep:
-        for c in curves:
+        solids = [o.shape for o in made if o.kind == "solid"]
+        for c in curves + [f for f in flat if f.kind == "surface" and solids
+                           and g.swallowed_by(f.shape, solids)]:
             ctx.scene.remove(c.id)
     elif ctx.scene.record_history and not both:
         for result_index, o in enumerate(made):

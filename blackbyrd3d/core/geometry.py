@@ -729,16 +729,290 @@ def is_closed_curve(shape) -> bool:
 
 def extrude(shape, direction: Point, distance: float,
             cap: bool = False) -> TopoDS_Shape:
-    """Extrude a curve into a surface (or a capped solid if closed+cap)."""
+    """Extrude a curve into a surface (or a capped solid if closed+cap), a
+    surface into a solid. A polysurface makes one solid, with no walls left
+    inside where its faces meet. What would come out flat is refused."""
     d = _dir(direction)
+    if abs(float(distance)) < tight():
+        raise GeometryError("The extrusion needs a distance")
+    if sweep_adds_nothing(shape, direction):
+        raise GeometryError("This lies along the extrusion direction, so "
+                            "extruding it would add nothing")
     vec = gp_Vec(d.X(), d.Y(), d.Z()).Multiplied(float(distance))
     base = shape
+    sheet = shape_kind(shape) == "surface"
+    if sheet and any(_folds_over(f, (d.X(), d.Y(), d.Z()))
+                     for f in faces_of(shape)):
+        raise GeometryError("This surface curves back on itself along the "
+                            "extrusion direction, so the solid would run "
+                            "through itself")
+    if sheet and len(faces_of(shape)) > 1:
+        try:
+            whole = _swept_whole(shape, vec)
+        except Exception as exc:                           # noqa: BLE001
+            raise GeometryError("This polysurface does not extrude into a "
+                                "clean solid") from exc
+        if whole is None:
+            raise GeometryError("This polysurface does not extrude into a "
+                                "clean solid")
+        return whole
     if cap and is_closed_curve(shape):
         base = planar_face(shape)
     result = BRepPrimAPI_MakePrism(base, vec)
     if not result.IsDone():
         raise GeometryError("Extrusion failed")
-    return result.Shape()
+    out = result.Shape()
+    if sheet and not (is_valid(out) and abs(_rough_volume(out)) > 0):
+        raise GeometryError("This surface does not extrude into a clean solid")
+    return out
+
+
+def far_faces(solid, source, offset) -> list[int]:
+    """Which faces of `solid`, swept from the surface `source` by `offset`,
+    are its far end."""
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    far = math.sqrt(sum(float(v) ** 2 for v in offset))
+    if far < tight():
+        return []
+    way = [float(v) / far for v in offset]
+    there = translate(source, tuple(float(v) for v in offset))
+    out = []
+    for i, face in enumerate(faces_of(solid)):
+        if _sweep_side(face, way) != 1:
+            continue
+        points = _points_within(face) or [_pnt(face_point_normal(face)[0])]
+        near = BRepExtrema_DistShapeShape(
+            occ.BRepBuilderAPI_MakeVertex(points[0]).Vertex(), there)
+        if near.IsDone() and near.Value() <= tol():
+            out.append(i)
+    return out
+
+
+def _swept_whole(shape, vec) -> TopoDS_Shape | None:
+    """A polysurface swept along `vec` as one solid, or None when it does
+    not come out as a sound one.
+
+    Faces that meet and look the same way along the sweep go together,
+    without the walls between them. A face the sweep runs within has no
+    thickness to give and is left out: what stands on either side of it is
+    joined there.
+    """
+    import numpy as np
+    way = np.array([vec.X(), vec.Y(), vec.Z()]) / vec.Magnitude()
+    faces = faces_of(shape)
+    sides = [_sweep_side(f, way) for f in faces]
+    emap = occ.map_shapes(shape, occ.EDGE)
+    along = {}
+    for i, face in enumerate(faces):
+        for edge in edges_of(face):
+            along.setdefault(emap.FindIndex(edge), set()).add(i)
+    beside = [set() for _ in faces]
+    for near in along.values():
+        for i in near:
+            beside[i] |= {j for j in near if sides[i] == sides[j] != 0}
+
+    skins, done = [], set()
+    for start, side in enumerate(sides):
+        if side == 0 or start in done:
+            continue
+        group, queue = [], [start]
+        done.add(start)
+        while queue:
+            i = queue.pop()
+            group.append(faces[i])
+            queue += beside[i] - done
+            done |= beside[i]
+        skins.append(_swept_skin(group, vec))
+    if not skins:
+        return None
+    parts = [_solid_of(skin) for skin in skins]
+    if len(parts) == 1:
+        solid = parts[0]
+    else:
+        solid = None
+        if len(set(sides) - {0}) == 1:
+            level = [f for f, side in zip(faces, sides) if side == 0]
+            solid = _joined_at(level, skins, way, sum(map(volume, parts)))
+        if solid is None:
+            solid = parts[0]
+            for part in parts[1:]:
+                solid = boolean_union(solid, part)
+            solid = unwrap_compound(merge_coplanar_faces(solid))
+    if shape_kind(solid) != "solid" or not is_valid(solid):
+        return None
+    if len(parts) == 1:
+        return solid
+    # a boolean can lose a piece and still hand back a valid solid
+    sizes = [abs(volume(p)) for p in parts]
+    got = volume(solid)
+    if not max(sizes) * (1 - 1e-4) <= got <= sum(sizes) * (1 + 1e-4):
+        return None
+    if len(set(sides) - {0}) == 1 and not math.isclose(got, sum(sizes),
+                                                       rel_tol=1e-4):
+        return None
+    return solid
+
+
+def _joined_at(level: list, skins: list, way, want: float):
+    """Solids given by their skins, side by side with flat walls against
+    each other in the planes of the `level` faces, as one; None unless it
+    closes and holds the volume `want`.
+
+    The walls are taken from each other in their plane and the rest sewn:
+    uniting the solids fails where a vault's curved faces run into its
+    walls at a tangent.
+    """
+    import numpy as np
+
+    from .coplanar import _flat_side
+    planes = []
+    for face in level:
+        flat = _flat_side(face, tol())
+        if flat is None:
+            return None
+        n = flat.normal - way * (flat.normal @ way)
+        planes.append((flat.origin, n / np.linalg.norm(n)))
+    sewn = _sewn_across(planes, [f for skin in skins for f in skin], want)
+    return sewn and sewn[0]
+
+
+def _sewn_across(planes: list, rest: list, want: float):
+    """The faces `rest` of solids standing against each other in `planes`
+    (an origin and a normal each) as one shape, and whether more than two
+    faces meet at an edge of it; None unless it closes on the volume
+    `want`."""
+    import numpy as np
+    from OCP.Geom import Geom_Plane
+
+    from .coplanar import _flat_side, _laid_on
+    from .occ import BRepBuilderAPI_Sewing
+    for origin, n in planes:
+        sheets = {s: Geom_Plane(occ.gp_Pnt(*origin.tolist()),
+                                occ.gp_Dir(*(s * n).tolist()))
+                  for s in (1, -1)}
+        walls, others = {1: [], -1: []}, []
+        for f in rest:
+            side = _flat_side(f, tol())
+            if side is None or abs(side.normal @ n) < 1 - 1e-6 or np.abs(
+                    (side.points - origin) @ n).max() > tol():
+                others.append(f)
+                continue
+            s = 1 if side.normal @ n > 0 else -1
+            walls[s].append(_laid_on(sheets[s], f))
+        if walls[1] and walls[-1]:
+            rest = (others + _less(walls[1], walls[-1], sheets[1])
+                    + _less(walls[-1], walls[1], sheets[-1]))
+    sew = BRepBuilderAPI_Sewing(tol())
+    for f in rest:
+        sew.Add(f)
+    sew.Perform()
+    solids = [_solid_of(faces_of(s)) for s in joined_pieces(sew.SewedShape())]
+    if sew.NbFreeEdges() or not math.isclose(
+            sum(map(_rough_volume, solids)), want, rel_tol=1e-4):
+        return None
+    return (solids[0] if len(solids) == 1 else make_compound(solids),
+            sew.NbMultipleEdges() > 0)
+
+
+def _less(faces: list, taken: list, plane) -> list:
+    """Faces on `plane` without the part `taken` covers, in one piece each
+    where they touch."""
+    from .coplanar import _laid_on
+    turned = [_laid_on(plane, occ.to_face(f.Reversed())) for f in taken]
+    # copies, since a boolean widens the tolerances of what it is given
+    out = boolean_difference(copy_shape(make_compound(faces)),
+                             copy_shape(make_compound(turned)))
+    try:
+        return faces_of(merge_coplanar_faces(out))
+    except Exception:                                      # noqa: BLE001
+        return faces_of(out)                  # in more pieces, but all there
+
+
+def _sweep_side(face, way) -> int:
+    """Which side of `face` a sweep along `way` leaves by, 1 for the one it
+    faces and -1 for its back, or 0 when the sweep runs within it."""
+    from OCP.TopAbs import TopAbs_Orientation
+    most = max(_sweep_leans(face, way), key=abs, default=0.0)
+    if abs(most) < 1e-6:
+        return 0
+    if face.Orientation() == TopAbs_Orientation.TopAbs_REVERSED:
+        most = -most
+    return 1 if most > 0 else -1
+
+
+def _folds_over(face, way) -> bool:
+    """Does a sweep along `way` leave by both sides of `face`, as with a
+    tube pushed sideways?"""
+    leans = _sweep_leans(face, way)
+    if not leans or min(leans) > -1e-3 or max(leans) < 1e-3:
+        return False
+    # only now the dearer question of which of them lie within the trim
+    leans = _sweep_leans(face, way, inside=True)
+    return bool(leans) and min(leans) < -1e-3 and max(leans) > 1e-3
+
+
+def _sweep_leans(face, way, inside: bool = False) -> list:
+    """How far the normal of the surface under `face` leans along `way`, at
+    points across it, or only at those within its trim."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepLProp import BRepLProp_SLProps
+    from OCP.BRepTopAdaptor import BRepTopAdaptor_FClass2d
+    from OCP.gp import gp_Pnt2d
+    from OCP.TopAbs import TopAbs_State
+    surf = BRepAdaptor_Surface(face)
+    trim = BRepTopAdaptor_FClass2d(face, 1e-9) if inside else None
+    u0, u1 = surf.FirstUParameter(), surf.LastUParameter()
+    v0, v1 = surf.FirstVParameter(), surf.LastVParameter()
+    out = []
+    for a in (0.1, 0.3, 0.5, 0.7, 0.9):
+        for b in (0.1, 0.3, 0.5, 0.7, 0.9):
+            u, v = u0 + a * (u1 - u0), v0 + b * (v1 - v0)
+            if trim is not None and (trim.Perform(gp_Pnt2d(u, v))
+                                     != TopAbs_State.TopAbs_IN):
+                continue
+            props = BRepLProp_SLProps(surf, u, v, 1, 1e-9)
+            if props.IsNormalDefined():
+                n = props.Normal()
+                out.append(n.X() * way[0] + n.Y() * way[1] + n.Z() * way[2])
+    return out
+
+
+def _swept_skin(faces: list, vec) -> list:
+    """The outside of what faces that share edges sweep. The kernel makes a
+    solid of each; a wall between two of them belongs to both, the skin to
+    one."""
+    from OCP.BRep import BRep_Builder
+    from OCP.TopoDS import TopoDS_Shell
+    builder = BRep_Builder()
+    sheet = TopoDS_Shell()
+    builder.MakeShell(sheet)
+    for face in faces:
+        builder.Add(sheet, face)
+    swept = BRepPrimAPI_MakePrism(sheet, vec).Shape()
+    inside_out = _rough_volume(swept) < 0
+    swept = faces_of(swept)
+    fmap = occ.TopTools_IndexedMapOfShape()
+    index = [fmap.Add(f) for f in swept]
+    skin = [f for f, i in zip(swept, index) if index.count(i) == 1]
+    return [occ.to_face(f.Reversed()) for f in skin] if inside_out else skin
+
+
+def _solid_of(faces: list) -> TopoDS_Shape:
+    """The solid that faces sharing their edges close off."""
+    from OCP.BRep import BRep_Builder
+    from OCP.TopoDS import TopoDS_Shell
+
+    from .occ import BRepBuilderAPI_MakeSolid
+    builder = BRep_Builder()
+    shell = TopoDS_Shell()
+    builder.MakeShell(shell)
+    for face in faces:
+        builder.Add(shell, face)
+    shell.Closed(True)
+    solid = BRepBuilderAPI_MakeSolid(shell).Solid()
+    if _rough_volume(solid) < 0:
+        solid = occ.to_solid(solid.Reversed())
+    return solid
 
 
 def _contour_face(shape) -> TopoDS_Shape:
@@ -1204,9 +1478,9 @@ def sweep_adds_nothing(shape, direction: Point) -> bool:
     it. The gumball asks this once per axis so it only offers to grow a
     thing where growing it makes something.
 
-    Anything bent or curved has somewhere to go whichever way it is
-    pushed, so the answer for it is always no, and so it is for a solid,
-    which is not something a sweep can flatten.
+    A bent curve has somewhere to go whichever way it is pushed, so the
+    answer for it is always no, and so it is for a solid, which is not
+    something a sweep can flatten.
     """
     d = [float(v) for v in direction]
     reach = math.sqrt(sum(v * v for v in d))
@@ -1233,7 +1507,7 @@ def sweep_adds_nothing(shape, direction: Point) -> bool:
         u = [v / chord for v in span]
         cross = (u[1] * d[2] - u[2] * d[1], u[2] * d[0] - u[0] * d[2],
                  u[0] * d[1] - u[1] * d[0])
-        return math.sqrt(sum(v * v for v in cross)) < 1e-9
+        return math.sqrt(sum(v * v for v in cross)) < 1e-6
     if kind == "surface":
         # Face by face as they come, not faces_of: the gumball asks this
         # while it paints, and a converted mesh has a hundred thousand faces
@@ -1245,8 +1519,13 @@ def sweep_adds_nothing(shape, direction: Point) -> bool:
             try:
                 n = face_normal(occ.to_face(exp.Current()))
             except GeometryError:
-                return False              # not planar: it has somewhere to go
-            if abs(sum(n[i] * d[i] for i in range(3))) > 1e-9:
+                # flat but kept as NURBS, as Rhino does, or a curved wall
+                # that stands along the sweep
+                if _sweep_side(occ.to_face(exp.Current()), d) != 0:
+                    return False
+                exp.Next()
+                continue
+            if abs(sum(n[i] * d[i] for i in range(3))) > 1e-6:
                 return False
             exp.Next()
         return True
@@ -3154,7 +3433,10 @@ def offset_faces(shape, offsets: dict) -> TopoDS_Shape:
         raise GeometryError("Face offset failed — a distance is probably too "
                             "large for its face")
     out = unwrap_compound(out)
-    if abs(volume(out)) < tight() or not BRepCheck_Analyzer(out).IsValid():
+    size = volume(out)
+    # turned inside out is no better than flat, and the checker passes both
+    if (abs(size) < tight() or size * _rough_volume(shape) < 0
+            or not BRepCheck_Analyzer(out).IsValid()):
         raise GeometryError("Face offset produced an invalid solid")
     # One piece in, pieces out: the faces beside ran past each other and
     # the kernel kept what it could, scattered far beyond the shape (#160).
@@ -3215,11 +3497,21 @@ def offset_face(shape, face_index: int, distance: float) -> TopoDS_Shape:
     of its translated outline.  Curved faces retain the surface-offset
     behaviour used to grow, for example, a cylinder's wall.
     """
+    d = float(distance)
+    faces = faces_of(shape)
+    if 0 <= face_index < len(faces) and abs(d) >= tight():
+        normal = flat_normal(faces[face_index])
+        try:
+            along = normal and _held_end_carried(
+                shape, [face_index], [], [], tuple(v * d for v in normal))
+        except _EndBlocked:
+            along = None                      # a push may still carve there
+        if along:
+            return along
     shape = flat_faces_as_planes(shape)     # a flat Edge Surface is a plane
     faces = faces_of(shape)
     if not (0 <= face_index < len(faces)):
         raise GeometryError("Face index out of range")
-    d = float(distance)
     if abs(d) < tight():
         raise GeometryError("Distance is zero")
     try:
@@ -3578,6 +3870,162 @@ def _edge_drafted(shape, edge_index: int, delta: Point) -> TopoDS_Shape:
     return out
 
 
+class _EndBlocked(GeometryError):
+    """The other end of the solid is in the way of the one being moved."""
+
+
+def _held_end_carried(shape, faces, edges, vertices, delta):
+    """`_end_carried` for held parts, None as well where it fails for any
+    reason but the other end being in the way."""
+    shape = unwrap_compound(shape)
+    flist, elist, corners = faces_of(shape), edges_of(shape), vertices_of(shape)
+    if (any(not 0 <= int(i) < len(flist) for i in faces)
+            or any(not 0 <= int(i) < len(elist) for i in edges)
+            or any(not 0 <= int(i) < len(corners) for i in vertices)
+            or len(faces) == len(flist)):
+        return None
+    moving = {hash(v) for sub in ([flist[int(i)] for i in faces]
+                                  + [elist[int(i)] for i in edges])
+              for v in _corners_of(sub)}
+    moving |= {hash(corners[int(i)]) for i in vertices}
+    try:
+        return _end_carried(shape, moving, delta)
+    except _EndBlocked:
+        raise
+    except GeometryError:
+        return None
+
+
+def _end_carried(shape, moving: set, delta) -> TopoDS_Shape | None:
+    """A solid with the corners whose hashes are `moving` carried along its
+    own flat walls, or None where that is not all there is to it.
+
+    The walls only get longer or shorter, so they are drawn anew with their
+    outlines. The kernel's offset and draft want every face beside a moved
+    one to be a plane between straight edges, and the side of a vault is
+    not."""
+    import numpy as np
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    from OCP.BRepTools import BRepTools, BRepTools_WireExplorer
+    from OCP.Geom import Geom_Plane
+    from OCP.ShapeFix import ShapeFix_Face
+    from OCP.TopAbs import TopAbs_Orientation
+    from OCP.gp import gp_Dir, gp_Pln
+
+    from .coplanar import _flat_side
+    if shape_kind(shape) != "solid" or shape.ShapeType() != occ.SOLID:
+        return None
+    delta = np.asarray(delta, float)
+    far = float(np.linalg.norm(delta))
+    if far < tight():
+        return None
+    way = delta / far
+    carried, walls, still = [], [], []
+    for face in faces_of(shape):
+        own = [hash(v) in moving for v in _corners_of(face)]
+        (carried if own and all(own) else walls if any(own)
+         else still).append(face)
+    flats = [_flat_side(f, tol()) for f in walls]
+    if not carried or any(s is None or abs(float(s.normal @ way)) > 1e-6
+                          for s in flats):
+        return None
+    if all(isinstance(BRep_Tool.Surface_s(f), Geom_Plane)
+           and all(_straight(e) for e in edges_of(f)) for f in walls):
+        return None                           # the kernel's own ground
+
+    def at(edge, last):
+        curve = occ.edge_adaptor(edge)
+        return np.array(curve.Value(curve.LastParameter() if last else
+                                    curve.FirstParameter()).Coord())
+
+    redrawn = {}
+
+    def drawn(edge):
+        key = hash(edge)
+        if key not in redrawn:
+            edge = occ.to_edge(edge.Oriented(
+                TopAbs_Orientation.TopAbs_FORWARD))
+            own = [hash(v) in moving for v in _corners_of(edge)]
+            if not any(own):
+                redrawn[key] = edge
+            elif all(own):
+                redrawn[key] = occ.to_edge(translate(edge, tuple(delta)))
+            else:
+                a, b = at(edge, False), at(edge, True)
+                first = own[0] if len(own) == 2 else None
+                span = b - a
+                length = float(np.linalg.norm(span))
+                if (first is None or not _straight(edge) or length < tight()
+                        or abs(float(span @ way)) < length * (1 - 1e-9)):
+                    raise GeometryError("An edge beside the end leans")
+                c, d = (a + delta, b) if first else (a, b + delta)
+                if float((d - c) @ span) < tight() * length:
+                    raise _EndBlocked("This end would pass the other one")
+                redrawn[key] = BRepBuilderAPI_MakeEdge(
+                    _pnt(tuple(c.tolist())), _pnt(tuple(d.tolist()))).Edge()
+        return redrawn[key]
+
+    def outline(wire, face):
+        mk = BRepBuilderAPI_MakeWire()
+        walk = BRepTools_WireExplorer(wire, face)
+        n = 0
+        while walk.More():
+            edge = walk.Current()
+            mk.Add(occ.to_edge(drawn(edge).Oriented(edge.Orientation())))
+            n += 1
+            walk.Next()
+        if not mk.IsDone() or len(edges_of(mk.Wire())) != n:
+            raise GeometryError("A wall's outline does not close")
+        return mk.Wire()
+
+    made = []
+    for face, side in zip(walls, flats):
+        outer = BRepTools.OuterWire_s(face)
+        mk = BRepBuilderAPI_MakeFace(
+            gp_Pln(_pnt(tuple(side.origin.tolist())),
+                   gp_Dir(*side.normal.tolist())), outline(outer, face), True)
+        exp = TopExp_Explorer(face, occ.WIRE)
+        while exp.More():
+            wire = occ.to_wire(exp.Current())
+            if not wire.IsSame(outer):
+                mk.Add(outline(wire, face))
+            exp.Next()
+        if not mk.IsDone():
+            raise GeometryError("A wall could not be redrawn")
+        fix = ShapeFix_Face(mk.Face())
+        fix.Perform()
+        made.append(fix.Face())
+    ends = [occ.to_face(translate(f, tuple(delta))) for f in carried]
+    if still:
+        near = BRepExtrema_DistShapeShape(make_compound(ends),
+                                          make_compound(still))
+        was = BRepExtrema_DistShapeShape(make_compound(carried),
+                                         make_compound(still))
+        if near.Value() <= tol() < was.Value():
+            raise _EndBlocked("This end would run into the rest of the "
+                              "solid")
+    # each face where it was in the order, for what is held by its number
+    now = {hash(f): n for f, n in zip(walls + carried + still,
+                                      made + ends + still)}
+    order = faces_of(shape)
+    ref = next(i for i, f in enumerate(order) if hash(f) == hash(carried[0]))
+    out = _sewn_in_order(shape, [now[hash(f)] for f in order], ref)
+    push = gp_Vec(*delta.tolist())
+    grown = 0.0
+    for face in carried:
+        side = _flat_side(face, tol())
+        if side is not None:
+            grown += surface_area(face) * float(side.normal @ delta)
+        else:
+            grown += _sweep_side(face, way) * abs(_rough_volume(
+                BRepPrimAPI_MakePrism(face, push).Shape()))
+    if not math.isclose(_rough_volume(out), _rough_volume(shape) + grown,
+                        rel_tol=1e-4):
+        raise GeometryError("The end could not be carried there")
+    return out
+
+
 def move_parts(shape, faces, edges, delta: Point,
                vertices=()) -> TopoDS_Shape:
     """Move a set of faces, edges and corners of a solid together by
@@ -3605,6 +4053,9 @@ def move_parts(shape, faces, edges, delta: Point,
                        lambda c, f, e, v: move_parts(c, f, e, delta, vertices=v))
     if split is not None:
         return split
+    along = _held_end_carried(shape, faces, edges, vertices, delta)
+    if along is not None:
+        return along
     try:
         return _parts_drafted(shape, faces, edges, delta, vertices)
     except GeometryError:
@@ -5895,7 +6346,14 @@ def make_torus(center: Point, major_radius: float, minor_radius: float,
 # --- booleans ---------------------------------------------------------------
 
 def _boolean(op_cls, a, b, name: str) -> TopoDS_Shape:
-    op = op_cls(a, b)
+    from OCP.TopTools import TopTools_ListOfShape
+    op = op_cls()
+    for shape, hand in ((a, op.SetArguments), (b, op.SetTools)):
+        one = TopTools_ListOfShape()
+        one.Append(shape)
+        hand(one)
+    # or the kernel widens the tolerances of the shapes in the drawing
+    op.SetNonDestructive(True)
     op.Build()
     if not op.IsDone():
         raise GeometryError(f"Boolean {name} failed")
@@ -5907,6 +6365,165 @@ def _boolean(op_cls, a, b, name: str) -> TopoDS_Shape:
 
 def boolean_union(a, b) -> TopoDS_Shape:
     return _boolean(BRepAlgoAPI_Fuse, a, b, "union")
+
+
+def union_all(shapes: list) -> TopoDS_Shape:
+    """Everything in `shapes` as one. Solids are only handed back whole and
+    sound: the kernel can lose most of them and still call the rest valid."""
+    from functools import reduce
+    shapes = list(shapes)
+    if len(shapes) < 2:
+        return shapes[0]
+    try:
+        out, why = reduce(boolean_union, shapes), None
+    except GeometryError as exc:
+        out, why = None, exc
+    if any(shape_kind(s) != "solid" for s in shapes):
+        if why is not None:
+            raise why
+        return out
+    sizes = [abs(volume(s)) for s in shapes]
+    sound = all(is_valid(s) for s in shapes)
+    # an edge may be called met by a tolerance half a metre wide, and the
+    # next cut through it falls apart
+    loose = 100 * max([tol()] + [_widest_tolerance(s) for s in shapes])
+
+    def _whole(shape, loose=loose):
+        return (max(sizes) * (1 - 1e-4) <= volume(shape)
+                <= sum(sizes) * (1 + 1e-4)
+                and _widest_tolerance(shape) <= loose
+                and (is_valid(shape) or not sound))
+
+    if out is not None and _whole(out):
+        return unwrap_compound(out)
+    try:
+        sewn = _touching_union(shapes, sum(sizes))
+    except Exception:                                      # noqa: BLE001
+        sewn = None
+    if sewn is not None and _whole(sewn):
+        return sewn
+    if out is not None:
+        # with nothing better, a gap small beside the whole will do
+        lo, hi = bbox(out)
+        if _whole(out, max(loose, 1e-4 * math.dist(lo, hi))):
+            return unwrap_compound(out)
+    raise GeometryError("Boolean union failed")
+
+
+def _widest_tolerance(shape) -> float:
+    from OCP.ShapeAnalysis import ShapeAnalysis_ShapeTolerance
+    return ShapeAnalysis_ShapeTolerance().Tolerance(shape, 1)
+
+
+def _touching_union(solids: list, want: float):
+    """Solids that only stand against each other with flat walls, as one,
+    or None when any two of them might share more than a wall. Uniting
+    them fails where curved faces run into those walls at a tangent."""
+    import numpy as np
+    from itertools import combinations
+
+    from .coplanar import _flat_side
+    flats = [[s for s in (_flat_side(f, tol()) for f in faces_of(solid))
+              if s is not None] for solid in solids]
+    boxes = [np.array(bbox(solid)) for solid in solids]
+    planes = []
+    for i, j in combinations(range(len(solids)), 2):
+        if (np.any(boxes[i][0] > boxes[j][1] + tol())
+                or np.any(boxes[j][0] > boxes[i][1] + tol())):
+            continue
+        for k, other, wall in ([(i, j, w) for w in flats[i]]
+                               + [(j, i, w) for w in flats[j]]):
+            if (_reach(solids[k], wall.origin, wall.normal) <= tol()
+                    and _reach(solids[other], wall.origin, -wall.normal)
+                    <= tol()):
+                break
+        else:
+            return None
+        if not any(abs(wall.normal @ n) > 1 - 1e-6
+                   and abs((wall.origin - o) @ n) <= tol()
+                   for o, n in planes):
+            planes.append((wall.origin, wall.normal))
+    sewn = _sewn_across(planes, [f for s in solids for f in faces_of(s)],
+                        want)
+    return None if sewn is None or sewn[1] else sewn[0]
+
+
+def _reach(shape, origin, normal) -> float:
+    """How far `shape` goes beyond the plane through `origin`, along its
+    normal."""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+    from OCP.gp import gp_Ax3, gp_Trsf
+    from OCP.TopLoc import TopLoc_Location
+    turn = gp_Trsf()
+    turn.SetTransformation(gp_Ax3(occ.gp_Pnt(*origin.tolist()),
+                                  occ.gp_Dir(*normal.tolist())))
+    box = Bnd_Box()
+    BRepBndLib.AddOptimal_s(shape.Moved(TopLoc_Location(turn)), box,
+                            False, False)
+    return box.CornerMax().Z()
+
+
+def swallowed_by(surface, solids: list) -> bool:
+    """Is a surface left standing where `solids` grew beside it used up:
+    part of their sides, or flat between two that meet across it?"""
+    from itertools import product
+
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+
+    from .coplanar import _flat_side
+
+    def _touch(a, b):
+        near = BRepExtrema_DistShapeShape(a, b)
+        return near.IsDone() and near.Value() <= tol()
+
+    solids = [s for s in solids if _touch(surface, s)]
+    if not solids:
+        return False
+    faces = faces_of(surface)
+    wall = _flat_side(faces[0], tol()) if len(faces) == 1 else None
+    if wall is not None:
+        behind, front = ([s for s in solids
+                          if _reach(s, wall.origin, n) <= tol()]
+                         for n in (wall.normal, -wall.normal))
+        if any(_touch(a, b) for a, b in product(behind, front)):
+            return True
+    return _lies_in_sides(surface, solids)
+
+
+def _lies_in_sides(surface, solids: list) -> bool:
+    import numpy as np
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    skin = make_compound([f for s in solids for f in faces_of(s)])
+    points = []
+    for edge in edges_of(surface):
+        curve = occ.edge_adaptor(edge)
+        points += [curve.Value(t) for t in np.linspace(
+            curve.FirstParameter(), curve.LastParameter(), 7).tolist()]
+    for face in faces_of(surface):
+        points += _points_within(face)
+    for p in points:
+        near = BRepExtrema_DistShapeShape(
+            occ.BRepBuilderAPI_MakeVertex(p).Vertex(), skin)
+        if not near.IsDone() or near.Value() > tol():
+            return False
+    return bool(points)
+
+
+def _points_within(face) -> list:
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepTopAdaptor import BRepTopAdaptor_FClass2d
+    from OCP.gp import gp_Pnt2d
+    from OCP.TopAbs import TopAbs_State
+    surf = BRepAdaptor_Surface(face)
+    trim = BRepTopAdaptor_FClass2d(face, 1e-9)
+    u0, u1 = surf.FirstUParameter(), surf.LastUParameter()
+    v0, v1 = surf.FirstVParameter(), surf.LastVParameter()
+    spots = [(u0 + a * (u1 - u0), v0 + b * (v1 - v0))
+             for a in (0.1, 0.3, 0.5, 0.7, 0.9)
+             for b in (0.1, 0.3, 0.5, 0.7, 0.9)]
+    return [surf.Value(u, v) for u, v in spots
+            if trim.Perform(gp_Pnt2d(u, v)) == TopAbs_State.TopAbs_IN]
 
 
 def boolean_difference(a, b) -> TopoDS_Shape:
@@ -7395,20 +8012,122 @@ def set_part_points(shape, faces, edges, target: Point,
     """Set the chosen coordinates of held faces, edges and corners,
     exactly where the faces are planar and through their control points
     where they are curved."""
+    if isinstance(shape, TopoDS_Shape) and shape.ShapeType() == occ.COMPOUND:
+        # bodies beside each other that a common level makes one
+        level = _levelled_column(shape, faces, edges, vertices, target, axes)
+        if level is not None:
+            return level
     split = _each_body(shape, faces, edges, vertices,
                        lambda c, f, e, v: set_part_points(c, f, e, target, axes,
                                                           vertices=v))
     if split is not None:
         return split
+    refused = None
     if not vertices:
         try:
             return _set_part_points_exact(shape, faces, edges, target, axes)
         except _CurvedParts:
             pass
+        except GeometryError as exc:
+            refused = exc
     if not any(axes):
         raise GeometryError("Pick at least one axis to set")
+    level = _levelled_column(shape, faces, edges, vertices, target, axes)
+    if level is not None:
+        return level
+    if refused is not None:
+        raise refused
     return deform_parts(shape, faces, edges, vertices,
                         setting_matrix(target, axes))
+
+
+# The last column _levelled_column pulled up: a preview asks again at every
+# cursor position.
+_COLUMNS: list = []
+
+
+def _levelled_column(shape, faces, edges, vertices, target, axes):
+    """A solid with straight sides whose whole end, made of several faces,
+    is held and set to one level, or None for anything else.
+
+    Steps between the faces of the end vanish in it, which no moving of
+    corners can do, so the other end is swept past the level and cut off
+    there.
+    """
+    import numpy as np
+    if shape_kind(shape) != "solid" or sum(map(bool, axes)) != 1:
+        return None
+    axis = np.array([1.0 if on else 0.0 for on in axes])
+    flist, elist = faces_of(shape), edges_of(shape)
+    held = [flist[int(i)] for i in faces] + [elist[int(i)] for i in edges]
+    if not held:
+        return None
+    moving = {hash(v) for sub in held for v in _corners_of(sub)}
+    corners = vertices_of(shape)
+    moving |= {hash(corners[int(i)]) for i in vertices}
+    whole = {hash(s) for s in held}
+    end, rest = [], []
+    for face in flist:
+        side = _sweep_side(face, axis)
+        if side != 0:
+            own = (hash(face) in whole
+                   or all(hash(e) in whole for e in edges_of(face)))
+            (end if own else rest).append((face, side))
+    # at a step the two ends may share a corner, but nothing else of the
+    # other one is held
+    ours = {hash(v) for f, _side in end for v in _corners_of(f)}
+    if any(hash(v) in moving - ours for f, _side in rest
+           for v in _corners_of(f)):
+        return None
+    ways = {side for _f, side in end}
+    if len(end) < 2 or len(ways) != 1 \
+            or {side for _f, side in rest} != {-side for side in ways}:
+        return None
+    way = axis * ways.pop()
+    at = np.where(axis > 0, np.asarray(target, float),
+                  np.asarray(bbox(shape)[0], float))
+    base = make_compound([f for f, _side in rest])
+    if _reach(base, at, way) > -tol():
+        raise GeometryError("SetPt would push this end through the other")
+
+    height = _reach(base, at, -way)          # down to the far side of it
+    entry = next((c for c in _COLUMNS if c[0].IsSame(shape)
+                  and np.allclose(c[1], way) and c[2] > height + tol()), None)
+    if entry is None:
+        lo, hi = (np.asarray(c, float) for c in bbox(shape))
+        length = 2.0 * max(height, float((hi - lo) @ axis))
+        try:
+            pieces = joined_pieces(join_surfaces([f for f, _side in rest]))
+            parts = [extrude(p, tuple(way.tolist()), length) for p in pieces]
+            column = parts[0] if len(parts) == 1 else None
+            if column is None:
+                # sooner than the kernel's own union where that struggles
+                try:
+                    column = _touching_union(
+                        parts, sum(map(_rough_volume, parts)))
+                except Exception:                          # noqa: BLE001
+                    column = None
+            entry = (shape, way, length, column or union_all(parts))
+        except GeometryError:
+            return None
+        _COLUMNS[:] = [entry]
+    _shape, _way, length, column = entry
+    lo, hi = (np.asarray(c, float) for c in bbox(column))
+    pad = 0.1 * float(np.linalg.norm(hi - lo)) + 1.0
+    lo, hi = lo - pad, hi + pad
+    i = int(np.argmax(axis))
+    (lo if way[i] > 0 else hi)[i] = at[i]
+    out = unwrap_compound(merge_coplanar_faces(boolean_difference(
+        column, make_box(tuple(lo.tolist()), *(hi - lo).tolist()))))
+    # the level end is as large as the column is across, or a piece is lost
+    flat = sum(surface_area(f) for f in faces_of(out)
+               if _sweep_side(f, way) == 1
+               and abs(float((np.asarray(centroid(f)) - at) @ way)) <= tol())
+    if (shape_kind(out) != "solid" or not is_valid(out)
+            or not math.isclose(flat, volume(column) / length,
+                                rel_tol=1e-4)):
+        raise GeometryError("SetPt would collapse or break the solid")
+    return out
 
 
 def setting_matrix(target: Point, axes):

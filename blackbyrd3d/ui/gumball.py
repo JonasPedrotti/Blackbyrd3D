@@ -2974,9 +2974,12 @@ class Gumball:
                 elif s["into"] is not None:
                     vp.scene.replace_shape(oid, s["src"])
                 continue
+            refused = d.setdefault("refused", {})
             try:
                 grown = self._grown(s, axis, value)
-            except g.GeometryError:
+                refused.pop(k, None)
+            except g.GeometryError as exc:
+                refused[k] = str(exc)
                 continue                     # too far — keep the last good one
             if oid is None:
                 d["made"][k] = vp.scene.add(grown, layer_id=s["layer"]).id
@@ -3059,6 +3062,12 @@ class Gumball:
                     line = getattr(window, "command_line", None)
                     if line is not None:
                         line.echo(d["fillet_failed"])
+            elif d.get("extrude") and len(d.get("refused", {})) == len(
+                    d["extrude"]) and not d.get("made"):
+                self._echo(next(iter(d["refused"].values())) + ".")
+                if all(self.vp.scene.get(s["into"]).shape is s["src"]
+                       for s in d["extrude"] if s["into"]):
+                    self.vp.window_discard_checkpoint()
             elif d.get("made"):
                 # You are holding what you just grew, not the line you grew it
                 # from: the next thing anyone does is to the new surface.
@@ -3066,11 +3075,51 @@ class Gumball:
                         if self.vp.scene.get(i) is not None]
                 if made:
                     self.vp.selection.set(made)
+            elif d.get("extrude"):
+                self._drop_swallowed(d)
+                self._hold_far_faces(d)
         elif d is not None and d.get("copies"):
             self._drop_copies(d)             # an Alt-click is not a copy
             self.vp.window_discard_checkpoint()
         self.vp.selection.rebuilding = None
         self.drag = None
+
+    def _drop_swallowed(self, d):
+        """A surface pulled along with others but standing in the direction
+        of the pull grows nothing. Once the new solids have closed in on
+        it, it is only a leftover and goes."""
+        scene = self.vp.scene
+        grown = [scene.get(s["into"]) for s in d["extrude"] if s["into"]]
+        solids = [o.shape for o in grown if o is not None
+                  and o.kind == "solid"]
+        into = {s["into"] for s in d["extrude"]}
+        gone = []
+        for oid in list(self.vp.selection.ids):
+            obj = scene.get(oid)
+            if (solids and oid not in into and obj is not None
+                    and obj.kind == "surface"
+                    and g.swallowed_by(obj.shape, solids)):
+                scene.remove(oid)
+                gone.append(obj.name)
+        if gone:
+            self._echo(f"Removed {', '.join(gone)}, which the new solids "
+                       "have closed in on.")
+
+    def _hold_far_faces(self, d):
+        """Surfaces pulled into solids leave their far ends held, so the
+        next pull or a SetPt goes on from there."""
+        held = []
+        for s in d["extrude"]:
+            obj = self.vp.scene.get(s["into"]) if s["into"] else None
+            if obj is None:
+                return
+            if obj.kind == "solid":
+                held += [(obj.id, "face", i) for i in
+                         g.far_faces(obj.shape, s["src"], d["offset"])]
+        if not held:
+            return
+        self.vp.selection.set([])
+        self.vp.selection.set_subobjects(held)
 
     def _copy_of(self, obj, regroup: dict):
         """An Alt-drag's copy of `obj`. A block instance's copy is another

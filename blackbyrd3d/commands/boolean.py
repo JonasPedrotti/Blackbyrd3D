@@ -114,8 +114,7 @@ def _union(ctx, merge: bool):
     objs = _without_curves(ctx, objs)
     if len(objs) < 2:
         raise CancelCommand
-    result = reduce(lambda a, b: g.boolean_union(a, b),
-                    (o.shape for o in objs))
+    result = g.union_all([o.shape for o in objs])
     if merge:
         result = g.merge_coplanar_faces(result)
     for o in objs[1:]:
@@ -192,8 +191,7 @@ def cmd_difference(ctx):
         cut = _without_curves(ctx, cut)
         if not keep or not cut:
             raise CancelCommand
-        cut_union = reduce(lambda a, b: g.boolean_union(a, b),
-                           (o.shape for o in cut))
+        cut_union = g.union_all([o.shape for o in cut])
         for o in keep:
             made += _place(ctx, o, g.boolean_difference(o.shape, cut_union))
     if delete:
