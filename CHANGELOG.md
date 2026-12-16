@@ -13,6 +13,9 @@
 - **Saving Rhino geometry as .3dm no longer crashes.** Solids with small
   gaps at their corners are written, and read, as closed solids instead of
   meshes or open surfaces.
+- **Polysurfaces extrude into one clean solid.** The gumball leaves the far
+  faces held, SetPt levels them even across steps, and extrusions and
+  unions that would come out flat, broken or incomplete are refused.
 
 ## 0.18.1
 

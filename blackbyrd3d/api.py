@@ -361,10 +361,9 @@ class SerpApi:
             fn = ops[operation]
             if operation == "union":
                 shapes = [o.shape for o in t_objs + tool_objs]
-                result = reduce(fn, shapes)
+                result = g.union_all(shapes)
             else:
-                tool_union = reduce(g.boolean_union,
-                                    [o.shape for o in tool_objs])
+                tool_union = g.union_all([o.shape for o in tool_objs])
                 result = fn(t_objs[0].shape, tool_union)
                 for extra in t_objs[1:]:
                     result = fn(result, tool_union)
