@@ -1,0 +1,173 @@
+"""Where a command asks for a face or an edge, the one a click would take
+lights up before the click (#3)."""
+
+import numpy as np
+import pytest
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtTest import QTest
+
+from blackbyrd3d.app import MainWindow
+from blackbyrd3d.commands.base import SelectReq
+from blackbyrd3d.core import geometry as g
+from blackbyrd3d.ui import viewport as vp_mod
+from tests.test_viewport_perf import _FakeGpu, _GLRecorder
+
+
+@pytest.fixture
+def window(tmp_path, monkeypatch):
+    monkeypatch.setenv("BYRD3D_CONFIG", str(tmp_path / "cfg.json"))
+    monkeypatch.setenv("BYRD3D_AUTOSAVE_DIR", str(tmp_path / "as"))
+    w = MainWindow()
+    w.show()
+    w.viewport.resize(800, 600)
+    w.viewport.set_view("top")
+    try:
+        yield w
+    finally:
+        w.processor.cancel()
+        w.mark_saved()
+        w.close()
+
+
+def _px(pane, point):
+    x, y, _z = pane.camera.project(np.array([point], float),
+                                   pane.width(), pane.height())[0]
+    return float(x), float(y)
+
+
+def _hover(pane, point):
+    pane._hover_px = QPointF(*_px(pane, point))
+    pane._aim_at_part()
+    return pane._part_hover
+
+
+def _top(shape):
+    faces = g.faces_of(shape)
+    return max(range(len(faces)),
+               key=lambda i: g.face_point_normal(faces[i])[0][2])
+
+
+def _box(w, at=(0, 0, 0), size=10):
+    obj = w.scene.add(g.make_box(at, size, size, size))
+    w.viewport.zoom_extents()
+    return obj
+
+
+def test_a_face_prompt_lights_the_face_and_nothing_else_does(window):
+    box, pane = _box(window), window.viewport
+    assert _hover(pane, (5, 5, 10)) is None
+    window.processor.run("mate")
+    assert _hover(pane, (5, 5, 10)) == (box.id, "face", _top(box.shape))
+    assert _hover(pane, (500, 500, 0)) is None
+    _hover(pane, (5, 5, 10))
+    window.processor.cancel()
+    assert pane._part_hover is None
+    assert pane._part_finder is None
+
+
+def test_an_edge_prompt_lights_the_edge(window):
+    box, pane = _box(window), window.viewport
+    window.processor.run("filletedge")
+    hit = _hover(pane, (5, 0, 10))
+    assert hit is not None and hit[:2] == (box.id, "edge")
+
+
+def test_moving_the_mouse_is_enough(window):
+    box, pane = _box(window), window.viewport
+    window.processor.run("mate")
+    x, y = _px(pane, (5, 5, 10))
+    QTest.mouseMove(pane, QPoint(round(x) + 3, round(y)))
+    QTest.mouseMove(pane, QPoint(round(x), round(y)))
+    QTest.qWait(50)
+    assert pane._part_hover == (box.id, "face", _top(box.shape))
+
+
+def test_what_the_prompt_turns_down_stays_dark(window):
+    box, pane = _box(window), window.viewport
+    window.processor.run("mate")
+    window.processor.request.kinds = ("surface",)
+    assert _hover(pane, (5, 5, 10)) is None
+    window.processor.request.kinds = ("solid",)
+    assert _hover(pane, (5, 5, 10)) is not None
+    box.locked = True
+    assert _hover(pane, (5, 5, 10)) is None
+
+
+def test_a_click_takes_the_lit_face_with_another_part_under_it(window):
+    """Seen from the top, a click on two parts over each other used to open
+    the object list, whose answer names no face."""
+    low, pane = _box(window), window.viewport
+    high = _box(window, at=(0, 0, 20))
+    window.processor.run("mate")
+    lit = _hover(pane, (5, 5, 30))
+    assert lit == (high.id, "face", _top(high.shape))
+    x, y = _px(pane, (5, 5, 30))
+    QTest.mouseClick(pane, Qt.MouseButton.LeftButton,
+                     Qt.KeyboardModifier.NoModifier,
+                     QPoint(round(x), round(y)))
+    req = window.processor.request
+    assert isinstance(req, SelectReq)
+    assert req.marked == (lit,)
+    assert low.id != high.id
+
+
+def test_a_tall_part_seen_from_inside_its_height_gives_its_near_face(window):
+    """Zoomed in, the parallel eye plane sinks into the part, and the ray
+    started behind the face on show."""
+    tall, pane = window.scene.add(
+        g.make_box((0, 0, 0), 10, 10, 500)), window.viewport
+    pane.zoom_extents()
+    pane.camera.distance = 5.0
+    assert pane.camera.position[2] < 500
+    window.processor.run("mate")
+    at = pane.camera.target
+    assert _hover(pane, at) == (tall.id, "face", _top(tall.shape))
+
+
+def test_a_faces_outline_is_its_border_not_its_triangles():
+    from blackbyrd3d.core.scene import Scene
+    box = Scene().add(g.boolean_difference(
+        g.make_box((0, 0, 0), 10, 10, 10),
+        g.make_cylinder((5, 5, -1), 2, 20)))
+    mesh = box.mesh
+    tris, lines = vp_mod.part_outline(mesh, "face", _top(box.shape))
+    length = np.linalg.norm(lines[:, 1] - lines[:, 0], axis=1).sum()
+    assert len(tris) and len(tris) % 3 == 0
+    assert length == pytest.approx(40 + 2 * np.pi * 2, rel=0.01)
+
+
+def test_it_is_drawn_without_taking_the_object_out_of_its_batch(monkeypatch):
+    from blackbyrd3d.core.scene import Scene
+    from blackbyrd3d.core.selection import SelectionManager
+    monkeypatch.setattr(vp_mod, "GL", _GLRecorder())
+    scene = Scene()
+    view = vp_mod.Viewport(scene, SelectionManager(scene))
+    view.resize(800, 600)
+    view._mesh_prog, view._line_prog, view._thick_prog = 11, 12, 13
+
+    class _Bucket:
+        def __init__(self):
+            self.uploads, self.vao, self.count = [], 1, 6
+
+        def update(self, data):
+            self.uploads.append(np.asarray(data))
+
+    view._preview, view._preview_thick = _Bucket(), _Bucket()
+    box = scene.add(g.make_box((0, 0, 0), 10, 10, 10))
+    view._gpu[box.id] = _FakeGpu(mesh_key=box.mesh.uid, tris=36)
+    view.zoom_extents()
+
+    def draw():
+        v = view.camera.view_matrix()
+        view._draw_objects(view.camera.proj_matrix(800, 600) @ v, v)
+        return len(view._preview.uploads), len(view._preview_thick.uploads)
+
+    assert draw() == (0, 0)
+    kept = view._batched_kept
+    view._set_part_hover((box.id, "face", 0))
+    assert draw() == (1, 2)
+    assert view._batched_kept is kept       # nothing worked out again
+    # a rebuilt object has other faces under the same numbers
+    scene.replace_shape(box.id, g.make_box((0, 0, 0), 20, 10, 10))
+    assert scene.get(box.id).mesh.uid != view._part_mesh
+    assert draw() == (1, 2)

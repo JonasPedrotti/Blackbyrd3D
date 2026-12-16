@@ -336,6 +336,9 @@ class SelectReq(Req):
     # Ask for a face: a plain click takes the face under the cursor, no
     # Ctrl+Shift needed, and its index lands in ctx.pick_faces.
     want_face: bool = False
+    # callable(obj, index) -> bool: whether that face or edge is one the
+    # command can use. Only those light up under the cursor.
+    accept_part: object = None
     # Ask for an edge: a click on a solid or surface takes the edge under
     # the cursor, and its index lands in ctx.pick_edges.
     want_edge: bool = False
@@ -1614,6 +1617,17 @@ class CommandProcessor:
         if req.kinds and obj.kind not in req.kinds:
             return False
         return req.accept is None or bool(req.accept(obj))
+
+    def accepts_part(self, obj_id: str, index: int) -> bool:
+        """Whether a click on this face or edge would answer the prompt."""
+        obj = self.ctx.scene.get(obj_id)
+        if obj is None:
+            return False
+        req = self.request
+        if not isinstance(req, SelectReq):
+            return True
+        return self._matching(obj, req) and (
+            req.accept_part is None or bool(req.accept_part(obj, index)))
 
     def click_object(self, obj_id: str, at=None):
         """Pick an object for the current selection prompt. `at` is where
