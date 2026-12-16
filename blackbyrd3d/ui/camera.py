@@ -385,11 +385,12 @@ class Camera:
         t_side = t * max(float(aspect), 1e-3)
 
         # A point, or something else with no size: nothing to fill the frame
-        # with, so stand off as if it were a unit sphere. Measured against
-        # where it is rather than against zero — a single vertex comes back
-        # as a box a ten-millionth wide, and out at survey coordinates the
-        # slack in a bounding box is bigger still.
-        if not np.any(half > 1e-6 * max(1.0, float(np.abs(self.target).max()))):
+        # with, so stand off as if it were a unit sphere. A single vertex
+        # comes back as a box a ten-millionth wide, and far out as one a few
+        # steps of its numbers wide. Only that: a millionth of how far out
+        # it is made a point of a whole building at survey coordinates.
+        step = float(np.spacing(np.abs(self.target).max()))
+        if not np.any(half > 1e-6 + 16.0 * step):
             self.distance = 1.0 / math.sin(math.radians(self.fov) / 2)
             return
 

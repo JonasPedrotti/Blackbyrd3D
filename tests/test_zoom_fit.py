@@ -20,6 +20,7 @@ import pytest
 from blackbyrd3d.core import geometry as g
 from blackbyrd3d.core.scene import Scene
 from blackbyrd3d.core.selection import SelectionManager
+from blackbyrd3d.ui.camera import Camera
 
 pytest.importorskip("PySide6")
 
@@ -150,3 +151,20 @@ def test_a_selection_with_no_size_still_leaves_a_usable_view(view):
 
 def test_zoom_selected_says_no_when_nothing_is_selected(view):
     assert view.zoom_selected() is False
+
+
+@pytest.mark.parametrize("at", [0.0, 1e6, 5.14e9])
+def test_a_model_is_framed_the_same_however_far_out_it_lies(at):
+    near, far = Camera(), Camera()
+    near.zoom_extents(((0, 0, 0), (5000.0, 7300.0, 6700.0)), 1.5)
+    far.zoom_extents(((at, at, at),
+                      (at + 5000.0, at + 7300.0, at + 6700.0)), 1.5)
+    assert far.distance == pytest.approx(near.distance, rel=1e-6)
+
+
+@pytest.mark.parametrize("at", [0.0, 1e6, 5.14e9])
+def test_a_single_point_gets_the_same_stand_off_everywhere(at):
+    cam = Camera()
+    slack = 1e-7 + 2 * np.spacing(at)
+    cam.zoom_extents(((at - slack,) * 3, (at + slack,) * 3), 1.5)
+    assert 1.0 < cam.distance < 10.0
