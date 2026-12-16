@@ -655,13 +655,8 @@ _SINGLE_PRECISION = {".3dm": "Rhino mesh vertices",
 
 
 def _written_as_a_mesh(obj) -> bool:
-    """Whether this object leaves as mesh vertices rather than as curves.
-
-    A curve goes into a .3dm as a NURBS curve, in full precision, and
-    into an STL not at all; a line hatch leaves as the curves it is drawn
-    with. Only what is tessellated meets the format's float32, so only
-    that is worth warning about.
-    """
+    """Whether this object goes into an STL: a curve does not, nor does a
+    line hatch, so neither is worth warning about."""
     if obj.kind == "curve":
         return False
     if obj.kind == "hatch":
@@ -669,14 +664,8 @@ def _written_as_a_mesh(obj) -> bool:
     return True
 
 
-def _precision_note(objs, ext) -> str | None:
-    """What a single-precision format will do to a far model, or None."""
-    import numpy as np
-
-    from ..utils.math3d import ANCHOR_NEAR
-    what = _SINGLE_PRECISION.get(ext)
-    if what is None:
-        return None
+def _reach(objs) -> float:
+    """How far from the origin anything meshed for an STL lies."""
     reach = 0.0
     for o in objs:
         if not _written_as_a_mesh(o):
@@ -686,6 +675,18 @@ def _precision_note(objs, ext) -> str | None:
         except Exception:                                  # noqa: BLE001
             continue
         reach = max(reach, max(abs(float(c)) for c in (*mn, *mx)))
+    return reach
+
+
+def _precision_note(reach: float, ext) -> str | None:
+    """What a single-precision format will do to a model whose meshes lie
+    `reach` from the origin, or None."""
+    import numpy as np
+
+    from ..utils.math3d import ANCHOR_NEAR
+    what = _SINGLE_PRECISION.get(ext)
+    if what is None:
+        return None
     if reach <= ANCHOR_NEAR:
         return None
     step = float(np.spacing(np.float32(reach)))
@@ -737,7 +738,7 @@ def _export_shapes(scene, path, ext, objs, only_ids, thumbnail, stl_quality,
         from . import stl
         stl.export_stl(counted([(o.name, o.shape) for o in objs]), path,
                        quality=stl_quality)
-        return _precision_note(objs, ext)
+        return _precision_note(_reach(objs), ext)
     if ext == ".3mf":
         from . import threemf
         threemf.export_3mf(
@@ -747,9 +748,9 @@ def _export_shapes(scene, path, ext, objs, only_ids, thumbnail, stl_quality,
         return
     if ext == ".3dm":
         from . import rhino
-        rhino.export_3dm(scene, path, only_ids=only_ids,
-                         version=rhino_version, progress=progress)
-        return _precision_note(objs, ext)
+        reach = rhino.export_3dm(scene, path, only_ids=only_ids,
+                                 version=rhino_version, progress=progress)
+        return _precision_note(reach, ext)
     if ext == ".dxf":
         from . import dxf as dxf_mod
         dxf_mod.export_dxf(scene, path, only_ids=only_ids)

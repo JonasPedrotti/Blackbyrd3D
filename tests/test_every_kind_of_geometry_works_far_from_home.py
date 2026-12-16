@@ -179,6 +179,11 @@ def test_a_detail_on_a_sheet_shows_a_far_feature_at_its_scale():
     assert abs(abs(paper[1, 0] - paper[0, 0]) - REVEAL / 2.0) < 1e-9
 
 
+def _triangles(shape):
+    mesh = tessellate(shape)
+    return mesh.vertices, mesh.triangles
+
+
 # -- out of the program and back in ----------------------------------------
 
 def _round_trip(tmp_path, suffix, shape, name="Block"):
@@ -208,9 +213,16 @@ def test_a_single_precision_format_says_what_it_will_do(tmp_path, suffix):
     hand them, so a far model is rounded there however careful this
     program is. The export says so rather than quietly flattening it."""
     scene = Scene()
-    scene.add(g.make_box(tuple(FAR), REVEAL, REVEAL, REVEAL), name="Reveal")
+    box = g.make_box(tuple(FAR), REVEAL, REVEAL, REVEAL)
+    scene.add(MeshShape(*_triangles(box)), name="Reveal")
     note = export_file(scene, str(tmp_path / f"far{suffix}"))
     assert note and "single precision" in note and "STEP" in note
+
+
+def test_a_solid_goes_into_a_3dm_exactly_so_nothing_is_said(tmp_path):
+    scene = Scene()
+    scene.add(g.make_box(tuple(FAR), REVEAL, REVEAL, REVEAL), name="Reveal")
+    assert export_file(scene, str(tmp_path / "far.3dm")) is None
 
 
 @pytest.mark.parametrize("suffix", [".3dm", ".stl"])

@@ -10,6 +10,9 @@
   opens normally again.
 - **MergeAllCoplanarFaces works on geometry from Rhino.** Flat faces that
   came in as NURBS merge too.
+- **Saving Rhino geometry as .3dm no longer crashes.** Solids with small
+  gaps at their corners are written, and read, as closed solids instead of
+  meshes or open surfaces.
 
 ## 0.18.1
 

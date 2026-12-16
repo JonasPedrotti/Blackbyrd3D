@@ -737,17 +737,21 @@ def _face_from_edge_loops(rface, surf, table: dict):
     for li in range(len(loops)):
         loop = loops[li]
         mk = BRepBuilderAPI_MakeWire()
+        walk = []
         for ti in range(loop.TrimCount):
             trim = loop.Trims[ti]
             edge = table.get(trim.EdgeIndex)
             if edge is None:
                 return None                 # a trim we cannot follow
             occ_edge = geometry.occ.to_edge(edge)
-            mk.Add(TopoDS.Edge_s(occ_edge.Reversed()) if trim.IsReversed
-                   else occ_edge)
-        if not mk.IsDone():
+            walk.append(TopoDS.Edge_s(occ_edge.Reversed()) if trim.IsReversed
+                        else occ_edge)
+            mk.Add(walk[-1])
+        # MakeWire drops an edge it cannot reach and still says it is done
+        whole = mk.IsDone() and len(geometry.edges_of(mk.Wire())) == len(walk)
+        wire = mk.Wire() if whole else _wire_across_gaps(walk)
+        if wire is None:
             return None
-        wire = mk.Wire()
         if "Outer" in str(loop.LoopType):
             if outer is not None:
                 return None                 # two outers is not one face
@@ -772,6 +776,34 @@ def _face_from_edge_loops(rface, surf, table: dict):
         if plane is not None:
             best = _trim_by_loops(plane, outer, inner, want)
     return best
+
+
+def _wire_across_gaps(edges):
+    """The closed wire of `edges`, in loop order, whose ends miss each other
+    by more than the kernel joins by itself, or None when they are further
+    apart than a thousandth of the loop. Rhino joins edges across a gap as
+    wide as their tolerance, which rhino3dm does not tell."""
+    from OCP.ShapeExtend import ShapeExtend_WireData
+    from OCP.ShapeFix import ShapeFix_Wire
+    from OCP.TopAbs import TopAbs_REVERSED
+    ends = [geometry.curve_endpoints(e) for e in edges]
+    ends = [(b, a) if e.Orientation() == TopAbs_REVERSED
+            else (a, b) for e, (a, b) in zip(edges, ends)]
+    gap = max(float(np.linalg.norm(np.subtract(ends[i - 1][1], ends[i][0])))
+              for i in range(len(ends)))
+    lo, hi = geometry.bbox(geometry.make_compound(edges))
+    if gap > 1e-3 * float(np.linalg.norm(np.subtract(hi, lo))):
+        return None
+    data = ShapeExtend_WireData()
+    for e in edges:
+        data.Add(e)
+    fix = ShapeFix_Wire()
+    fix.Load(data)
+    fix.ClosedWireMode = True
+    fix.FixConnected(1.01 * gap + 1e-7)
+    wire = fix.Wire()
+    wire.Closed(True)
+    return wire
 
 
 def _plane_of(surf):
@@ -3089,7 +3121,9 @@ def _parents_first(layers) -> list:
 
 
 def export_3dm(scene, path: str, only_ids: list | None = None,
-               version: int = 8, progress=None):
+               version: int = 8, progress=None) -> float:
+    """Write the file. Returns how far from the origin a mesh in it
+    reaches, 0 without any: only those are in single precision."""
     model = r3.File3dm()
     # A new file says millimetres whatever it holds.
     model.Settings.ModelUnitSystem = _RHINO_UNITS[scene.units]
@@ -3147,6 +3181,7 @@ def export_3dm(scene, path: str, only_ids: list | None = None,
     if not model.Write(path, int(version)):
         raise IOError(f"Could not write 3dm file: {path}")
     rhino_write.write_pattern_table(path, out.patterns.table)
+    return out.mesh_reach
 
 
 def _extent(objs) -> tuple:
@@ -3205,6 +3240,7 @@ class _Out:
         self.definitions = {}
         self.view_ids = {}
         self.pictures = {}
+        self.mesh_reach = 0.0
 
     def group(self, gid=None) -> int:
         """The file's group for `gid`, or a new one of its own."""
@@ -3356,6 +3392,8 @@ class _Out:
         mesh = tessellate(shape)
         if not mesh.has_faces:
             return []
+        self.mesh_reach = max(self.mesh_reach,
+                              float(np.abs(mesh.vertices).max()))
         rm = r3.Mesh()
         for v in mesh.vertices:
             rm.Vertices.Add(float(v[0]), float(v[1]), float(v[2]))
