@@ -348,7 +348,8 @@ def problem(scene, joint) -> str | None:
 def moving(scene, joint) -> tuple:
     """(ids, +1 or -1) of what goes when the joint's value changes: the
     part and all that hangs on it, or the base's side if the part's is
-    locked. ((), 0) when neither can."""
+    locked. ((), 0) when neither can by itself: both are locked, or the
+    joints lead round in a circle."""
     side = linked(scene, joint.part.id, joint)
     if joint.base.id in side:
         return (), 0
@@ -358,26 +359,103 @@ def moving(scene, joint) -> tuple:
     return (tuple(sorted(other)), -1) if not _held(scene, other) else ((), 0)
 
 
-def move_to(scene, joint, value: float) -> tuple:
-    """(ids, 4x4) that bring a joint to `value`, also from apart."""
+@dataclass
+class Reach:
+    """What bringing a joint to a value does."""
+    parts: dict                         # object id -> the 4x4 it moves by
+    value: float                        # where the joint gets to
+    values: dict                        # joint id -> value, of all that change
+    blocker: Joint | None = None        # whose limit was in the way
+    short: bool = False                 # it did not get all the way
+
+
+def circle(scene, joint):
+    """The `Linkage` a joint is part of, None where it moves on its own."""
+    if moving(scene, joint)[0]:
+        return None
+    from .linkage import Linkage
+    kept = getattr(scene, "_linkage", None)
+    if (kept is None or kept[0] != scene.revision
+            or joint.id not in kept[1].index):
+        kept = scene._linkage = (scene.revision, Linkage(
+            scene, [joint.part.id, joint.base.id], joint.base.id))
+    return kept[1]
+
+
+def reach(scene, joint, value: float) -> Reach:
+    """What moves, and how, to bring a joint to `value`, also from apart.
+    In a closed mechanism every other joint gives way within its limits."""
+    to = joint.clamped(value)
     ids, sign = moving(scene, joint)
-    if not ids:
+    if ids:
+        if sign > 0:
+            m = (joint.base.moved @ joint.pose(to)
+                 @ np.linalg.inv(joint.part.moved))
+        else:
+            m = (joint.part.moved @ np.linalg.inv(joint.pose(to))
+                 @ np.linalg.inv(joint.base.moved))
+        return Reach(dict.fromkeys(ids, square(m)), to, {joint.id: to})
+    link = circle(scene, joint)
+    i = link.index.get(joint.id)
+    if i is None:
         raise g.GeometryError(
-            f"{joint.name} cannot move: both sides are locked, or in a "
-            "closed chain.")
-    want = joint.base.moved @ joint.pose(joint.clamped(value))
-    if sign > 0:
-        return ids, want @ np.linalg.inv(joint.part.moved)
-    back = joint.part.moved @ np.linalg.inv(joint.pose(joint.clamped(value)))
-    return ids, back @ np.linalg.inv(joint.base.moved)
+            f"{joint.name} cannot move: its parts were moved apart in a "
+            "closed mechanism. Undo that, or remove the joint.")
+    if link.led != joint.id:
+        link.led, link.u = joint.id, np.zeros_like(link.u)
+    if joint.kind == HINGE and joint.low is None and joint.high is None:
+        to += 360.0 * round((link.value(i) - to) / 360.0)
+    stood = link.value(i)
+    got = link.go(i, to) if link.driven(i) is not None else stood
+    if abs(got - stood) < 1e-3 < abs(to - stood) and link.blocker is None:
+        # at the end of its swing only the others can start it off
+        ways = link.ways_off(i)
+        if not ways and link.driven(i) is None:
+            raise g.GeometryError(f"{joint.name} cannot move: the other "
+                                  "joints and locked parts hold it.")
+        here = link.u
+        for link.u in ways:
+            if (link.value(i) - stood) * (to - stood) > 0:
+                got = link.go(i, to)
+                break
+        else:
+            link.u = here
+    return reached(link, i, abs(got - to) > 1e-5)
 
 
-def set_value(scene, joint, value: float):
+def reached(link, i: int, short: bool = False) -> Reach:
+    """Where a linkage stands now, led by its joint `i`."""
+    return Reach({oid: square(m) for oid, m in link.parts().items()},
+                 link.value(i), link.values(), link.blocker, short)
+
+
+def place(scene, parts: dict):
+    """Move objects by the 4x4 each has."""
+    alike = {}
+    for oid, m in parts.items():
+        if not np.allclose(m, np.eye(4), rtol=0, atol=1e-12):
+            alike.setdefault(m.tobytes(), (m, []))[1].append(oid)
+    with scene.batched():
+        for m, ids in alike.values():
+            scene.move(ids, m)
+
+
+def set_value(scene, joint, value: float) -> Reach:
     follow(scene)
-    ids, m = move_to(scene, joint, value)
-    if not np.allclose(m, np.eye(4), rtol=0, atol=1e-12):
-        scene.move(ids, square(m))
+    done = reach(scene, joint, value)
+    place(scene, done.parts)
     follow(scene)
+    return done
+
+
+def all_home(scene):
+    """Every joint to its home. In a closed mechanism not all can have
+    theirs, and one that was set goes before those left at 0."""
+    for joint in sorted(scene.joints, key=lambda j: j.home != 0.0):
+        try:
+            set_value(scene, joint, joint.home)
+        except g.GeometryError:
+            continue
 
 
 def square(m) -> np.ndarray:
@@ -404,8 +482,17 @@ def joint_of(scene, obj_id: str) -> Joint | None:
             far = j.base.id if j.part.id in ids else j.part.id
             if _held(scene, linked(scene, far, j)):
                 return j
+    else:
+        j = next((j for j in mine if j.part.id in ids), None)
+        if j is None or moving(scene, j)[0]:
+            return j
+    j = next((j for j in mine if not moving(scene, j)[0]), None)
+    if j is None:
         return None
-    return next((j for j in mine if j.part.id in ids), None)
+    link = circle(scene, j)
+    link.u, link.led = np.zeros_like(link.u), None
+    lead = link.lead(obj_id)
+    return None if lead is None else link.links[lead[0]].joint
 
 
 def lit(scene, joint_id: str) -> tuple | None:

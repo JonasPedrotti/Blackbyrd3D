@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton, QScrollArea, QSlider,
                                QVBoxLayout, QWidget)
 
-from ..commands.joint import light, read_value, show, value_text
+from ..commands.joint import light, read_value, show, value_text, why_short
 from ..core import joints
 from ..core.geometry import GeometryError
 from . import icons, theme
@@ -188,8 +188,8 @@ class _Row(QFrame):
             self._go(self._at_slider())
             return
         value = self._at_slider()
-        self.value.setText(self._text(value))
-        self.panel.preview(self.joint, value)
+        done = self.panel.preview(self.joint, value)
+        self.value.setText(self._text(value if done is None else done.value))
 
     def _released(self):
         self._go(self._at_slider())
@@ -329,9 +329,11 @@ class JointsPanel(QWidget):
 
     def preview(self, joint, value):
         try:
-            show(self.window_.ctx, joint, value, in_panel=False)
+            done = show(self.window_.ctx, joint, value, in_panel=False)
         except GeometryError:
-            pass
+            return None
+        light(self.window_.ctx, (done.blocker or joint).id)
+        return done
 
     def set_value(self, joint, value):
         """Through Pose while it runs, so Esc there takes this back too."""
@@ -341,18 +343,20 @@ class JointsPanel(QWidget):
         if proc.active is not None and proc.active.name == "pose":
             proc.provide_text(f"{joint.name}={value:.9f}")
             return
-        self._edit("pose", lambda: joints.set_value(self.scene, joint, value))
+
+        def work():
+            short = why_short(self.scene, joint,
+                              joints.set_value(self.scene, joint, value))
+            if short:
+                window.ctx.echo(short)
+        self._edit("pose", work)
 
     def all_home(self):
         proc = self.window_.processor
         if proc.active is not None and proc.active.name == "pose":
             proc.provide_text("Home")
             return
-
-        def home():
-            for joint in list(self.scene.joints):
-                joints.set_value(self.scene, joint, joint.home)
-        self._edit("pose", home)
+        self._edit("pose", lambda: joints.all_home(self.scene))
 
     def change(self, joint, **fields):
         self._edit("joint",

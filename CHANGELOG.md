@@ -29,7 +29,9 @@
   hole you click, and a locked part can be the target.
 - **Parts turn and slide on joints.** Hinge and Slider join two parts, Pose
   drags them in the model, and the Joints panel has a slider, a home and
-  limits for each. Joints are optional and hold nothing back.
+  limits for each. Closed mechanisms move as one: pull an excavator's boom
+  and its cylinders follow, or push a cylinder and the boom lifts. Joints
+  are optional and hold nothing back.
   Files with joints need this version. A right-click on the toolbar shows
   Mate, Hinge, Slider and Pose there, as Assembly.
 - **Zoom Extents finds models at survey coordinates.** It took them for a

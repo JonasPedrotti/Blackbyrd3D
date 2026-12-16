@@ -417,15 +417,60 @@ def test_a_locked_or_mixed_selection_is_asked_as_usual(env):
         proc.cancel()
 
 
-def test_a_closed_chain_is_refused(env):
-    scene, _sel, _history, ctx, proc = env
+def test_a_second_hinge_on_the_same_axis_is_fine(env):
+    scene, _sel, _history, _ctx, proc = env
     frame = scene.add(g.make_box((-10, 0, 0), 10, 10, 200))
     door = scene.add(g.make_box((0, 0, 0), 80, 4, 200))
     joints.add(scene, joints.HINGE, door.id, frame.id, (0, 0, 0), (0, 0, 1))
     proc.run("hinge")
     _click(proc, door, _edge(door.shape, 200, (0, 0, 100)))
     _click(proc, frame, _edge(frame.shape, 200, (0, 0, 100)))
-    assert proc.busy and len(scene.joints) == 1
+    assert not proc.busy and len(scene.joints) == 2
+    joints.set_value(scene, scene.joints[1], 30.0)
+    assert [j.value() for j in scene.joints] == pytest.approx([30.0, 30.0])
+
+
+def _open_circle(scene):
+    """A base with two posts, an arm on the one and a longer on the other."""
+    base = scene.add(g.make_box((0, 0, -5), 60, 5, 5))
+    scene.update(base.id, locked=True)
+    made = []
+    for x, length in ((0, 30), (40, 45)):
+        arm = scene.add(g.make_box((x, 0, 0), length, 5, 5))
+        joints.add(scene, joints.HINGE, arm.id, base.id, (x, 0, 0), (0, 0, 1))
+        made.append(arm)
+    return made
+
+
+def test_the_last_joint_closes_the_circle(env):
+    scene, _sel, _history, _ctx, proc = env
+    one, two = _open_circle(scene)
+    proc.run("hinge")
+    _click(proc, two, _edge(two.shape, 5, (85, 0, 2.5)))
+    _click(proc, one, _edge(one.shape, 5, (30, 0, 2.5)))
+    assert not proc.busy and len(scene.joints) == 3
+    assert [joints.problem(scene, j) for j in joints.follow(scene)] == [
+        None] * 3
+    proc.run("undo")
+    assert len(scene.joints) == 2
+    assert scene.get(two.id).bbox()[1][0] == pytest.approx(85, abs=1e-5)
+
+
+def test_a_circle_that_cannot_close_changes_nothing(env):
+    scene, _sel, _history, ctx, proc = env
+    one, _two = _open_circle(scene)
+    short = scene.add(g.make_box((55, 0, 0), 3, 5, 5))
+    base = scene.all()[0]
+    joints.add(scene, joints.HINGE, short.id, base.id, (55, 0, 0), (0, 0, 1))
+    before = short.shape, one.shape
+    said = []
+    ctx.echo = said.append
+    proc.run("hinge")
+    _click(proc, short, _edge(short.shape, 5, (58, 0, 2.5)))
+    _click(proc, one, _edge(one.shape, 5, (0, 0, 2.5)))
+    assert "Nothing was changed" in said[-1]
+    assert len(scene.joints) == 3
+    assert (scene.get(short.id).shape, scene.get(one.id).shape) == before
 
 
 # -- in the window --
