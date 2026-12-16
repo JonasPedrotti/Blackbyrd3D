@@ -40,6 +40,7 @@ from .ui.layers_panel import LayersPanel
 from .ui.properties import PropertiesPanel, SubjectTitleBar
 from .ui.dock_title import TabbedTitleBar
 from .ui.sheets_panel import SheetsPanel
+from .ui.joints_panel import JointsPanel
 from .ui.structure_panel import StructurePanel
 from .ui.view_strip import ViewStrip, strip_over
 from .ui.icons import panel_icon
@@ -75,10 +76,10 @@ def clamp_panel_width(width, window_width):
 APP_TITLE = "Blackbyrd3D"
 # Tool strip categories that start hidden even in a settings file saved
 # before they existed; ticking one on is kept under toolbar.shown.
-_HIDDEN_UNTIL_SHOWN = frozenset({"cam"})
+_HIDDEN_UNTIL_SHOWN = frozenset({"assembly", "cam"})
 # what a sheet has no use for: the model is made in model space
 _MODEL_ONLY_TOOLS = frozenset({"planes", "surfaces", "solids", "booleans",
-                               "cam"})
+                               "assembly", "cam"})
 
 
 
@@ -264,6 +265,9 @@ class MainWindow(QMainWindow):
         self._lists.addWidget(self.layers_panel)
         self._lists.addWidget(self.structure_panel)
         self._lists.addWidget(self.sheets_panel)
+        self.joints_panel = JointsPanel(self,
+                                        ScopedHistory(self.history, "model"))
+        self._lists.addWidget(self.joints_panel)
         self._layer_dock = QDockWidget("Layers", self)
         self._layer_dock.setObjectName("layersDock")
         dock_release.watch(self._layer_dock)
@@ -273,8 +277,12 @@ class MainWindow(QMainWindow):
         self._lists_title = TabbedTitleBar(
             [(panel_icon("layers"), "Layers"),
              (panel_icon("structure"), "Structure"),
-             (panel_icon("sheets"), "Sheets")],
+             (panel_icon("sheets"), "Sheets"),
+             (panel_icon("joints"), "Joints")],
             self._lists, self._layer_dock)
+        # its tab is there once there is a joint
+        self._lists_title.show_tab(
+            self._lists.indexOf(self.joints_panel), False)
         self._layer_dock.setTitleBarWidget(self._lists_title)
         self._lists_title.close_only_when_floating()
         # Properties shows the layers or sheets picked there too, with a
@@ -790,6 +798,23 @@ class MainWindow(QMainWindow):
         self._layer_dock.show()
         self._layer_dock.raise_()
         self._lists_title.show_page(self._lists.indexOf(self.structure_panel))
+
+    def show_joints(self):
+        """The Joints tab of the list dock, brought into view."""
+        page = self._lists.indexOf(self.joints_panel)
+        self._lists_title.show_tab(page, True)
+        self._layer_dock.show()
+        self._layer_dock.raise_()
+        self._lists_title.show_page(page)
+        self.joints_panel.refresh()
+
+    def joints_changed(self, count: int):
+        """The Joints tab comes with the first joint. It goes with the last
+        one once another tab is open."""
+        tabs = self._lists_title.tabs
+        page = self._lists.indexOf(self.joints_panel)
+        self._lists_title.show_tab(
+            page, count > 0 or tabs.currentIndex() == page)
 
     def show_ai_panel(self):
         """Reveal the conversation without changing the input destination."""
@@ -1361,6 +1386,13 @@ class MainWindow(QMainWindow):
                                          ("Radius dimension", "dimradius")),
                                         ("Angle dimension", "dimangle"),
                                         ("Level mark", "level")]),
+            ("assembly", "Assembly", [("Mate two parts", "mate"),
+                                      ("Hinge: a part turns on another",
+                                       "hinge"),
+                                      ("Slider: a part slides along another",
+                                       "slider"),
+                                      ("Pose parts on their joints",
+                                       "pose")]),
             ("cam", "CAM", [("Draft angle", "draftangle"),
                             ("Draft analysis", "draftanalysis")]),
         ]
@@ -1786,7 +1818,7 @@ class MainWindow(QMainWindow):
         req = self.processor.request
         if isinstance(req, OptionReq) and req.preview_fn is not None:
             return self.processor.preview_for(req.default)
-        if isinstance(req, PointReq):
+        if isinstance(req, (PointReq, SelectReq)):
             return req.standing_ghost
         return None
 
@@ -1856,6 +1888,7 @@ class MainWindow(QMainWindow):
         for vp in self.all_viewports():
             vp.showing_for_pick = showing
             vp.set_part_finder(self._part_finder_for(vp))
+            vp.set_hand(getattr(req, "hand", None))
         # Space submits like Enter everywhere but a free-text prompt
         self.command_line.text_pending = isinstance(req, TextReq)
         # Only guess at command names at the "Command" prompt; mid-command the
@@ -2197,7 +2230,8 @@ class MainWindow(QMainWindow):
         `pane`, as (object id, kind, index), or None."""
         req = self.processor.request
         if isinstance(req, SelectReq) and req.want_part:
-            return pane.pick_part(*px, locked=req.allow_locked)
+            return pane.pick_part(*px, locked=req.allow_locked,
+                                  past=req.past)
         if isinstance(req, SelectReq) and req.want_face:
             return pane.pick_subobject(*px, only="face")
         if self._wants_edge(req):
@@ -2209,6 +2243,9 @@ class MainWindow(QMainWindow):
         """What lights up under the cursor in `pane`: only what the click
         would be accepted on. None when no face or edge is asked for."""
         req = self.processor.request
+        hand = getattr(req, "hand", None)
+        if hand is not None:
+            return lambda x, y: hand.hover(pane, x, y)
         if not (self._wants_edge(req) or (isinstance(req, SelectReq) and (
                 req.want_face or req.want_part))):
             return None

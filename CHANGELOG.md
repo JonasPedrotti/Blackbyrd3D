@@ -27,6 +27,11 @@
   and flush, as a screw in its hole, corners and the ends or middle of an
   edge go to a point. Angle turns the part, Copy=Yes puts a copy in every
   hole you click, and a locked part can be the target.
+- **Parts turn and slide on joints.** Hinge and Slider join two parts, Pose
+  drags them in the model, and the Joints panel has a slider, a home and
+  limits for each. Joints are optional and hold nothing back.
+  Files with joints need this version. A right-click on the toolbar shows
+  Mate, Hinge, Slider and Pose there, as Assembly.
 - **Zoom Extents finds models at survey coordinates.** It took them for a
   single point and zoomed into nothing.
 

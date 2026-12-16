@@ -3,7 +3,7 @@
 from . import (  # noqa: F401
     base, boolean, camera_cmds, capture, curves, deform_cmds, drafting,
     edit, file,
-    help_cmd, mate, organize,
+    help_cmd, joint, mate, organize,
     select, solids,
     solids_edit, surfaces, surfaces2,
     transform,

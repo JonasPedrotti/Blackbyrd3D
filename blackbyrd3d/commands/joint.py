@@ -1,0 +1,456 @@
+"""Hinge, Slider and Pose: parts that turn or slide on each other, and moving
+them."""
+
+import math
+
+import numpy as np
+
+from ..core import geometry as g
+from ..core import joints, mating
+from ..utils.units import parse_length
+from .base import DragReq, OptionReq, PointReq, command
+from .mate import KINDS, _adjust, _Glide, _Offers, _options, _pick, _said
+
+NO_AXIS = ("That gives no axis. Pick a round face, a round edge or a "
+           "straight edge.")
+
+
+def value_text(scene, joint, value: float) -> str:
+    if joint.kind == joints.SLIDER:
+        return scene.format_length(round(value, 6) + 0.0)
+    return f"{round(value, 1) + 0.0:.1f}\u00b0"     # never "-0.0"
+
+
+def read_value(scene, joint, text: str) -> float | None:
+    """A typed angle or length, None if it is neither."""
+    text = text.strip()
+    if joint.kind == joints.SLIDER:
+        return parse_length(text, scene.units)
+    try:
+        return float(text.rstrip("\u00b0 "))
+    except ValueError:
+        return None
+
+
+def _in_place(a, b, only_way: bool) -> bool:
+    """Whether two offers lie on the same axis already, or for `only_way`
+    run the same way."""
+    n1, n2 = np.asarray(a[2], float), np.asarray(b[2], float)
+    if abs(float(np.dot(n1, n2))) <= 1.0 - 1e-9:
+        return False
+    if only_way:
+        return True
+    gap = np.subtract(a[1], b[1])
+    off = gap - float(np.dot(gap, n2)) * n2
+    slack = max(10 * mating.tol(), 1e-9 * float(np.abs(b[1]).max()))
+    return float(np.linalg.norm(off)) <= slack
+
+
+@command("hinge", aliases=("joint",))
+def cmd_hinge(ctx):
+    """Join two parts so that one turns on the other. Click the axis on the
+    part that moves, then the one it goes on: a round face, a round edge, or
+    a straight edge such as a door's. Parts that are in place already stay
+    where they are, others are brought together as by Mate, with Flip,
+    Offset and Angle. Line takes the axis through two points instead, then
+    the two parts, which stay where they are. A part selected before needs
+    only the axis it goes on, and stays too. A group moves as one part and a locked part stands
+    still. A joint holds nothing back: everything can still be moved and
+    changed as before. The Joints panel and Pose move the parts."""
+    yield from _join(ctx, joints.HINGE)
+
+
+@command("slider", aliases=("slide",))
+def cmd_slider(ctx):
+    """Join two parts so that one slides along the other, as a drawer or a
+    carriage on its rail. Click the edge or axis on the part that moves,
+    then the one it runs along. Min and Max come from how long that is:
+    a drawer stops at the back and comes out at the front. Between two
+    parallel edges the part stays where it is, otherwise it is brought to the axis as by Mate. Line
+    and everything else is as with Hinge."""
+    yield from _join(ctx, joints.SLIDER)
+
+
+def _chosen(ctx):
+    """The part selected before the command, None unless it is one that can
+    move."""
+    scene = ctx.scene
+    held = [o for o in ctx.selection.objects() if o.kind in KINDS]
+    if not held or len(held) < len(ctx.selection.ids):
+        return None
+    own = joints.body(scene, held[0].id)
+    if any(o.id not in own for o in held) or any(
+            scene.is_locked(scene.get(i)) for i in own):
+        return None
+    return held[0]
+
+
+def _join(ctx, kind):
+    scene, offers = ctx.scene, _Offers(joints.axis_offers)
+
+    def _stays(obj, _found):
+        if any(scene.is_locked(scene.get(i))
+               for i in joints.body(scene, obj.id)):
+            return "That part is locked. Pick the part to move."
+        return None
+
+    def _no_base(other, _found):
+        if other.id in own:
+            return "That is the part that moves. Pick another part."
+        if other.id in along:
+            return ("Those parts are joined already. A closed chain is not "
+                    "possible yet.")
+        return None
+
+    def _no_axis(other, found):
+        return None if other.id in own else _no_base(other, found)
+
+    chosen = _chosen(ctx)
+    if chosen is None:
+        first = yield from _pick(ctx, offers, "Click the axis on the part "
+                                 "that moves", _stays, nothing=NO_AXIS,
+                                 extra_options=("Line",))
+    else:
+        own = joints.body(scene, chosen.id)
+        along = joints.linked(scene, chosen.id)
+        does = "turns on" if kind == joints.HINGE else "slides along"
+        first = yield from _pick(ctx, offers, "Click the axis the selected "
+                                 f"part {does}", _no_axis, nothing=NO_AXIS,
+                                 extra_options=("Line",), allow_locked=True,
+                                 past=tuple(own), shown=tuple(own))
+    drawn, shown, second = None, {}, None
+    if first == "Line":
+        drawn = yield from _draw_axis(ctx)
+        offers = _Offers(lambda *_part: [drawn])
+        shown = {"standing_ghost": drawn[3], "ghost_on_top": True}
+        first = (chosen, None, drawn) if chosen is not None else (
+            yield from _pick(ctx, offers, "Click the part that moves",
+                             _stays, **shown))
+    elif first and chosen is not None and first[0].id not in own:
+        # the part stands right, so its axis is where the other one's is
+        first, second = (chosen, None, first[2]), first
+    if not first:
+        return
+    obj, held, moving = first
+    own = joints.body(scene, obj.id)
+    along = joints.linked(scene, obj.id)
+    try:
+        second = second or (yield from _pick(
+            ctx, offers, "Click the part it goes on" if drawn else
+            "Click the axis it goes on", _no_base,
+            nothing=NO_AXIS, marked=[held] if held else [],
+            allow_locked=True, past=tuple(own), **shown))
+    finally:
+        if not second:
+            ctx.selection.set_subobjects([])
+    if not second:
+        return
+    base, base_part, target = second
+    # a drawer runs along its edge, wherever the cabinet's own is
+    straight = all(part and part[1] == "edge" and offer[0] == "axis"
+                   for part, offer in ((held, moving), (base_part, target)))
+    if _in_place(moving, target, kind == joints.SLIDER and straight):
+        ctx.selection.set_subobjects([])
+    else:
+        if any(scene.is_locked(scene.get(i)) for i in along):
+            ctx.selection.set_subobjects([])
+            ctx.echo("That part is joined to a locked one and cannot be "
+                     "brought there.")
+            return
+        yield from _bring(ctx, sorted(along), moving, target,
+                          [held, base_part])
+    span = ((0.0, float(np.linalg.norm(np.subtract(drawn[4], drawn[1]))))
+            if drawn else joints.span_of(scene.get(base.id).shape,
+                                         *base_part[1:], *target[1:3]))
+    made = joints.add(scene, kind, obj.id, base.id, target[1], target[2],
+                      span)
+    if kind == joints.SLIDER and span is not None and not drawn:
+        low, high = joints.travel(scene, obj.id, base.id, *target[1:3], span)
+        joints.change(scene, made.id, low=low, high=high)
+    ctx.echo(f"{made.name} made. Pose moves the parts, or the Joints panel.")
+    show = getattr(getattr(ctx, "window", None), "show_joints", None)
+    if show is not None:
+        show()
+
+
+def _draw_axis(ctx):
+    """An axis through two points, as an offer with the line to show."""
+    start = yield PointReq("Start of the axis")
+    while True:
+        end = yield PointReq("End of the axis", rubber_from=start)
+        way = np.subtract(end, start)
+        length = float(np.linalg.norm(way))
+        if length > mating.tol():
+            return ("axis", start, tuple(way / length),
+                    g.make_line(start, end), end)
+        ctx.echo("The axis needs two different points.")
+
+
+def _bring(ctx, ids, moving, target, lit):
+    """Mate the parts `ids`, until Enter."""
+    scene = ctx.scene
+    originals = {i: scene.get(i).shape for i in ids}
+    set_to = {"flip": False, "offset": 0.0, "angle": 0.0}
+    how = mating.mode(moving, target)
+    glide = _Glide(ctx, ids, moving[1])
+    options = [*_options(how, target), "Done"]
+
+    def _apply():
+        m = mating.matrix(moving, target, **set_to)
+        glide.place(m, {i: g.apply_matrix(shape, m)
+                        for i, shape in originals.items()})
+        ctx.selection.set_subobjects(lit)
+
+    done = False
+    try:
+        _apply()
+        while True:
+            choice = yield OptionReq(
+                f"{_said(ctx, how, options, set_to)}, Enter when done",
+                options=options, default="Done", gumball=False)
+            if choice == "Done":
+                break
+            yield from _adjust(ctx, choice, moving, target, set_to,
+                               list(originals.values()))
+            _apply()
+        done = True
+    finally:
+        ctx.selection.set_subobjects([])
+        if not done:
+            glide.stop()
+            for i, shape in originals.items():
+                if scene.get(i) is not None:
+                    scene.replace_shape(i, shape)
+
+
+class Hand:
+    """The cursor holding a part on its joint: the picture follows it, and
+    letting go answers the prompt with the value reached."""
+
+    def __init__(self, ctx):
+        self.ctx = ctx
+        self.joint = None               # the one that moved last
+        self.value = 0.0
+        self._from = None               # (grabbed point, start, sense)
+        self._turned = 0.0
+        self._looked = None
+
+    # -- what the pane calls --
+
+    def hover(self, pane, x, y):
+        """Light the joint a part under the cursor moves on."""
+        if self._from is None:
+            joint = self._joint_at(pane.pick_object(x, y))
+            self._light(joint)
+
+    def grab(self, pane, x, y) -> bool:
+        scene = self.ctx.scene
+        obj_id = pane.pick_object(x, y)
+        self._looked = None
+        joint = self._joint_at(obj_id)
+        if joint is None:
+            if obj_id is not None:
+                self.ctx.echo("That part stands still. Drag one that turns "
+                              "or slides on a joint.")
+            return False
+        at = pane.point_on(obj_id, x, y)
+        if at is None:
+            return False
+        self.joint, self.value = joint, joint.value()
+        self._from = (np.asarray(at, float), self.value,
+                      joints.moving(scene, joint)[1])
+        self._turned = 0.0
+        self._light(joint)
+        return True
+
+    def drag(self, pane, x, y):
+        if self._from is None:
+            return
+        at, start, sense = self._from
+        o, a = self.joint.axis_now()
+        if self.joint.kind == joints.SLIDER:
+            gone = _slid(pane, x, y, at, a)
+        else:
+            gone = _turned(pane, x, y, at, o, a, self._turned)
+        if gone is None:
+            return
+        self._turned = gone
+        value = start + sense * gone
+        if self.joint.kind == joints.HINGE:
+            value = round(value, 1)
+        self.value = self.joint.clamped(value)
+        show(self.ctx, self.joint, self.value)
+        pane.say_at(value_text(self.ctx.scene, self.joint, self.value), x, y)
+
+    def drop(self):
+        if self._from is None:
+            return
+        self._from = None
+        self.ctx.window.processor.provide_text(
+            f"{self.joint.name}={self.value:.9f}")
+
+    # -- the command's side --
+
+    def let_go(self):
+        self._from = None
+        self._light(None)
+
+    def _joint_at(self, obj_id):
+        """Kept for as long as the cursor stays on one part: finding it
+        reads the whole scene."""
+        key = (obj_id, self.ctx.scene.revision)
+        if self._looked is None or self._looked[0] != key:
+            joints.follow(self.ctx.scene)
+            self._looked = (key, None if obj_id is None else
+                            joints.joint_of(self.ctx.scene, obj_id))
+        return self._looked[1]
+
+    def _light(self, joint):
+        light(self.ctx, joint.id if joint is not None else None)
+
+
+def light(ctx, joint_id):
+    """Light a joint's axis and parts in every pane, None for none."""
+    if getattr(ctx.selection, "joint_lit", None) != joint_id:
+        ctx.selection.joint_lit = joint_id
+        _repaint(ctx)
+
+
+def _repaint(ctx):
+    panes = getattr(getattr(ctx, "window", None), "all_viewports", None)
+    for pane in (panes() if panes else []):
+        pane.update()
+
+
+def show(ctx, joint, value: float, in_panel: bool = True):
+    """Draw the parts as they stand at `value`, with nothing changed yet."""
+    ids, m = joints.move_to(ctx.scene, joint, value)
+    ctx.selection.live_preview = dict.fromkeys(ids, joints.square(m))
+    panel = getattr(getattr(ctx, "window", None), "joints_panel", None)
+    if in_panel and panel is not None:
+        panel.show_value(joint.id, value)
+    _repaint(ctx)
+
+
+def _slid(pane, x, y, at, axis):
+    """How far along `axis` from `at` the cursor points."""
+    origin, way = pane.camera.ray_through(x, y, pane.width(), pane.height())
+    way = np.asarray(way, float) / np.linalg.norm(way)
+    across = float(np.dot(way, axis))
+    if abs(across) > 0.999:
+        return None                     # looking down the axis
+    w = np.asarray(origin, float) - at
+    return float((np.dot(w, axis) - across * np.dot(w, way))
+                 / (1.0 - across * across))
+
+
+def _turned(pane, x, y, at, centre, axis, last):
+    """How far round the axis from `at` the cursor points, in degrees, the
+    turn nearest `last`."""
+    out = at - centre
+    flat = out - float(np.dot(out, axis)) * axis
+    if float(np.linalg.norm(flat)) < 1e-9:
+        return None
+    side = np.cross(axis, flat)
+    hub = at - flat
+    origin, way = pane.camera.ray_through(x, y, pane.width(), pane.height())
+    way = np.asarray(way, float) / np.linalg.norm(way)
+    facing = float(np.dot(way, axis))
+    if abs(facing) > 0.2:
+        t = float(np.dot(hub - origin, axis)) / facing
+        if t <= 0 and pane.camera.projection != "parallel":
+            return None
+        to = np.asarray(origin, float) + t * way - hub
+        angle = math.degrees(math.atan2(float(np.dot(to, side)),
+                                        float(np.dot(to, flat))))
+        return angle + 360.0 * round((last - angle) / 360.0)
+    # seen from the side: the place on the circle nearest the cursor, the
+    # near one of two in front of each other by where it was
+    best = last
+    for reach, step in ((90.0, 1.0), (1.0, 0.05)):
+        angles = best + np.arange(-reach, reach + step / 2, step)
+        r = np.radians(angles)[:, None]
+        ring = hub + np.cos(r) * flat + np.sin(r) * side
+        seen = pane.camera.project(ring, pane.width(), pane.height())
+        gap = np.hypot(seen[:, 0] - x, seen[:, 1] - y)
+        best = float(angles[int(np.argmin(
+            gap + 0.02 * np.abs(angles - last)))])
+    return best
+
+
+@command("pose")
+def cmd_pose(ctx):
+    """Move parts on their joints: drag a part in the model and it turns or
+    slides as its joint lets it, with everything that hangs on it. A typed
+    number sets the joint moved last, a name and a number that one, as
+    "Hinge 01=30". Home puts every joint back to its home, 0 unless the
+    Joints panel sets another, Enter keeps the pose, Esc puts everything
+    back."""
+    scene = ctx.scene
+    if not joints.follow(scene):
+        ctx.echo("There are no joints yet. Hinge and Slider make one.")
+        return
+    before = {i: (scene.get(i).shape, scene.get(i)._mesh)
+              for j in scene.joints for i in joints.linked(scene, j.part.id)}
+    hand = Hand(ctx)
+    if len(scene.joints) == 1:
+        hand.joint = scene.joints[0]
+    done = False
+    try:
+        while True:
+            prompt = "Drag a part on its joint"
+            if hand.joint is not None:
+                now = value_text(scene, hand.joint, hand.joint.value())
+                prompt += f", or type {hand.joint.name} ({now})"
+            answer = yield DragReq(prompt, hand=hand,
+                                   extra_options=("Home", "Done"))
+            ctx.selection.live_preview = None
+            if answer in (None, "Done"):
+                break
+            _answer(ctx, hand, answer)
+        done = True
+    finally:
+        hand.let_go()
+        if not done:
+            for i, (shape, mesh) in before.items():
+                if scene.get(i) is not None and scene.get(i).shape is not shape:
+                    scene.replace_shape(i, shape, mesh=mesh)
+
+
+def _answer(ctx, hand, answer):
+    scene = ctx.scene
+    if answer == "Home":
+        for joint in list(scene.joints):
+            try:
+                joints.set_value(scene, joint, joint.home)
+            except g.GeometryError as exc:
+                ctx.echo(str(exc))
+        return
+    name, _, text = answer.rpartition("=")
+    joint = joints.find(scene, name) if name else hand.joint
+    if joint is None:
+        ctx.echo(f"No joint is called {name}." if name else
+                 "Drag a part first, or name the joint: Hinge 01=30.")
+        return
+    value = read_value(scene, joint, text)
+    if value is None:
+        ctx.echo(f"{text} is not a value for {joint.name}.")
+        return
+    hand.joint = joint
+    try:
+        joints.set_value(scene, joint, value)
+    except g.GeometryError as exc:
+        ctx.echo(str(exc))
+
+
+@command("joints", aliases=("jointspanel",), mutates=False, space="any")
+def cmd_joints(ctx):
+    """Open the Joints panel: a slider for every hinge and slider in the
+    drawing, with its value, its home and its limits. A row under the cursor lights
+    the joint's axis and parts in the model."""
+    window = getattr(ctx, "window", None)
+    if window is None or not hasattr(window, "show_joints"):
+        ctx.echo("The Joints panel needs the app window.")
+    else:
+        window.show_joints()
+    yield from ()

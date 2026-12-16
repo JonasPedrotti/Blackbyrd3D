@@ -180,3 +180,42 @@ def test_a_right_click_beside_the_tools_opens_the_card(windows, _qapp):
     cards = _cards(_qapp)
     assert len(cards) == 1
     cards[0].close()
+
+
+def test_assembly_has_icons_and_starts_hidden(windows, _qapp):
+    window = windows()
+    _bar, palette = _palette(window)
+    names = ("Mate two parts", "Hinge: a part turns on another",
+             "Slider: a part slides along another",
+             "Pose parts on their joints")
+    assert all(_button(palette, n).isHidden() for n in names)
+    assert all(not _button(palette, n).icon().isNull() for n in names)
+    window._set_toolbar_category_shown("assembly", True)
+    assert not any(_button(palette, n).isHidden() for n in names)
+
+
+def test_narrow_panel_tabs_all_stay_in_sight(_qapp):
+    from PySide6.QtWidgets import QStackedWidget
+
+    from blackbyrd3d.ui.dock_title import TabbedTitleBar
+    from blackbyrd3d.ui.icons import panel_icon
+    names = ["Layers", "Structure", "Sheets", "Joints"]
+    stack = QStackedWidget()
+    for _ in names:
+        stack.addWidget(QWidget())
+    bar = TabbedTitleBar([(panel_icon(n.lower()), n) for n in names], stack)
+    bar.show()
+    tabs = bar.tabs
+    full = sum(tabs._name_width(i) for i in range(4))
+    for width in (full + 80, full - 5, full + 80):
+        bar.resize(width, 27)
+        _qapp.processEvents()
+        assert tabs.compact == (width < full)
+        assert not tabs.usesScrollButtons()
+        assert all(tabs.isTabVisible(i) for i in range(4))
+        assert [tabs.tabText(i) for i in range(4)] == names
+        if not tabs.compact:
+            assert tabs.tabRect(3).right() <= tabs.width()
+        else:
+            assert sum(tabs.tabRect(i).width() for i in range(4)) < full
+    bar.close()
