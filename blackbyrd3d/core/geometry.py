@@ -3310,22 +3310,49 @@ def face_point_normal(face):
 def mate_frame(face):
     """What a face offers to mate against: ("plane", point, outward
     normal) for a flat face, ("axis", point on the axis near the face,
-    axis direction) for a cylinder or cone, else None."""
+    axis direction) for a cylinder or cone, else None. By its form, not
+    its kind of surface: every face of a Rhino file may be a NURBS."""
     import numpy as np
     from OCP.BRepAdaptor import BRepAdaptor_Surface
     from OCP.GeomAbs import GeomAbs_SurfaceType as T
     surf = BRepAdaptor_Surface(face)
     kind = surf.GetType()
-    p, n = face_point_normal(face)
+    try:
+        p, n = face_point_normal(face)
+    except GeometryError:
+        return None
     if kind == T.GeomAbs_Plane:
         return "plane", p, face_normal(face)
-    if kind in (T.GeomAbs_Cylinder, T.GeomAbs_Cone):
-        ax = (surf.Cylinder() if kind == T.GeomAbs_Cylinder
-              else surf.Cone()).Axis()
-        o, d = ax.Location(), ax.Direction()
-        o, d = np.array([o.X(), o.Y(), o.Z()]), np.array([d.X(), d.Y(), d.Z()])
-        foot = o + float(np.dot(np.asarray(p) - o, d)) * d
-        return "axis", tuple(foot), tuple(d)
+    if kind == T.GeomAbs_Cylinder:
+        ax, home = surf.Cylinder().Axis(), (0.0, 0.0, 0.0)
+    elif kind == T.GeomAbs_Cone:
+        ax, home = surf.Cone().Axis(), (0.0, 0.0, 0.0)
+    elif kind in (T.GeomAbs_BSplineSurface, T.GeomAbs_BezierSurface):
+        if _flat_freeform(face):
+            return "plane", p, n
+        ax, home = _round_axis(face, p), p
+        if ax is None:
+            return None
+    else:
+        return None
+    o, d = ax.Location(), ax.Direction()
+    o = np.array([o.X(), o.Y(), o.Z()]) + home
+    d = np.array([d.X(), d.Y(), d.Z()])
+    foot = o + float(np.dot(np.asarray(p) - o, d)) * d
+    return "axis", tuple(float(c) for c in foot), tuple(float(c) for c in d)
+
+
+def _round_axis(face, home):
+    """The axis of a NURBS face that is a cylinder or cone within
+    tolerance, measured from `home`, or None. Fitted at the origin: far
+    out, at survey coordinates, the fit runs out of decimals."""
+    from OCP.ShapeAnalysis import ShapeAnalysis_CanonicalRecognition
+    from OCP.gp import gp_Cone, gp_Cylinder
+    near = faces_of(translate(face, tuple(-c for c in home)))[0]
+    for form, test in ((gp_Cylinder(), "IsCylinder"), (gp_Cone(), "IsCone")):
+        if getattr(ShapeAnalysis_CanonicalRecognition(near), test)(
+                tol(), form):
+            return form.Axis()
     return None
 
 

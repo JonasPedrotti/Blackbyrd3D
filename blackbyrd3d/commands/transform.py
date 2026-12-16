@@ -1495,20 +1495,32 @@ def cmd_orient3pt(ctx):
 
 
 def _mate_pick(ctx, prompt, marked=()):
-    """(object, face index, mate frame) of the face clicked, or None."""
-    picked = yield SelectReq(prompt, kinds=("solid", "surface"), max_count=1,
-                             allow_preselected=False, want_face=True,
-                             gumball=False, marked=tuple(marked))
-    obj = picked[0]
-    idx = ctx.pick_faces.get(obj.id)
-    if idx is None:
-        ctx.echo("Click on a face.")
-        return None
-    frame = g.mate_frame(g.faces_of(obj.shape)[idx])
-    if frame is None:
-        ctx.echo("Pick a flat face or a round one (cylinder or cone).")
-        return None
-    return obj, idx, frame
+    """(object, face index, mate frame) of the face clicked, or None. Asks
+    again after a face that is neither flat nor round."""
+    frames = {}
+
+    def _frame_of(obj, idx):
+        key = (obj.id, idx)
+        if key not in frames:
+            frames[key] = g.mate_frame(g.faces_of(obj.shape)[idx])
+        return frames[key]
+
+    while True:
+        picked = yield SelectReq(
+            prompt, kinds=("solid", "surface"), max_count=1,
+            allow_preselected=False, want_face=True, gumball=False,
+            marked=tuple(marked),
+            accept_part=lambda o, i: _frame_of(o, i) is not None)
+        obj = picked[0]
+        idx = ctx.pick_faces.get(obj.id)
+        if idx is None:
+            ctx.echo("Click on a face.")
+            return None
+        frame = _frame_of(obj, idx)
+        if frame is not None:
+            return obj, idx, frame
+        ctx.echo("That face is neither flat nor round (cylinder or cone). "
+                 "Pick another one.")
 
 
 def mate_matrix(moving, target, flip=False, offset=0.0):
@@ -1672,10 +1684,14 @@ def cmd_mate(ctx):
     obj, idx, moving = first
     ids = ctx.scene.expand_group_ids([obj.id])
     picked = [(obj.id, "face", idx)]
-    second = yield from _mate_pick(ctx, "Click the face to put it against",
-                                   marked=picked)
+    second = None
+    try:
+        second = yield from _mate_pick(
+            ctx, "Click the face to put it against", marked=picked)
+    finally:
+        if second is None:
+            ctx.selection.set_subobjects([])
     if second is None:
-        ctx.selection.set_subobjects([])
         return
     target_obj, target_idx, target = second
     if target_obj.id in ids:

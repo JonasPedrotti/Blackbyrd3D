@@ -130,6 +130,8 @@ CV_MARK_PX = 4.0
 CV_HELD_PX = 5.5
 EDGE_PICK_PX = 4.5        # a picked edge, wide enough to call feedback
 EDGE_PICK_HALO_PX = 7.0   # the dark rim under it
+PART_HOVER_PX = 3.0       # the outline of what a click would take
+PART_HOVER_HALO_PX = 5.5
 
 
 def cv_marker_size(points, eye, width, height, half_px):
@@ -1035,6 +1037,21 @@ def rebased(pts, anchor):
     if anchor is None:
         return np.ascontiguousarray(pts, np.float32)
     return (np.asarray(pts, np.float64) - anchor).astype(np.float32)
+
+
+def part_outline(mesh, kind: str, index: int) -> tuple:
+    """(triangle corners, outline segments) of a face or an edge, in the
+    mesh's own coordinates. A face's outline is the triangle sides that
+    only one of its triangles has."""
+    if kind == "edge":
+        return (np.zeros((0, 3)),
+                mesh.local_edges[np.asarray(mesh.edge_of_segment) == index])
+    tris = mesh.triangles[np.asarray(mesh.face_of_triangle) == index]
+    if not len(tris):
+        return np.zeros((0, 3)), np.zeros((0, 2, 3))
+    sides = np.sort(tris[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
+    sides, times = np.unique(sides, axis=0, return_counts=True)
+    return mesh.local[tris.ravel()], mesh.local[sides[times == 1]]
 
 
 def uploadable(mesh, local, anchor):
@@ -2045,6 +2062,16 @@ class Viewport(QOpenGLWidget):
         self._draw_frame = None             # (sides, corner) when it is a box
         self._draw_text = None              # the command's own readout text
         self._choice_hover = None           # row the object chooser is on
+        # While a prompt asks for a face or an edge: what a click at a
+        # pixel would take, as (object id, kind, index) or None.
+        self._part_finder = None
+        self._part_hover = None             # what it found under the cursor
+        self._part_mesh = None              # the mesh that index counts in
+        self._part_drawn = None             # (mesh, part, its outline)
+        self._part_ms = 0.0                 # what finding it last took
+        self._part_timer = QTimer(self)
+        self._part_timer.setSingleShot(True)
+        self._part_timer.timeout.connect(self._aim_at_part)
         self._flashes: dict[str, float] = {}    # object id -> when it lit
         self._chooser = None                # the open chooser, if there is one
         self._hold_mods = None              # modifiers it went down with
@@ -4307,6 +4334,7 @@ class Viewport(QOpenGLWidget):
         if markers:
             self._draw_marker_batch(markers, mvp, clips)
         self._draw_selected_behind(behind, clips)
+        self._draw_part_hover(mvp, view, clips, single, live)
         self._line_width(1.0)
         # the whole range again for whatever draws after the objects
         self._curves_nudged = 0.0
@@ -5627,6 +5655,50 @@ class Viewport(QOpenGLWidget):
             GL.glDepthFunc(GL.GL_LESS)
             if clips:
                 self._want_clips(clips)
+
+    def _draw_part_hover(self, mvp, view, clips, drawn, live):
+        """The face or edge a click would take, over the finished model, so
+        that moving along it never takes an object out of its batch. The
+        outline shows through what stands in front: in the other panes the
+        part is often behind something."""
+        if self._part_hover is None:
+            return
+        obj_id, kind, index = self._part_hover
+        obj = next((o for o in drawn if o.id == obj_id), None)
+        gpu = self._gpu.get(obj_id)
+        if (obj is None or gpu is None or not obj.mesh_ready
+                or obj.mesh.uid != self._part_mesh
+                or self.selection.rebuilding == obj_id):
+            return
+        key = (self._part_mesh, kind, index)
+        if self._part_drawn is None or self._part_drawn[0] != key:
+            self._part_drawn = (key, part_outline(obj.mesh, kind, index))
+        fill, outline = self._part_drawn[1]
+        model = live.get(obj_id)
+        if model is not None:
+            omvp, _view, oclips = carried(mvp, view, clips, gpu.anchor, model)
+        else:
+            omvp = self._anchored(mvp, gpu.anchor)
+            oclips = anchored_clips(clips, gpu.anchor)
+        if clips:
+            self._want_clips(oclips)
+        self._nudge_curves(False)
+        if len(fill):
+            pts = uploadable(obj.mesh, fill, gpu.anchor)
+            self._preview.update(pts)
+            self._set_line_uniforms(omvp, (*theme.PART_HOVER_COLOR, 0.35))
+            GL.glBindVertexArray(self._preview.vao)
+            GL.glDrawArrays(GL.GL_TRIANGLES, 0, len(pts))
+        if len(outline):
+            segs = uploadable(obj.mesh, outline, gpu.anchor)
+            GL.glDisable(GL.GL_DEPTH_TEST)
+            self._draw_thick_segments(segs, omvp, theme.CONTROL_POINT_EDGE,
+                                      PART_HOVER_HALO_PX)
+            self._draw_thick_segments(
+                segs, omvp, (*theme.PART_HOVER_COLOR, 1.0), PART_HOVER_PX)
+            GL.glEnable(GL.GL_DEPTH_TEST)
+        if clips:
+            self._want_clips(clips)
 
     def _draw_edges(self, gpu, mvp, color, width: float,
                     hatch: bool = False, rank: int = 0,
@@ -8032,6 +8104,45 @@ class Viewport(QOpenGLWidget):
                 view._choice_hover = obj_id
                 view.update()
 
+    def set_part_finder(self, finder):
+        """Light the face or edge under the cursor from now on, the one
+        `finder(x, y)` names, or nothing any more for None."""
+        if finder is None and self._part_finder is None:
+            return
+        self._part_finder = finder
+        self._set_part_hover(None)
+        self._aim_soon()
+
+    def _set_part_hover(self, part):
+        """In every pane, for the reason set_choice_hover is."""
+        obj = self.scene.get(part[0]) if part is not None else None
+        mesh = obj.mesh.uid if obj is not None else None
+        for view in self._sibling_views():
+            if (part, mesh) != (view._part_hover, view._part_mesh):
+                view._part_hover, view._part_mesh = part, mesh
+                view.update()
+
+    def _aim_soon(self):
+        """Look again at what is under the cursor, once for any number of
+        moves, and less often where looking is slow."""
+        if (self._part_finder is not None and self._hover_px is not None
+                and not self._part_timer.isActive()):
+            self._part_timer.start(int(min(100.0, 2.0 * self._part_ms)))
+
+    def _aim_at_part(self):
+        if self._part_finder is None or self._hover_px is None:
+            return
+        start = time.perf_counter()
+        part = self._part_at(self._hover_px)
+        self._part_ms = (time.perf_counter() - start) * 1000.0
+        self._set_part_hover(part)
+
+    def _part_at(self, pos):
+        """The face or edge a click at `pos` takes, if one is asked for."""
+        if self._part_finder is None:
+            return None
+        return self._part_finder(pos.x(), pos.y())
+
     def _sibling_views(self) -> list:
         """Every pane in this window, this one included, or just this one
         when there is no window to ask."""
@@ -8168,13 +8279,7 @@ class Viewport(QOpenGLWidget):
         """
         w, h = self.width(), self.height()
         eye = self._eye()
-        origin, direction = eye.ray_through(px, py, w, h)
-        lift = _parallel_lift(eye)
-        if lift:
-            # Zoomed in, a parallel view's eye plane sinks into the model
-            # and what is above it would be behind the ray, though drawn.
-            eye = _LiftedEye(eye, lift)
-            origin = origin - direction * lift
+        eye, origin, direction = _pick_ray(eye, px, py, w, h)
         found: list[tuple[float, str]] = []
         from ..core.dimension import DimensionShape
         from ..core.level import LevelShape
@@ -8375,7 +8480,7 @@ class Viewport(QOpenGLWidget):
         the pick radius, one in sight and not cut away, or None. Points
         come before edges and faces: the smallest target, and the one a
         click this close to a corner means."""
-        eye = self._eye()
+        eye = _pick_ray(self._eye(), px, py, w, h)[0]
         clip = self._pick_clip()
         hidden = self.snap_hider(clip)
         found = []
@@ -8410,7 +8515,7 @@ class Viewport(QOpenGLWidget):
         lying on the edge wanted."""
         w, h = self.width(), self.height()
         eye = self._eye()
-        origin, direction = eye.ray_through(px, py, w, h)
+        eye, origin, direction = _pick_ray(eye, px, py, w, h)
         r = PICK_RADIUS_PX
         near_cursor = self._pick_near(
             px - r, py - r, px + r, py + r, w, h,
@@ -8725,6 +8830,8 @@ class Viewport(QOpenGLWidget):
 
     def leaveEvent(self, ev):
         self._hover_px = self._hover_world = None
+        if self._part_finder is not None:
+            self._set_part_hover(None)
         if getattr(self, "_cursor_shape", None) == "drawn":
             self.update()
         super().leaveEvent(ev)
@@ -8732,6 +8839,8 @@ class Viewport(QOpenGLWidget):
     def mouseMoveEvent(self, ev):
         self._input_at = time.monotonic()
         self._hover_px = ev.position()
+        if not ev.buttons():
+            self._aim_soon()
         if getattr(self, "_cursor_shape", None) == "drawn":
             self.update()
         pos = ev.position()
@@ -8950,6 +9059,8 @@ class Viewport(QOpenGLWidget):
             pos, mods = self._press_pos, self._hold_mods
         if pos is None or self._box_active or self.point_mode:
             return False
+        if self._part_at(pos) is not None:
+            return False              # a list of objects names no face
         if ids is None:
             ids = self.pick_objects(pos.x(), pos.y())
         if len(ids) < 2:
@@ -9167,6 +9278,7 @@ class Viewport(QOpenGLWidget):
 
     def mouseReleaseEvent(self, ev):
         self._hold_timer.stop()
+        self._aim_soon()            # the view may have turned under the cursor
         if self._finish_swipe(ev):
             return
         if ev.button() == Qt.MouseButton.RightButton:
@@ -9399,6 +9511,12 @@ class Viewport(QOpenGLWidget):
                 if hit is not None and not self._part_or_whole(hit, pos):
                     self.selection.toggle_subobject(*hit)
                     self.update()
+                return
+            part = self._part_at(pos)
+            if part is not None:
+                # the one that is lit, whatever else lies under it
+                self.last_click_px = (pos.x(), pos.y())
+                self.objectClicked.emit(part[0], mods)
                 return
             hits = self.pick_hits(pos.x(), pos.y())
             together = self._choices_in_the_same_place(hits)
@@ -9985,6 +10103,7 @@ class Viewport(QOpenGLWidget):
 
     def wheelEvent(self, ev):
         self._input_at = time.monotonic()
+        self._aim_soon()
         self.land_flight()          # zoom from where you were going, not from midway
         steps = ev.angleDelta().y() / 120.0
         if self.config and self.config.get("mouse", "invert_scroll",
@@ -10448,6 +10567,18 @@ def _parallel_lift(eye) -> float:
         return 0.0
     near = float(planes()[0])
     return -near + 1.0 if near < 0 else 0.0
+
+
+def _pick_ray(eye, px, py, w, h) -> tuple:
+    """(eye, origin, direction) for a pick at a pixel. Zoomed in, a parallel
+    view's eye plane sinks into the model, and what is above it would be
+    behind the ray, though drawn: both start in front of it instead."""
+    origin, direction = eye.ray_through(px, py, w, h)
+    lift = _parallel_lift(eye)
+    if lift:
+        eye = _LiftedEye(eye, lift)
+        origin = origin - direction * lift
+    return eye, origin, direction
 
 
 class _LiftedEye:

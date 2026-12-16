@@ -1855,6 +1855,7 @@ class MainWindow(QMainWindow):
                    or not getattr(req, "gumball", True))
         for vp in self.all_viewports():
             vp.showing_for_pick = showing
+            vp.set_part_finder(self._part_finder_for(vp))
         # Space submits like Enter everywhere but a free-text prompt
         self.command_line.text_pending = isinstance(req, TextReq)
         # Only guess at command names at the "Command" prompt; mid-command the
@@ -2186,23 +2187,50 @@ class MainWindow(QMainWindow):
         elif self.processor.busy and self.processor.request is req:
             self.processor.cancel()
 
+    @staticmethod
+    def _wants_edge(req) -> bool:
+        return isinstance(req, EdgeReq) or (isinstance(req, SelectReq)
+                                            and req.want_edge)
+
+    def _part_under(self, pane, px):
+        """The face or edge the running prompt would take at a pixel of
+        `pane`, as (object id, kind, index), or None."""
+        req = self.processor.request
+        if isinstance(req, SelectReq) and req.want_face:
+            return pane.pick_subobject(*px, only="face")
+        if self._wants_edge(req):
+            return pane.pick_subobject(*px, only="edge",
+                                       kinds=("solid", "surface"))
+        return None
+
+    def _part_finder_for(self, pane):
+        """What lights up under the cursor in `pane`: only what the click
+        would be accepted on. None when no face or edge is asked for."""
+        req = self.processor.request
+        if not (self._wants_edge(req)
+                or (isinstance(req, SelectReq) and req.want_face)):
+            return None
+
+        def find(x, y):
+            hit = self._part_under(pane, (x, y))
+            return (hit if hit is not None
+                    and self.processor.accepts_part(hit[0], hit[2])
+                    else None)
+        return find
+
     def _on_object_clicked(self, obj_id: str, modifiers, pane=None):
         req = self.processor.request
         if isinstance(req, SelectReq) and req.want_face:
             px = getattr(pane, "last_click_px", None)
-            hit = (pane.pick_subobject(*px, only="face")
-                   if px is not None else None)
+            hit = self._part_under(pane, px) if px is not None else None
             if hit is None:
                 self.ctx.echo("Click on a face.")
                 return
             self.processor.click_face(hit[0], hit[2])
             return
-        if (isinstance(req, EdgeReq)
-                or (isinstance(req, SelectReq) and req.want_edge)):
+        if self._wants_edge(req):
             px = getattr(pane, "last_click_px", None)
-            hit = (pane.pick_subobject(*px, only="edge",
-                                       kinds=("solid", "surface"))
-                   if px is not None else None)
+            hit = self._part_under(pane, px) if px is not None else None
             if hit is not None:
                 self.processor.click_edge(hit[0], hit[2])
                 return
@@ -2255,14 +2283,11 @@ class MainWindow(QMainWindow):
 
     def _on_empty_clicked(self, modifiers, pane=None):
         req = self.processor.request
-        if (isinstance(req, EdgeReq)
-                or (isinstance(req, SelectReq) and req.want_edge)):
+        if self._wants_edge(req):
             # just off a face, past its border or in a hole, the click
             # still reaches the edge it was aimed at
             px = getattr(pane, "last_click_px", None)
-            hit = (pane.pick_subobject(*px, only="edge",
-                                       kinds=("solid", "surface"))
-                   if px is not None else None)
+            hit = self._part_under(pane, px) if px is not None else None
             if hit is not None:
                 self._on_object_clicked(hit[0], modifiers, pane)
                 return

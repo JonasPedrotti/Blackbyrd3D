@@ -16,6 +16,13 @@
 - **Polysurfaces extrude into one clean solid.** The gumball leaves the far
   faces held, SetPt levels them even across steps, and extrusions and
   unions that would come out flat, broken or incomplete are refused.
+- **See what you are about to pick.** Where a command asks for a face or an
+  edge, such as Mate, PushPull or FilletEdge, the one under the cursor
+  lights up in every view, and the click takes exactly that one. Zoomed in
+  on a tall part in Top or Front, it is no longer the face on the far side.
+- **Mate works on geometry from Rhino.** Flat and round faces that came in
+  as NURBS are taken, only faces Mate can use light up, and a click on
+  another one asks again instead of ending the command.
 
 ## 0.18.1
 

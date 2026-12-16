@@ -62,6 +62,16 @@ def gl(monkeypatch):
     gpu_share.reset()
 
 
+CUT_EVERY = vp_mod.BATCH_CUT_EVERY
+
+
+@pytest.fixture(autouse=True)
+def _no_cuts_by_serial(monkeypatch):
+    """A run is cut by mesh serials, and those count what earlier tests
+    made: without this, now and then one batch here would be two."""
+    monkeypatch.setattr(vp_mod, "BATCH_CUT_EVERY", 10 ** 9)
+
+
 def _view(count=0, far=False):
     scene = Scene()
     x0 = 3_000_000.0 if far else 0.0
@@ -428,9 +438,11 @@ def test_a_moved_picked_plan_is_drawn_without_putting_it_together(
     assert plain and not any(b.picked for b in plain)
 
 
-def test_runs_are_cut_where_they_were_after_a_move(gl):
+def test_runs_are_cut_where_they_were_after_a_move(gl, monkeypatch):
+    monkeypatch.setattr(vp_mod, "BATCH_CUT_EVERY", CUT_EVERY)
     view = _view(600)
     keys = [len(b.key) for b in _batches(_items(view))]
+    assert len(keys) > 1
     scene = view.scene
     scene.move([o.id for o in scene.all()], (0, 3.0, 0))
     _sync(view)
@@ -542,11 +554,13 @@ def test_points_and_hatches_stay_out(gl):
 
 # -- what it costs to keep --
 
-def test_one_deleted_object_rebuilds_one_batch(gl):
+def test_one_deleted_object_rebuilds_one_batch(gl, monkeypatch):
     """Why a run is cut by the mesh and not by counting: counting would move
     every batch after this one, and they would all go up again."""
+    monkeypatch.setattr(vp_mod, "BATCH_CUT_EVERY", CUT_EVERY)
     view = _view(300)
     before = {b.gpu._share_key[1] for b in _batches(_items(view))}
+    assert len(before) > 1
     view.scene.remove(view.scene.all()[150].id)
     _sync(view)
     after = {b.gpu._share_key[1] for b in _batches(_items(view))}

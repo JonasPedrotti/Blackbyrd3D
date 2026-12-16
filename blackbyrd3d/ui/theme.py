@@ -24,6 +24,8 @@ SELECTION_COLOR = (1.0, 0.78, 0.25)          # warm gold
 # still selected, still gold, but about half way back towards the background,
 # so full gold keeps meaning "this is what Properties is editing".
 HELD_SELECTION_COLOR = (0.62, 0.50, 0.22)
+# The face or edge a click would take: paler than the gold of one taken.
+PART_HOVER_COLOR = (1.0, 0.93, 0.72)
 ACCENT = "#e6bd67"
 
 # Control points, when they are on. Cool, because everything else in the
