@@ -2196,6 +2196,8 @@ class MainWindow(QMainWindow):
         """The face or edge the running prompt would take at a pixel of
         `pane`, as (object id, kind, index), or None."""
         req = self.processor.request
+        if isinstance(req, SelectReq) and req.want_part:
+            return pane.pick_part(*px, locked=req.allow_locked)
         if isinstance(req, SelectReq) and req.want_face:
             return pane.pick_subobject(*px, only="face")
         if self._wants_edge(req):
@@ -2207,19 +2209,40 @@ class MainWindow(QMainWindow):
         """What lights up under the cursor in `pane`: only what the click
         would be accepted on. None when no face or edge is asked for."""
         req = self.processor.request
-        if not (self._wants_edge(req)
-                or (isinstance(req, SelectReq) and req.want_face)):
+        if not (self._wants_edge(req) or (isinstance(req, SelectReq) and (
+                req.want_face or req.want_part))):
             return None
 
         def find(x, y):
             hit = self._part_under(pane, (x, y))
-            return (hit if hit is not None
-                    and self.processor.accepts_part(hit[0], hit[2])
-                    else None)
+            if hit is None:
+                return None
+            at = self._clicked_on_edge(pane, hit, (x, y))
+            if not self.processor.accepts_part(*hit, at):
+                return None
+            dot = getattr(req, "part_dot", None)
+            return hit, (dot(self.scene.get(hit[0]), *hit[1:], at)
+                         if dot is not None else None)
         return find
+
+    @staticmethod
+    def _clicked_on_edge(pane, hit, px):
+        """Where on an edge a pixel of `pane` points, None for a part that
+        is not one."""
+        return (pane.edge_point_at(hit[0], hit[2], *px)
+                if hit[1] == "edge" else None)
 
     def _on_object_clicked(self, obj_id: str, modifiers, pane=None):
         req = self.processor.request
+        if isinstance(req, SelectReq) and req.want_part:
+            px = getattr(pane, "last_click_px", None)
+            hit = self._part_under(pane, px) if px is not None else None
+            if hit is None:
+                self.ctx.echo("Click on a face, an edge or a corner.")
+                return
+            self.processor.click_part(
+                *hit, at=self._clicked_on_edge(pane, hit, px))
+            return
         if isinstance(req, SelectReq) and req.want_face:
             px = getattr(pane, "last_click_px", None)
             hit = self._part_under(pane, px) if px is not None else None

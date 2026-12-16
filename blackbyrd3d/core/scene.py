@@ -901,11 +901,16 @@ class Scene:
         return [o for o in self.visible_objects()
                 if not self._held(o) and not self.layers.is_locked(o.layer_id)]
 
-    def is_selectable(self, obj_id: str) -> bool:
+    def is_selectable(self, obj_id: str, locked: bool = False) -> bool:
+        """Whether it can be picked; `locked` lets locked ones pass."""
         obj = self.get(obj_id)
-        return (obj is not None and self._in_sight(obj) and not self._held(obj)
+        return (obj is not None and self._in_sight(obj)
                 and self.layers.is_visible(obj.layer_id)
-                and not self.layers.is_locked(obj.layer_id))
+                and (locked or not self.is_locked(obj)))
+
+    def is_locked(self, obj: SceneObject) -> bool:
+        """Locked itself or by its layer."""
+        return self._held(obj) or self.layers.is_locked(obj.layer_id)
 
     def expand_group_ids(self, ids: list[str]) -> list[str]:
         """Grow a selection to whole groups, each the outermost one its

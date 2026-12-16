@@ -226,6 +226,12 @@ Commands that need a file open a filtered chooser by default. Append
 |---|---|
 | `help` (`?`) | Describe a command, or list every command by category. |
 
+## Mate
+
+| Command | Does |
+|---|---|
+| `mate` | Bring one part to another by a place on each, without keeping a relation: click a face, an edge or a corner of the part to move, then where it goes, and it slides there as if pulled by a magnet. Flat faces end up lying on each other, round ones (cylinders, cones) on one axis, round edges centred and flush, as a screw in its hole, and a corner, an end or the middle of an edge goes to a point without turning the part. What a click would take lights up. The part moves as little as it takes, so one mate and another after it hold together. Flip turns it the other way round, Offset leaves a gap, Angle turns it about the axis. With Copy=Yes the part stays where it is and every place clicked gets a copy, such as a screw in every hole, until Enter. A locked part can be the target but never moves. The whole group or block instance moves along. |
+
 ## Organisation
 
 | Command | Does |
@@ -363,7 +369,6 @@ Commands that need a file open a filtered chooser by default. Append
 | `arraypath` (`arraycrv`) | Copies along a curve; Freeform, Roadlike or no rotation. |
 | `arraypolar` | Copies in a ring around a center, over a set angle. |
 | `copy` (`co`, `cp`) | Copy objects or held parts from one point to others; Vertical copies along the CPlane normal only. |
-| `mate` | Bring one part to another by two faces, without keeping a relation: click a face of the part to move, then a face of the part it goes to, and it slides there as if pulled by a magnet. Two flat faces end up lying on each other, two round ones (cylinders, cones) on one axis. The part moves as little as it takes, so a flat mate and a round one after it hold together. Flip turns it the other way round, Offset leaves a gap between flat faces. The whole group or block instance the face is in moves along. |
 | `mirror` (`mi`) | Mirror objects across a line picked in the CPlane; Copy keeps the original. |
 | `move` (`m`) | Move objects or held parts from one point to another; Vertical moves along the CPlane normal only. |
 | `orient` (`o2`) | Remap objects from two reference points to two target points (rotation + translation, Scale=Yes matches the point spacing). |

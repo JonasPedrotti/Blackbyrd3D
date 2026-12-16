@@ -1043,6 +1043,8 @@ def part_outline(mesh, kind: str, index: int) -> tuple:
     """(triangle corners, outline segments) of a face or an edge, in the
     mesh's own coordinates. A face's outline is the triangle sides that
     only one of its triangles has."""
+    if kind == "vertex":
+        return np.zeros((0, 3)), np.zeros((0, 2, 3))
     if kind == "edge":
         return (np.zeros((0, 3)),
                 mesh.local_edges[np.asarray(mesh.edge_of_segment) == index])
@@ -2063,11 +2065,14 @@ class Viewport(QOpenGLWidget):
         self._draw_text = None              # the command's own readout text
         self._choice_hover = None           # row the object chooser is on
         # While a prompt asks for a face or an edge: what a click at a
-        # pixel would take, as (object id, kind, index) or None.
+        # pixel would take, as ((object id, kind, index), the point of it
+        # that counts or None), or None.
         self._part_finder = None
         self._part_hover = None             # what it found under the cursor
+        self._part_dot = None               # and the point of it that counts
         self._part_mesh = None              # the mesh that index counts in
         self._part_drawn = None             # (mesh, part, its outline)
+        self._seams_kept: dict[str, tuple] = {}
         self._part_ms = 0.0                 # what finding it last took
         self._part_timer = QTimer(self)
         self._part_timer.setSingleShot(True)
@@ -2137,6 +2142,7 @@ class Viewport(QOpenGLWidget):
         self._batch_draws = 0                  # see _retire_batches
         self._batched_kept = None              # see _batched_for_frame
         self._pick_pool_kept = None            # see _pick_pool
+        self._locked_pool_kept = None
         self._batch_plan_kept = None           # see _batch_plan
         self._batch_base_kept = None           # see _batch_base
         self._plan_moved = None                # see _moved_plan
@@ -5697,6 +5703,10 @@ class Viewport(QOpenGLWidget):
             self._draw_thick_segments(
                 segs, omvp, (*theme.PART_HOVER_COLOR, 1.0), PART_HOVER_PX)
             GL.glEnable(GL.GL_DEPTH_TEST)
+        if self._part_dot is not None:
+            self._draw_point_markers(omvp, np.array([self._part_dot], float),
+                                     theme.CONTROL_POINT_EDGE, True,
+                                     anchor=gpu.anchor)
         if clips:
             self._want_clips(clips)
 
@@ -7922,10 +7932,11 @@ class Viewport(QOpenGLWidget):
         drop = self._reject_boxes([b for _, b in boxed], x0, y0, x1, y1, w, h)
         return [obj for (obj, _), d in zip(boxed, drop) if not d]
 
-    def _pick_pool(self) -> tuple:
+    def _pick_pool(self, with_locked: bool = False) -> tuple:
         """(objects, their box lows, their box highs) for every object that
         can be picked here, in drawing order: boxes that hold all a pick can
-        catch of each, a text's frame included.
+        catch of each, a text's frame included. `with_locked` is for a
+        prompt that may aim at locked objects.
 
         Kept until the scene, a layer, a look or a mesh changes: gathering
         it object by object was most of a click on forty thousand."""
@@ -7935,7 +7946,8 @@ class Viewport(QOpenGLWidget):
                tuple((la.id, la.visible, la.locked, la.parent)
                      for la in scene.layers.all()),
                SceneObject.look_epoch)
-        kept = self._pick_pool_kept
+        kept = (self._locked_pool_kept if with_locked
+                else self._pick_pool_kept)
         if (kept is not None and kept[0] == key
                 and kept[1] == SceneObject.geometry_epoch
                 and len(kept[2]) == len(shown)
@@ -7951,7 +7963,7 @@ class Viewport(QOpenGLWidget):
             if held is None:
                 held = locked[obj.layer_id] = scene.layers.is_locked(
                     obj.layer_id)
-            if held or scene._held(obj):
+            if not with_locked and (held or scene._held(obj)):
                 continue
             b = obj.mesh.bounds()
             shape = obj.shape
@@ -7973,13 +7985,18 @@ class Viewport(QOpenGLWidget):
         pool = (objects, np.array(lows, float).reshape(-1, 3),
                 np.array(highs, float).reshape(-1, 3))
         # read after the meshes the boxes asked for were made
-        self._pick_pool_kept = (key, SceneObject.geometry_epoch, shown, pool)
+        entry = (key, SceneObject.geometry_epoch, shown, pool)
+        if with_locked:
+            self._locked_pool_kept = entry
+        else:
+            self._pick_pool_kept = entry
         return pool
 
-    def _pick_near(self, x0, y0, x1, y1, w, h, keep=None) -> list:
+    def _pick_near(self, x0, y0, x1, y1, w, h, keep=None,
+                   with_locked=False) -> list:
         """The pickable objects whose bounds can reach a screen rect, those
         `keep` turns down left out."""
-        objects, lows, highs = self._pick_pool()
+        objects, lows, highs = self._pick_pool(with_locked)
         drop = self._reject_extents(lows, highs, x0, y0, x1, y1, w, h)
         near = [objects[i] for i in np.flatnonzero(~drop)]
         return near if keep is None else [o for o in near if keep(o)]
@@ -8113,13 +8130,15 @@ class Viewport(QOpenGLWidget):
         self._set_part_hover(None)
         self._aim_soon()
 
-    def _set_part_hover(self, part):
+    def _set_part_hover(self, part, dot=None):
         """In every pane, for the reason set_choice_hover is."""
         obj = self.scene.get(part[0]) if part is not None else None
         mesh = obj.mesh.uid if obj is not None else None
         for view in self._sibling_views():
-            if (part, mesh) != (view._part_hover, view._part_mesh):
+            if (part, mesh, dot) != (view._part_hover, view._part_mesh,
+                                     view._part_dot):
                 view._part_hover, view._part_mesh = part, mesh
+                view._part_dot = dot
                 view.update()
 
     def _aim_soon(self):
@@ -8133,15 +8152,16 @@ class Viewport(QOpenGLWidget):
         if self._part_finder is None or self._hover_px is None:
             return
         start = time.perf_counter()
-        part = self._part_at(self._hover_px)
+        found = self._part_finder(self._hover_px.x(), self._hover_px.y())
         self._part_ms = (time.perf_counter() - start) * 1000.0
-        self._set_part_hover(part)
+        self._set_part_hover(*(found or (None,)))
 
     def _part_at(self, pos):
         """The face or edge a click at `pos` takes, if one is asked for."""
         if self._part_finder is None:
             return None
-        return self._part_finder(pos.x(), pos.y())
+        found = self._part_finder(pos.x(), pos.y())
+        return found[0] if found else None
 
     def _sibling_views(self) -> list:
         """Every pane in this window, this one included, or just this one
@@ -8506,8 +8526,51 @@ class Viewport(QOpenGLWidget):
             return (oid, "vertex", i)
         return None
 
+    def pick_part(self, px: float, py: float, locked: bool = False):
+        """pick_subobject on solids and surfaces for someone who means the
+        part they see: the seam where a round face closes on itself is
+        passed over, and so is the corner at its end."""
+        kinds = ("solid", "surface")
+        for only in (None, "edge", "face"):
+            hit = self.pick_subobject(px, py, only, kinds, locked)
+            if hit is None:
+                if only is None:
+                    return None
+                continue
+            obj_id, kind, index = hit
+            if kind == "face" or index not in self._seams(
+                    self.scene.get(obj_id))[kind != "edge"]:
+                return hit
+        return None
+
+    def _seams(self, obj) -> tuple:
+        """`mating.seams` of an object, kept until its shape changes."""
+        from ..core.mating import seams
+        kept = self._seams_kept.get(obj.id)
+        if kept is None or kept[0] is not obj.shape:
+            kept = self._seams_kept[obj.id] = (obj.shape, seams(obj.shape))
+        return kept[1]
+
+    def edge_point_at(self, obj_id: str, index: int, px: float, py: float):
+        """The point of an edge nearest a pixel."""
+        mesh = self.scene.get(obj_id).mesh
+        segs = np.asarray(mesh.to_world(mesh.local_edges[
+            np.asarray(mesh.edge_of_segment) == index]), float)
+        if not len(segs):
+            return None
+        scr = self._eye().project(segs.reshape(-1, 3), self.width(),
+                                  self.height())[:, :2]
+        a, b = scr[0::2], scr[1::2]
+        i = int(np.argmin(_point_segment_dist2(np.array([px, py]), a, b)))
+        along = b[i] - a[i]
+        size = float(along @ along)
+        t = (0.0 if size < 1e-12 else float(np.clip(
+            (np.array([px, py]) - a[i]) @ along / size, 0.0, 1.0)))
+        return tuple(float(c) for c in segs[i, 0]
+                     + t * (segs[i, 1] - segs[i, 0]))
+
     def pick_subobject(self, px: float, py: float, only: str | None = None,
-                       kinds: tuple | None = None):
+                       kinds: tuple | None = None, with_locked: bool = False):
         """(obj_id, "vertex"|"edge"|"face", index) under the pixel, or None.
         `only="face"` looks past points and edges to the face, and
         `only="edge"` past points to an edge, None where a face is nearer.
@@ -8519,7 +8582,8 @@ class Viewport(QOpenGLWidget):
         r = PICK_RADIUS_PX
         near_cursor = self._pick_near(
             px - r, py - r, px + r, py + r, w, h,
-            None if kinds is None else (lambda o: o.kind in kinds))
+            None if kinds is None else (lambda o: o.kind in kinds),
+            with_locked)
         point = (None if only in ("face", "edge")
                  else self._pick_point(near_cursor, px, py, w, h))
         if point is not None:
@@ -8551,7 +8615,7 @@ class Viewport(QOpenGLWidget):
             order = np.flatnonzero(near)
             order = order[np.argsort(d2[order], kind="stable")]
             found.append((obj, mesh, sub, order, d2[order],
-                          np.minimum(a[:, 2], b[:, 2])))
+                          _depth_under(eye, px, py, a, b)))
 
         best_edge, best_edge_depth = None, np.inf
         if found:
@@ -10595,6 +10659,23 @@ class _LiftedEye:
         out = self._eye.project(points, width, height, *args, **kwargs)
         out[:, 2] += self._lift
         return out
+
+
+def _depth_under(eye, px: float, py: float, a: np.ndarray,
+                 b: np.ndarray) -> np.ndarray:
+    """How deep each projected segment a->b lies where it passes the pixel.
+    Not at its nearer end: a long edge that starts close by runs on behind
+    what is in front of it."""
+    ab = b[:, :2] - a[:, :2]
+    size = np.maximum(np.einsum("ij,ij->i", ab, ab), 1e-12)
+    t = np.clip(np.einsum("ij,ij->i", np.array([px, py]) - a[:, :2], ab)
+                / size, 0.0, 1.0)
+    za, zb = a[:, 2], b[:, 2]
+    if getattr(eye, "projection", "parallel") == "parallel":
+        return za + t * (zb - za)
+    ahead = (za > 0) & (zb > 0)         # the rest are never picked
+    za, zb = np.where(ahead, za, 1.0), np.where(ahead, zb, 1.0)
+    return 1.0 / ((1.0 - t) / za + t / zb)
 
 
 def _point_segment_dist2(p: np.ndarray, a: np.ndarray,

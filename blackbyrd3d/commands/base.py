@@ -276,6 +276,7 @@ class OptionReq(Req):
     options: list[str] = field(default_factory=list)
     default: str | None = None
     preview_fn: object = None             # option -> ghost, shown while asked
+    gumball: bool = True                  # see SelectReq.gumball
 
 
 @dataclass
@@ -336,9 +337,17 @@ class SelectReq(Req):
     # Ask for a face: a plain click takes the face under the cursor, no
     # Ctrl+Shift needed, and its index lands in ctx.pick_faces.
     want_face: bool = False
-    # callable(obj, index) -> bool: whether that face or edge is one the
+    # Ask for a face, an edge or a corner, whichever is under the cursor:
+    # it lands in ctx.pick_parts as (kind, index, point clicked on an edge).
+    want_part: bool = False
+    # callable(obj, kind, index, at) -> bool: whether that part is one the
     # command can use. Only those light up under the cursor.
     accept_part: object = None
+    # callable(obj, kind, index, at) -> point: what the click takes of the
+    # lit part, such as a circle's centre, shown as a dot; None for none.
+    part_dot: object = None
+    # Take parts of locked objects too, as something to aim at.
+    allow_locked: bool = False
     # Ask for an edge: a click on a solid or surface takes the edge under
     # the cursor, and its index lands in ctx.pick_edges.
     want_edge: bool = False
@@ -483,6 +492,7 @@ class CommandContext:
         # object id -> the face index a click picked (see SelectReq.want_face)
         self.pick_faces: dict = {}
         self.pick_edges: dict = {}
+        self.pick_parts: dict = {}
         self.result_subobjects: list = []
         # set by the replay engine: the plane and aim a headless replay
         # answers with, standing in for the viewport that recorded them
@@ -1330,7 +1340,8 @@ class CommandProcessor:
             self.ctx.pick_points = {}
             self.ctx.pick_faces = {}
             self.ctx.pick_edges = {}
-            if req.want_face:
+            self.ctx.pick_parts = {}
+            if req.want_face or req.want_part:
                 self.ctx.selection.clear()
             if req.marked:
                 self.ctx.selection.set_subobjects(req.marked)
@@ -1612,14 +1623,16 @@ class CommandProcessor:
 
     # -- selection request handling --
     def _matching(self, obj, req: SelectReq) -> bool:
-        if not self.ctx.scene.is_selectable(obj.id):
+        if not self.ctx.scene.is_selectable(obj.id,
+                                            locked=req.allow_locked):
             return False
         if req.kinds and obj.kind not in req.kinds:
             return False
         return req.accept is None or bool(req.accept(obj))
 
-    def accepts_part(self, obj_id: str, index: int) -> bool:
-        """Whether a click on this face or edge would answer the prompt."""
+    def accepts_part(self, obj_id: str, kind: str, index: int,
+                     at=None) -> bool:
+        """Whether a click on this part would answer the prompt."""
         obj = self.ctx.scene.get(obj_id)
         if obj is None:
             return False
@@ -1627,7 +1640,8 @@ class CommandProcessor:
         if not isinstance(req, SelectReq):
             return True
         return self._matching(obj, req) and (
-            req.accept_part is None or bool(req.accept_part(obj, index)))
+            req.accept_part is None or bool(req.accept_part(
+                obj, kind, index, at)))
 
     def click_object(self, obj_id: str, at=None):
         """Pick an object for the current selection prompt. `at` is where
@@ -1658,6 +1672,22 @@ class CommandProcessor:
             return
         self.ctx.pick_faces[obj_id] = int(face_index)
         self.click_object(obj_id)
+
+    def click_part(self, obj_id: str, kind: str, index: int, at=None):
+        """Pick a face, an edge or a corner for a prompt that takes any."""
+        req = self.request
+        if not isinstance(req, SelectReq) or not req.want_part:
+            return
+        obj = self.ctx.scene.get(obj_id)
+        if obj is None or not self._matching(obj, req):
+            self.ctx.echo("Object type not accepted here.")
+            return
+        self.ctx.pick_parts = {obj_id: (kind, int(index), at)}
+        self._select_buffer = [obj_id]
+        self._show_picks()
+        # in the selection the part goes with the answer, as an edge does
+        self.ctx.selection.set_subobjects([(obj_id, kind, int(index))])
+        self.finish_selection()
 
     def click_edge(self, obj_id: str, edge_index: int):
         """Pick an edge: toggled at an edge prompt, or the object it is on

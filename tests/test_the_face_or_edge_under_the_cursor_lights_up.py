@@ -171,3 +171,51 @@ def test_it_is_drawn_without_taking_the_object_out_of_its_batch(monkeypatch):
     scene.replace_shape(box.id, g.make_box((0, 0, 0), 20, 10, 10))
     assert scene.get(box.id).mesh.uid != view._part_mesh
     assert draw() == (1, 2)
+
+
+def test_mate_lights_a_round_edge_with_its_centre(window):
+    pin, pane = window.scene.add(
+        g.make_cylinder((0, 0, 0), 5, 10)), window.viewport
+    pane.zoom_extents()
+    window.processor.run("mate")
+    d = 5 / np.sqrt(2)
+    part = _hover(pane, (d, d, 10))
+    assert part is not None and part[:2] == (pin.id, "edge")
+    assert np.allclose(pane._part_dot, (0, 0, 10), atol=1e-6)
+    # at the seam too, where the data has a corner and nothing is to see
+    part = _hover(pane, (5, 0, 10))
+    assert part is not None and part[:2] == (pin.id, "edge")
+
+
+def test_mate_lights_locked_parts_only_as_the_target(window):
+    box, pane = _box(window), window.viewport
+    other = _box(window, at=(40, 0, 0))
+    window.scene.update(box.id, locked=True)
+    window.processor.run("mate")
+    assert _hover(pane, (4, 6, 10)) is None
+    window.processor.click_part(other.id, "face", 0)
+    assert _hover(pane, (4, 6, 10)) == (box.id, "face", _top(box.shape))
+    window.processor.cancel()
+    assert pane.pick_object(*_px(pane, (4, 6, 10))) is None
+
+
+@pytest.mark.parametrize("projection", ["perspective", "parallel"])
+def test_a_hidden_edge_running_up_close_does_not_beat_the_hole(window,
+                                                               projection):
+    """The long edge at the back starts nearer the eye than the hole, but
+    passes under the cursor behind the plate."""
+    pane = window.viewport
+    plate = window.scene.add(g.boolean_difference(
+        g.make_box((0, 0, 0), 60, 20, 6),
+        g.make_cylinder((10, 10, -1), 2, 20)))
+    pane.set_view("perspective")
+    pane.camera.projection = projection
+    pane.camera.azimuth, pane.camera.elevation = np.radians((-60, 30))
+    pane.zoom_extents()
+    pane.camera.distance *= 2.5          # the hole is a few pixels wide
+    window.processor.run("mate")
+    for turn in np.linspace(0.3, 5.9, 12):
+        rim = (10 + 2 * np.cos(turn), 10 + 2 * np.sin(turn), 6)
+        part = _hover(pane, rim)
+        assert part is not None and part[:2] == (plate.id, "edge")
+        assert np.allclose(pane._part_dot, (10, 10, 6), atol=1e-5)
