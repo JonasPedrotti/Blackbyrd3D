@@ -79,9 +79,6 @@ def _surface(bs) -> r3.NurbsSurface:
 def _curve2d(bs2d) -> r3.NurbsCurve:
     """A Geom2d_BSplineCurve as a flat NURBS curve."""
     from .rhino import _occ_knots_to_rhino
-    if bs2d.IsPeriodic():
-        bs2d = bs2d.Copy()
-        bs2d.SetNotPeriodic()
     n = bs2d.NbPoles()
     nc = r3.NurbsCurve(2, True, bs2d.Degree() + 1, n)
     for i in range(n):
@@ -97,29 +94,76 @@ def _curve2d(bs2d) -> r3.NurbsCurve:
     return nc
 
 
-def _iso(bs2d, bounds, tol) -> int:
+def _poles(bs2d) -> np.ndarray:
+    return np.array([(bs2d.Pole(i + 1).X(), bs2d.Pole(i + 1).Y())
+                     for i in range(bs2d.NbPoles())])
+
+
+def _slack(lo: float, hi: float) -> float:
+    """ON_GetParameterTolerance: how far off a line Rhino still has a
+    parameter on it."""
+    eps = 2.220446049250313e-16
+    return (hi - lo) * 8 * eps ** 0.5 + (abs(lo) + abs(hi)) * eps
+
+
+def _iso(bs2d, bounds) -> int:
     """Which side of the surface, or which line across it, a trim runs
-    along, as Rhino checks it does."""
-    poles = np.array([(bs2d.Pole(i + 1).X(), bs2d.Pole(i + 1).Y())
-                      for i in range(bs2d.NbPoles())])
-    u0, u1, v0, v1 = bounds
-    us, vs = poles[:, 0], poles[:, 1]
-    if np.ptp(us) <= tol:
-        u = us.mean()
-        return (_W_ISO if abs(u - u0) <= tol else
-                _E_ISO if abs(u - u1) <= tol else _X_ISO)
-    if np.ptp(vs) <= tol:
-        v = vs.mean()
-        return (_S_ISO if abs(v - v0) <= tol else
-                _N_ISO if abs(v - v1) <= tol else _Y_ISO)
+    along, as ON_Surface::IsIsoparametric tells it: a brep whose trims say
+    otherwise is not valid."""
+    poles = _poles(bs2d)
+    (u0, u1, v0, v1), (du, dv) = bounds, np.ptp(poles, axis=0)
+    along_v = du * (v1 - v0) < dv * (u1 - u0)
+    axis, lo, hi = (0, u0, u1) if along_v else (1, v0, v1)
+    least, most = poles[:, axis].min(), poles[:, axis].max()
+    slack = _slack(lo, hi)
+    for at, iso in ((lo, _W_ISO if along_v else _S_ISO),
+                    (hi, _E_ISO if along_v else _N_ISO),
+                    ((least + most) / 2, _X_ISO if along_v else _Y_ISO)):
+        if at - slack < least and most < at + slack:
+            return iso
     return _NOT_ISO
+
+
+def _close_gaps(trims: list, bounds) -> None:
+    """Have each trim of a loop start exactly where the one before it ends.
+    The kernel lets them miss each other by the vertex's tolerance, Rhino
+    does not. Where one runs along a line of the surface it stays on it."""
+    from OCP.gp import gp_Pnt2d
+    spans = np.array([bounds[1] - bounds[0], bounds[3] - bounds[2]])
+    slack = np.array([_slack(*bounds[:2]), _slack(*bounds[2:])])
+    level = []
+    for c in trims:
+        poles = _poles(c)
+        flat = np.ptp(poles, axis=0) < slack
+        for axis in np.nonzero(flat)[0].tolist():
+            # right on the side it runs along, not a hair outside
+            lo, hi = bounds[2 * axis:2 * axis + 2]
+            at = poles[:, axis].mean()
+            poles[:, axis] = next(
+                (side for side in (lo, hi) if abs(at - side) < slack[axis]),
+                at)
+        if flat.any():
+            for k, uv in enumerate(poles.tolist()):
+                c.SetPole(k + 1, gp_Pnt2d(*uv))
+        level.append(flat)
+    for i, after in enumerate(trims):
+        before = trims[i - 1]
+        last = before.NbPoles()
+        a, b = _poles(before)[-1], _poles(after)[0]
+        if (np.abs(a - b) > 0.01 * spans).any():
+            continue                    # a jump, not a gap
+        meet = np.where(level[i - 1] == level[i], (a + b) / 2,
+                        np.where(level[i - 1], a, b))
+        before.SetPole(last, gp_Pnt2d(*meet.tolist()))
+        after.SetPole(1, gp_Pnt2d(*meet.tolist()))
 
 
 def brep_object(shape):
     """A face, shell, solid or compound of them as a Rhino brep, or None
     when it does not come out valid."""
     from OCP.BRep import BRep_Tool
-    from OCP.BRepBuilderAPI import BRepBuilderAPI_NurbsConvert
+    from OCP.BRepBuilderAPI import (BRepBuilderAPI_Copy,
+                                    BRepBuilderAPI_NurbsConvert)
     from OCP.BRepTools import BRepTools, BRepTools_WireExplorer
     from OCP.Geom import Geom_TrimmedCurve
     from OCP.Geom2d import Geom2d_TrimmedCurve
@@ -129,7 +173,10 @@ def brep_object(shape):
                             TopAbs_REVERSED, TopAbs_VERTEX, TopAbs_WIRE)
     from OCP.TopExp import TopExp, TopExp_Explorer
 
-    shape = BRepBuilderAPI_NurbsConvert(shape, True).Shape()
+    # without its display mesh: a face that is NURBS already and has one
+    # comes out of the conversion with no surface, and reading it crashes
+    bare = BRepBuilderAPI_Copy(shape, False, False).Shape()
+    shape = BRepBuilderAPI_NurbsConvert(bare, True).Shape()
     vmap = occ.map_shapes(shape, TopAbs_VERTEX)
     emap = occ.map_shapes(shape, TopAbs_EDGE)
 
@@ -163,7 +210,8 @@ def brep_object(shape):
             vertices[v][1].append(index)
         domain = nc.Domain
         edges.append(dict(c3=len(curves3d), domain=(domain.T0, domain.T1),
-                          vi=vi, ti=[], tol=BRep_Tool.Tolerance_s(e)))
+                          vi=vi, ti=[], tol=BRep_Tool.Tolerance_s(e),
+                          tips=(bs.StartPoint(), bs.EndPoint())))
         curves3d.append(nc)
 
     surfaces, curves2d, trims, loops, faces = [], [], [], [], []
@@ -173,10 +221,12 @@ def brep_object(shape):
         exp.Next()
         flipped = face.Orientation() == TopAbs_REVERSED
         fwd = occ.to_face(face.Oriented(TopAbs_FORWARD))
-        bs = GeomConvert.SurfaceToBSplineSurface_s(BRep_Tool.Surface_s(fwd))
+        surface = BRep_Tool.Surface_s(fwd)
+        if surface is None:
+            return None
+        bs = GeomConvert.SurfaceToBSplineSurface_s(surface)
         ns = _surface(bs)
         bounds = bs.Bounds()
-        tol = 1e-9 * max(1.0, *(abs(b) for b in bounds))
         fi = len(faces)
         outer = BRepTools.OuterWire_s(fwd)
         wires = []
@@ -189,7 +239,7 @@ def brep_object(shape):
         li_of_face = []
         for inner, wire in wires:
             li = len(loops)
-            loop_trims = []
+            loop_trims, along = [], []
             walk = BRepTools_WireExplorer(wire, fwd)
             while walk.More():
                 e = walk.Current()
@@ -203,6 +253,11 @@ def brep_object(shape):
                     Geom2d_TrimmedCurve(pc, first, last))
                 if reversed_:
                     bs2d.Reverse()
+                if bs2d.IsPeriodic():
+                    bs2d.SetNotPeriodic()
+                along.append((e, reversed_, bs2d))
+            _close_gaps([bs2d for _, _, bs2d in along], bounds)
+            for e, reversed_, bs2d in along:
                 c2 = _curve2d(bs2d)
                 domain = c2.Domain
                 start = vmap.FindIndex(TopExp.FirstVertex_s(e, True)) - 1
@@ -216,11 +271,17 @@ def brep_object(shape):
                     kind = (_SEAM if BRep_Tool.IsClosed_s(e, fwd)
                             else None)
                     edges[ei]["ti"].append(ti)
+                    # an edge is only as good as its trims' ends: Rhino
+                    # refuses a gap wider than the tolerance it is told
+                    tips = edges[ei]["tips"][::-1 if reversed_ else 1]
+                    edges[ei]["tol"] = max(edges[ei]["tol"], *(
+                        1.01 * bs.Value(uv.X(), uv.Y()).Distance(tip)
+                        for uv, tip in zip(
+                            (bs2d.StartPoint(), bs2d.EndPoint()), tips)))
                 trims.append(dict(c2=len(curves2d),
                                   domain=(domain.T0, domain.T1), ei=ei,
                                   vi=(start, end), rev=int(reversed_),
-                                  kind=kind, iso=_iso(bs2d, bounds, tol),
-                                  li=li))
+                                  kind=kind, iso=_iso(bs2d, bounds), li=li))
                 curves2d.append(c2)
                 loop_trims.append(ti)
             if not loop_trims:
