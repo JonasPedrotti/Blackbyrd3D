@@ -8,6 +8,8 @@
   or bottom, or stacking them as tabs, no longer grows the window without
   end, also not when the window is resized, and a layout saved that way
   opens normally again.
+- **MergeAllCoplanarFaces works on geometry from Rhino.** Flat faces that
+  came in as NURBS merge too.
 
 ## 0.18.1
 
