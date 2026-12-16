@@ -2,11 +2,13 @@
 them."""
 
 import math
+import time
 
 import numpy as np
 
 from ..core import geometry as g
 from ..core import joints, mating
+from ..core.linkage import Linkage
 from ..utils.units import parse_length
 from .base import DragReq, OptionReq, PointReq, command
 from .mate import KINDS, _adjust, _Glide, _Offers, _options, _pick, _said
@@ -54,9 +56,11 @@ def cmd_hinge(ctx):
     where they are, others are brought together as by Mate, with Flip,
     Offset and Angle. Line takes the axis through two points instead, then
     the two parts, which stay where they are. A part selected before needs
-    only the axis it goes on, and stays too. A group moves as one part and a locked part stands
-    still. A joint holds nothing back: everything can still be moved and
-    changed as before. The Joints panel and Pose move the parts."""
+    only the axis it goes on, and stays too. Joints may lead round in a
+    circle: the last one brings the parts together. A group moves as one
+    part and a locked part stands still. A joint holds nothing back:
+    everything can still be moved and changed as before. The Joints panel
+    and Pose move the parts."""
     yield from _join(ctx, joints.HINGE)
 
 
@@ -97,9 +101,6 @@ def _join(ctx, kind):
     def _no_base(other, _found):
         if other.id in own:
             return "That is the part that moves. Pick another part."
-        if other.id in along:
-            return ("Those parts are joined already. A closed chain is not "
-                    "possible yet.")
         return None
 
     def _no_axis(other, found):
@@ -112,7 +113,6 @@ def _join(ctx, kind):
                                  extra_options=("Line",))
     else:
         own = joints.body(scene, chosen.id)
-        along = joints.linked(scene, chosen.id)
         does = "turns on" if kind == joints.HINGE else "slides along"
         first = yield from _pick(ctx, offers, "Click the axis the selected "
                                  f"part {does}", _no_axis, nothing=NO_AXIS,
@@ -151,8 +151,24 @@ def _join(ctx, kind):
                    for part, offer in ((held, moving), (base_part, target)))
     if _in_place(moving, target, kind == joints.SLIDER and straight):
         ctx.selection.set_subobjects([])
+    elif base.id in along or (_stuck(scene, along) and _stuck(
+            scene, joints.linked(scene, base.id))):
+        ctx.selection.set_subobjects([])
+        # the axes have to meet; how far along is up to the parts
+        link = Linkage(scene, [obj.id, base.id], base.id)
+        if not link.close(obj.id, moving[1:3], base.id, target[1:3],
+                          kind == joints.SLIDER and straight):
+            ctx.echo("The mechanism cannot bring those two together. "
+                     "Nothing was changed.")
+            return
+        parts = {i: joints.square(m) for i, m in link.parts().items()}
+        joints.place(scene, parts)
+        _swing(ctx, link)
+        m = parts.get(base.id, np.eye(4))
+        target = (target[0], tuple(m[:3, :3] @ target[1] + m[:3, 3]),
+                  tuple(m[:3, :3] @ target[2]))
     else:
-        if any(scene.is_locked(scene.get(i)) for i in along):
+        if _stuck(scene, along):
             ctx.selection.set_subobjects([])
             ctx.echo("That part is joined to a locked one and cannot be "
                      "brought there.")
@@ -167,10 +183,49 @@ def _join(ctx, kind):
     if kind == joints.SLIDER and span is not None and not drawn:
         low, high = joints.travel(scene, obj.id, base.id, *target[1:3], span)
         joints.change(scene, made.id, low=low, high=high)
-    ctx.echo(f"{made.name} made. Pose moves the parts, or the Joints panel.")
+    held = joints.circle(scene, joints.find(scene, made.id))
+    if held is not None and held.driven(held.index[made.id]) is None:
+        ctx.echo(f"{made.name} made, but it cannot move: the other joints "
+                 "and locked parts hold it.")
+    else:
+        ctx.echo(f"{made.name} made. Pose moves the parts, or the Joints "
+                 "panel.")
     show = getattr(getattr(ctx, "window", None), "show_joints", None)
     if show is not None:
         show()
+
+
+def _stuck(scene, ids) -> bool:
+    return any(scene.is_locked(scene.get(i)) for i in ids)
+
+
+def _swing(ctx, link):
+    """Draw a mechanism closing, in the time a part takes to glide. The
+    scene has the parts in place already."""
+    window = getattr(ctx, "window", None)
+    if window is None:
+        return
+    from PySide6.QtCore import QTimer
+    timer, t0 = QTimer(window), time.monotonic()
+    back = {i: np.linalg.inv(m) for i, m in link.parts().items()}
+    seen = []
+
+    def tick():
+        k = (time.monotonic() - t0) / _Glide.SECONDS
+        seen.append(ctx.scene.revision)
+        if k >= 1.0 or seen[-1] != seen[0]:
+            timer.stop()
+            timer.deleteLater()
+            ctx.selection.live_preview = None
+        else:
+            now = link.part_path(k * k * link.u)
+            ctx.selection.live_preview = {
+                i: joints.square(now.get(i, np.eye(4)) @ m)
+                for i, m in back.items()}
+        _repaint(ctx)
+
+    timer.timeout.connect(tick)
+    timer.start(16)
 
 
 def _draw_axis(ctx):
@@ -234,6 +289,7 @@ class Hand:
         self._from = None               # (grabbed point, start, sense)
         self._turned = 0.0
         self._looked = None
+        self._link = None               # the closed mechanism it is held in
 
     # -- what the pane calls --
 
@@ -250,8 +306,8 @@ class Hand:
         joint = self._joint_at(obj_id)
         if joint is None:
             if obj_id is not None:
-                self.ctx.echo("That part stands still. Drag one that turns "
-                              "or slides on a joint.")
+                self.ctx.echo("That part cannot move. Drag one that turns or "
+                              "slides on a joint and is not held by others.")
             return False
         at = pane.point_on(obj_id, x, y)
         if at is None:
@@ -259,6 +315,8 @@ class Hand:
         self.joint, self.value = joint, joint.value()
         self._from = (np.asarray(at, float), self.value,
                       joints.moving(scene, joint)[1])
+        self._link = joints.circle(scene, joint)
+        self._held = obj_id
         self._turned = 0.0
         self._light(joint)
         return True
@@ -267,6 +325,9 @@ class Hand:
         if self._from is None:
             return
         at, start, sense = self._from
+        if self._link is not None:
+            self._pull(pane, x, y, at)
+            return
         o, a = self.joint.axis_now()
         if self.joint.kind == joints.SLIDER:
             gone = _slid(pane, x, y, at, a)
@@ -282,6 +343,77 @@ class Hand:
         show(self.ctx, self.joint, self.value)
         pane.say_at(value_text(self.ctx.scene, self.joint, self.value), x, y)
 
+    def _pull(self, pane, x, y, at):
+        """Bring the point grabbed as near the cursor as the mechanism
+        goes. The joint that leads is the one that tells best where it is,
+        and may change on the way."""
+        link = self._link
+
+        def seen(p):
+            return pane.camera.project(np.array([p], float), pane.width(),
+                                       pane.height())[0][:2]
+
+        def gap_at():
+            m = link.parts().get(self._held, np.eye(4))
+            return float(np.hypot(*(seen(m[:3, :3] @ at + m[:3, 3])
+                                    - np.array([x, y]))))
+
+        was = link.u
+        i = self._follow(link, seen, at, x, y)
+        gap = gap_at()
+        dead = None
+        if gap > 3.0 and float(np.abs(link.u - was).max()) < 0.01 * link.size:
+            node = link.node_of[self._held]
+            dead = next((n for n, k in enumerate(link.links)
+                         if node in (k.part, k.base) and link.at_dead(n)),
+                        None)
+        if dead is not None:
+            here, best = link.u, gap - 0.3
+            for u in link.ways_off(dead):
+                link.u = u
+                # the first is the way back: another has to be better by far
+                if gap_at() < best:
+                    here, best = u, gap - 1.5 * (gap - gap_at())
+            if here is not link.u:
+                link.u = here
+            i = self._follow(link, seen, at, x, y)
+        if i is None:
+            return
+        self.joint = link.links[i].joint
+        link.led = self.joint.id
+        done = joints.reached(link, i)
+        self.value = done.value
+        _draw(self.ctx, done)
+        self._light(done.blocker or self.joint)
+        pane.say_at(value_text(self.ctx.scene, self.joint, self.value), x, y)
+
+    def _follow(self, link, seen, at, x, y):
+        """Walk the mechanism until the point is nearest the cursor; the
+        joint that led, None when nothing can."""
+        i = None
+        for _ in range(8):
+            lead = link.lead(self._held, at)
+            if lead is None:
+                break
+            i, goes = lead
+            m = link.parts().get(self._held, np.eye(4))
+            p = m[:3, :3] @ at + m[:3, 3]
+            bit = 1e-3 * link.size
+            px = seen(p)
+            way = (seen(p + bit * goes) - px) / bit
+            much, gap = float(way @ way), np.subtract((x, y), px)
+            if much * link.size ** 2 < 1.0 or float(np.hypot(*gap)) < 0.3:
+                break
+            by = float(np.clip(gap @ way / much, -0.2 * link.size,
+                               0.2 * link.size))
+            if abs(by) * math.sqrt(much) < 0.3:
+                break                   # as near as it comes
+            was = link.u[i]
+            link.go(i, link.value(i) + link.outward(link.links[i], by))
+            if abs(link.u[i] - was) < 0.01 * abs(by):
+                break
+        return i
+
     def drop(self):
         if self._from is None:
             return
@@ -292,7 +424,7 @@ class Hand:
     # -- the command's side --
 
     def let_go(self):
-        self._from = None
+        self._from = self._link = None
         self._light(None)
 
     def _joint_at(self, obj_id):
@@ -324,12 +456,32 @@ def _repaint(ctx):
 
 def show(ctx, joint, value: float, in_panel: bool = True):
     """Draw the parts as they stand at `value`, with nothing changed yet."""
-    ids, m = joints.move_to(ctx.scene, joint, value)
-    ctx.selection.live_preview = dict.fromkeys(ids, joints.square(m))
+    done = joints.reach(ctx.scene, joint, value)
+    _draw(ctx, done, None if in_panel else joint.id)
+    return done
+
+
+def _draw(ctx, done, but=None):
+    """Draw where a `Reach` brings the parts, and say so in the panel, `but`
+    for the row the hand is on."""
+    ctx.selection.live_preview = done.parts
     panel = getattr(getattr(ctx, "window", None), "joints_panel", None)
-    if in_panel and panel is not None:
-        panel.show_value(joint.id, value)
+    if panel is not None:
+        for joint_id, value in done.values.items():
+            if joint_id != but:
+                panel.show_value(joint_id, value)
     _repaint(ctx)
+
+
+def why_short(scene, joint, done) -> str | None:
+    """What to say when a joint did not get where it was sent."""
+    if not done.short:
+        return None
+    at = value_text(scene, joint, done.value)
+    if done.blocker is not None:
+        return (f"{joint.name} stops at {at}: {done.blocker.name} is at its "
+                "limit.")
+    return f"{joint.name} goes no further than {at}."
 
 
 def _slid(pane, x, y, at, axis):
@@ -381,7 +533,8 @@ def _turned(pane, x, y, at, centre, axis, last):
 @command("pose")
 def cmd_pose(ctx):
     """Move parts on their joints: drag a part in the model and it turns or
-    slides as its joint lets it, with everything that hangs on it. A typed
+    slides as its joint lets it, with everything that hangs on it. In a
+    closed mechanism all the others follow, until one is at its limit. A typed
     number sets the joint moved last, a name and a number that one, as
     "Hinge 01=30". Home puts every joint back to its home, 0 unless the
     Joints panel sets another, Enter keeps the pose, Esc puts everything
@@ -420,11 +573,7 @@ def cmd_pose(ctx):
 def _answer(ctx, hand, answer):
     scene = ctx.scene
     if answer == "Home":
-        for joint in list(scene.joints):
-            try:
-                joints.set_value(scene, joint, joint.home)
-            except g.GeometryError as exc:
-                ctx.echo(str(exc))
+        joints.all_home(scene)
         return
     name, _, text = answer.rpartition("=")
     joint = joints.find(scene, name) if name else hand.joint
@@ -438,7 +587,10 @@ def _answer(ctx, hand, answer):
         return
     hand.joint = joint
     try:
-        joints.set_value(scene, joint, value)
+        short = why_short(scene, joint,
+                          joints.set_value(scene, joint, value))
+        if short:
+            ctx.echo(short)
     except g.GeometryError as exc:
         ctx.echo(str(exc))
 
