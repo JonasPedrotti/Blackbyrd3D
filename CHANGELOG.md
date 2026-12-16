@@ -23,6 +23,10 @@
 - **Mate works on geometry from Rhino.** Flat and round faces that came in
   as NURBS are taken, only faces Mate can use light up, and a click on
   another one asks again instead of ending the command.
+- **Mate does screws, corners and copies.** Round edges seat a part centred
+  and flush, as a screw in its hole, corners and the ends or middle of an
+  edge go to a point. Angle turns the part, Copy=Yes puts a copy in every
+  hole you click, and a locked part can be the target.
 - **Zoom Extents finds models at survey coordinates.** It took them for a
   single point and zoomed into nothing.
 
