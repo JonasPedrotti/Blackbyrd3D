@@ -707,3 +707,125 @@ def merged_display(mesh, merged: Merged):
     out.local_edges = mesh.local_edges[kept]
     out.edge_of_segment = renumbered[kept].astype(np.int32)
     return out
+
+
+def on_common_planes(shape, angle: float = ANGLE):
+    """`shape` with neighbouring faces that lie in one plane set on that
+    plane, whatever surface carried them. Rhino keeps flat faces as NURBS,
+    which UnifySameDomain never takes for coplanar. The shape itself comes
+    back when there is nothing to do."""
+    from OCP.BRepLib import BRepLib
+    from OCP.BRepTools import BRepTools_ReShape
+    from OCP.Geom import Geom_Plane
+    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
+
+    from .tolerance import tol
+    if not isinstance(shape, occ.TopoDS_Shape) or shape.IsNull():
+        return shape
+    linear = tol()
+    fmap = occ.map_shapes(shape, occ.FACE)
+    faces = [TopoDS.Face_s(fmap.FindKey(i + 1)) for i in range(fmap.Extent())]
+    flats = [_flat_side(face, linear) for face in faces]
+    if not any(flat and flat.freeform for flat in flats):
+        return shape
+
+    owners = TopTools_IndexedDataMapOfShapeListOfShape()
+    TopExp.MapShapesAndAncestors_s(shape, occ.EDGE, occ.FACE, owners)
+    beside = [set() for _ in faces]
+    for k in range(1, owners.Extent() + 1):
+        pair = {fmap.FindIndex(f) - 1 for f in owners.FindFromIndex(k)}
+        if len(pair) == 2 and all(flats[i] for i in pair):
+            a, b = pair
+            beside[a].add(b)
+            beside[b].add(a)
+
+    square = float(np.cos(np.radians(angle)))
+    reshape = BRepTools_ReShape()
+    done = set()
+    changed = False
+    # the widest face says where the plane is, a sliver knows it poorly
+    for seed in sorted((i for i, near in enumerate(beside) if near),
+                       key=lambda i: -np.ptp(flats[i].points, axis=0).max()):
+        if seed in done:
+            continue
+        at, normal = flats[seed].origin, flats[seed].normal
+        group, queue = [seed], [seed]
+        done.add(seed)
+        while queue:
+            for i in beside[queue.pop()] - done:
+                if flats[i].normal @ normal < square or np.abs(
+                        (flats[i].points - at) @ normal).max() > linear:
+                    continue
+                done.add(i)
+                group.append(i)
+                queue.append(i)
+        if len(group) < 2 or not any(flats[i].freeform for i in group):
+            continue
+        plane = Geom_Plane(occ.gp_Pnt(*at.tolist()),
+                           occ.gp_Dir(*normal.tolist()))
+        for i in group:
+            reshape.Replace(faces[i], _laid_on(plane, faces[i]))
+        changed = True
+    if not changed:
+        return shape
+    result = reshape.Apply(shape)
+    _keep_closed(shape, result)
+    BRepLib.UpdateTolerances_s(result, False)
+    return result
+
+
+@dataclass
+class _Flat:
+    origin: np.ndarray
+    normal: np.ndarray      # out of the face, as it is oriented
+    points: np.ndarray      # along its edges
+    freeform: bool
+
+
+def _flat_side(face, linear) -> _Flat | None:
+    from OCP.Geom import Geom_Plane
+    from OCP.GeomLib import GeomLib_IsPlanarSurface
+
+    from .geometry import GeometryError, face_point_normal
+    surface = BRep_Tool.Surface_s(face)
+    freeform = not isinstance(surface, Geom_Plane)
+    if freeform:
+        check = GeomLib_IsPlanarSurface(surface, linear)
+        if not check.IsPlanar():
+            return None
+        plane = check.Plan()
+    else:
+        plane = surface.Pln()
+    points = []
+    edges = TopExp_Explorer(face, occ.EDGE)
+    while edges.More():
+        edge = TopoDS.Edge_s(edges.Current())
+        edges.Next()
+        if BRep_Tool.Degenerated_s(edge):
+            return None
+        curve = occ.edge_adaptor(edge)
+        points += [curve.Value(t).Coord() for t in np.linspace(
+            curve.FirstParameter(), curve.LastParameter(), 9).tolist()]
+    try:
+        outward = face_point_normal(face)[1]
+    except GeometryError:
+        return None
+    if not points:
+        return None
+    normal = np.array(plane.Axis().Direction().Coord())
+    if normal @ outward < 0:
+        normal = -normal
+    return _Flat(np.array(plane.Location().Coord()), normal,
+                 np.array(points), freeform)
+
+
+def _laid_on(plane, face):
+    """`face` with its own wires on `plane`, whose normal points out of it."""
+    laid = occ.TopoDS_Face()
+    builder = BRep_Builder()
+    builder.MakeFace(laid, plane, BRep_Tool.Tolerance_s(face))
+    wires = occ.TopoDS_Iterator(face)
+    while wires.More():
+        builder.Add(laid, wires.Value())
+        wires.Next()
+    return laid
