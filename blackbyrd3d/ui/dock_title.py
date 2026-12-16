@@ -8,8 +8,10 @@ Properties carries the Layers panel's mark.
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDockWidget, QHBoxLayout, QLabel, QToolButton, QWidget
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import (QDockWidget, QHBoxLayout, QLabel, QTabBar,
+                               QToolButton, QWidget)
 
 from . import theme
 
@@ -102,6 +104,61 @@ class DockTitleBar(QWidget):
         ev.accept()
 
 
+class _PageTabs(QTabBar):
+    """Tabs that always all show: too narrow for every name, each is its
+    icon and only the one on show keeps its name. Qt's own answer, arrows
+    to scroll by, hid the rest."""
+
+    _PADDING = 8                        # as _QSS has it
+
+    def __init__(self, pages):
+        super().__init__()
+        self.compact = False
+        self._icons = [QIcon(icon) for icon, _title in pages]
+        self.setDrawBase(False)
+        self.setExpanding(False)
+        self.setUsesScrollButtons(False)
+        self.setElideMode(Qt.TextElideMode.ElideNone)
+        self.setIconSize(QSize(16, 16))
+        for _icon, title in pages:
+            self.addTab(title)
+
+    def fit(self, width: int):
+        """Show the names if they fit in `width`, else the icons."""
+        names = sum(self._name_width(i) for i in range(self.count())
+                    if self.isTabVisible(i))
+        compact = names > width
+        if compact == self.compact:
+            return
+        self.compact = compact
+        for i, icon in enumerate(self._icons):
+            # setting one lays the tabs out anew
+            self.setTabIcon(i, icon if compact else QIcon())
+            self.setTabToolTip(i, self.tabText(i) if compact else "")
+        self.updateGeometry()
+
+    def _name_width(self, index) -> int:
+        return (self.fontMetrics().horizontalAdvance(self.tabText(index))
+                + 2 * self._PADDING + 2)
+
+    def tabSizeHint(self, index):
+        size = super().tabSizeHint(index)
+        width = self._name_width(index)
+        if self.compact:
+            icon = self.iconSize().width()
+            width = (width + icon + 6 if index == self.currentIndex()
+                     else icon + 2 * self._PADDING)
+        return QSize(width, size.height())
+
+    def minimumSizeHint(self):
+        return QSize(0, super().minimumSizeHint().height())
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        if self.compact and index != self.currentIndex():
+            option.text = ""
+
+
 class TabbedTitleBar(DockTitleBar):
     """A title for a dock holding more than one panel, each a tab in the
     bar: Layers and Sheets share a dock, the way the mockup has them, so
@@ -111,15 +168,10 @@ class TabbedTitleBar(DockTitleBar):
 
     def __init__(self, pages, stack, dock=None):
         super().__init__(pages[0][0], pages[0][1], dock)
-        from PySide6.QtWidgets import QTabBar
         self._pages = pages
         self._stack = stack
         self.title.hide()
-        self.tabs = QTabBar()
-        self.tabs.setDrawBase(False)
-        self.tabs.setExpanding(False)
-        for _icon, title in pages:
-            self.tabs.addTab(title)
+        self.tabs = _PageTabs(pages)
         self.tabs.currentChanged.connect(self._show_page)
         self.add_widget(self.tabs)
 
@@ -127,6 +179,26 @@ class TabbedTitleBar(DockTitleBar):
         if 0 <= index < len(self._pages):
             self._stack.setCurrentIndex(index)
             self.icon.setPixmap(self._pages[index][0])
+            self._fit()
+
+    def show_tab(self, index: int, shown: bool):
+        self.tabs.setTabVisible(index, shown)
+        self.tabs.updateGeometry()          # Qt leaves the bar as wide as it was
+        self._fit()
+
+    def _fit(self):
+        margins = self.row.contentsMargins()
+        room = self.width() - margins.left() - margins.right()
+        if not self.close_btn.isHidden():
+            room -= self.close_btn.sizeHint().width() + self.row.spacing()
+        self.tabs.fit(room - self.icon.sizeHint().width()
+                      - 2 * self.row.spacing())
+        # the tab on show has its icon itself then
+        self.icon.setVisible(not self.tabs.compact)
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self._fit()
 
     def show_page(self, index: int):
         self.tabs.setCurrentIndex(index)

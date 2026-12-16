@@ -8,7 +8,7 @@ import math
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import (
     QBrush, QColor, QIcon, QIconEngine, QPainter, QPainterPath,
-    QPainterPathStroker, QPen, QPixmap, QPolygonF,
+    QPainterPathStroker, QPen, QPixmap, QPolygonF, QTransform,
 )
 
 _STROKE = QColor("#c8c9cc")
@@ -1189,7 +1189,65 @@ def _draftanalysis(p):
                         (((14.5, 19), (19.5, 5)), QColor("#e0605a"))))
 
 
+def _part(p, path):
+    p.fillPath(path, _FILL)
+    p.drawPath(path)
+
+
+def _arm(hub, angle):
+    """An arm of a joint, turned up `angle` about its pin."""
+    bar = QPainterPath()
+    bar.addRoundedRect(QRectF(0, -2.2, 10, 4.4), 1, 1)
+    return QTransform().translate(hub.x(), hub.y()).rotate(-angle).map(bar)
+
+
+def _arms(p, hub, solid, faded=()):
+    """Arms at these angles on a ring with its pin."""
+    ring = _ellipse_path(QRectF(hub.x() - 4.2, hub.y() - 4.2, 8.4, 8.4))
+    around = QPainterPath()
+    around.addRect(QRectF(0, 0, SIZE, SIZE))
+    p.save()
+    p.setClipPath(around.subtracted(ring))
+    for angle in faded:
+        _faded_path(p, _arm(hub, angle))
+    for angle in solid:
+        _part(p, _arm(hub, angle))
+    p.restore()
+    _part(p, ring)
+    _dot(p, hub.x(), hub.y(), r=2.3)
+
+
+def _mate(p):
+    """A part over the face it goes onto, that one in gold."""
+    part, face = QPainterPath(), QPainterPath()
+    part.addRoundedRect(QRectF(5, 3.5, 12, 10), 1.5, 1.5)
+    _part(p, part)
+    face.addRoundedRect(QRectF(1, 16.2, 20, 2.8), 1, 1)
+    p.fillPath(face, _ACCENT)
+
+
+def _joint(p):
+    """Two arms on one pin."""
+    _arms(p, QPointF(11, 9.5), (212, -32))
+
+
+def _slider(p):
+    """A carriage on the rail it slides along."""
+    block, rail = QPainterPath(), QPainterPath()
+    block.addRoundedRect(QRectF(5.5, 4.5, 11, 13), 1.5, 1.5)
+    rail.addRoundedRect(QRectF(1, 9.6, 20, 2.8), 1, 1)
+    p.fillPath(rail.subtracted(block), _ACCENT)
+    _part(p, block)
+    p.fillRect(QRectF(7.4, 9.6, 7.2, 2.8), _ACCENT)
+
+
+def _pose(p):
+    """The joint with one arm swung up, faded where it was."""
+    _arms(p, QPointF(11, 12.5), (212, 60), faded=(-32,))
+
+
 _DRAWERS = {
+    "mate": _mate, "hinge": _joint, "slider": _slider, "pose": _pose,
     "point": _point, "points": _point, "line": _line, "polyline": _polyline, "curve": _curve, "circle": _circle, "ellipse": _ellipse,
     "arc": _arc, "rectangle": _rect, "text": _text, "extrude": _extrude, "revolve": _revolve,
     "loft": _loft, "planarsrf": _planar, "sweep1": _sweep1, "sweep2": _sweep2,
@@ -1559,7 +1617,9 @@ def view_mark() -> QIcon:
 
 def panel_icon(name: str) -> QPixmap:
     """The mark at the left of a panel's title: "properties", "layers",
-    "sheets" or "structure"."""
+    "sheets", "structure" or "joints"."""
+    if name == "joints":
+        return _mark_pixmap(_small(_joint))
     if name == "structure":
         return _mark_pixmap(_tree)
     if name == "sheets":
@@ -1814,10 +1874,44 @@ def _btn_remove(p):
     p.drawLine(QPointF(3.5, 8), QPointF(12.5, 8))
 
 
+def _btn_home(p):
+    p.drawPolyline([QPointF(2.5, 8), QPointF(8, 2.8), QPointF(13.5, 8)])
+    p.drawPolyline([QPointF(4.2, 6.6), QPointF(4.2, 13.2),
+                    QPointF(11.8, 13.2), QPointF(11.8, 6.6)])
+
+
+def _btn_limits(p):
+    """A way between two ends."""
+    for x in (2.5, 13.5):
+        p.drawLine(QPointF(x, 4), QPointF(x, 12))
+    p.drawLine(QPointF(5, 8), QPointF(11, 8))
+    p.drawPolyline([QPointF(6.8, 6), QPointF(4.8, 8), QPointF(6.8, 10)])
+    p.drawPolyline([QPointF(9.2, 6), QPointF(11.2, 8), QPointF(9.2, 10)])
+
+
+def _small(drawer):
+    """A tool's drawer fitted to the 16x16 mark box, its pen as it was."""
+    def draw(p):
+        k = _MARK / SIZE
+        pen = p.pen()
+        pen.setWidthF(pen.widthF() / k)
+        p.scale(k, k)
+        p.setPen(pen)
+        drawer(p)
+    return draw
+
+
+def joint_mark(kind: str) -> QPixmap:
+    """The mark of a joint's row: "Hinge" or "Slider"."""
+    return _mark_pixmap(_small(_slider if kind == "Slider" else _joint))
+
+
 _LIST_GLYPHS = {"new": _btn_new, "sublayer": _btn_sublayer,
                 "group": _btn_group, "out": _btn_out, "up": _btn_up,
                 "down": _btn_down, "delete": _btn_delete,
-                "remove": _btn_remove}
+                "remove": _btn_remove, "home": _btn_home,
+                "limits": _btn_limits, "hinge": _small(_joint),
+                "slider": _small(_slider), "pose": _small(_pose)}
 
 
 def list_icon(name: str) -> QIcon:

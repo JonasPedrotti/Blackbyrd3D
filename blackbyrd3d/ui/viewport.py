@@ -49,6 +49,7 @@ from .camera import (
 )
 
 PICK_RADIUS_PX = 7.0
+JOINT_PART_PX = 2.0
 # How nearly a face's plane must run along the sight line before a click
 # that misses it may try its edges instead: the sine of about six degrees.
 EDGE_ON_SLANT = 0.1
@@ -2068,6 +2069,10 @@ class Viewport(QOpenGLWidget):
         # pixel would take, as ((object id, kind, index), the point of it
         # that counts or None), or None.
         self._part_finder = None
+        self._hand = None                   # drags parts on their joints
+        self._hand_down = False
+        self._hand_text = None              # (text, x, y) beside the cursor
+        self._joint_kept = None             # (key, what is lit of a joint)
         self._part_hover = None             # what it found under the cursor
         self._part_dot = None               # and the point of it that counts
         self._part_mesh = None              # the mesh that index counts in
@@ -2863,6 +2868,10 @@ class Viewport(QOpenGLWidget):
         """Show how long the leg under the cursor is while a command is
         picking points — the number you are actually aiming for, without
         looking away from what you are drawing."""
+        if self._hand_text is not None:
+            text, cx, cy = self._hand_text
+            self._put_readout(text, cx, cy)
+            return
         span = self._draw_span
         ghost = (self.layout_view.ghost_detail if self.space != "model"
                  else None)
@@ -2923,6 +2932,9 @@ class Viewport(QOpenGLWidget):
                     else self._readout_length(length) if length else "")
         if snap_name:
             text = f"{snap_name}\n{text}" if text else snap_name
+        self._put_readout(text, cx, cy)
+
+    def _put_readout(self, text, cx, cy):
         self._draw_readout.setText(text)
         self._draw_readout.adjustSize()
         w, h = self._draw_readout.width(), self._draw_readout.height()
@@ -3464,7 +3476,8 @@ class Viewport(QOpenGLWidget):
                 self._iso_override, self._edge_override,
                 self.shows_ambient_occlusion(), repr(self.background),
                 self._gpu_sync_key(), tuple(self.scene.layers.all()),
-                _selection_signature(sel), self._choice_hover)
+                _selection_signature(sel), self._choice_hover,
+                getattr(sel, "joint_lit", None))
 
     def _scene_cached(self, key) -> bool:
         """Put the kept model on screen, colour and depth, if it is the one
@@ -4341,6 +4354,7 @@ class Viewport(QOpenGLWidget):
             self._draw_marker_batch(markers, mvp, clips)
         self._draw_selected_behind(behind, clips)
         self._draw_part_hover(mvp, view, clips, single, live)
+        self._draw_joint(mvp, view, clips, single, live)
         self._line_width(1.0)
         # the whole range again for whatever draws after the objects
         self._curves_nudged = 0.0
@@ -5709,6 +5723,39 @@ class Viewport(QOpenGLWidget):
                                      anchor=gpu.anchor)
         if clips:
             self._want_clips(clips)
+
+    def _draw_joint(self, mvp, view, clips, drawn, live):
+        """The lit joint over the finished model: the edges of the part
+        that moves, and the axis it moves on."""
+        joint_id = getattr(self.selection, "joint_lit", None)
+        if joint_id is None or self._target is not None:
+            return
+        key = (joint_id, self.scene.revision)
+        if self._joint_kept is None or self._joint_kept[0] != key:
+            from ..core import joints
+            self._joint_kept = (key, joints.lit(self.scene, joint_id))
+        if self._joint_kept[1] is None:
+            return
+        ids, base_id, axis = self._joint_kept[1]
+        gold = (*theme.PART_HOVER_COLOR, 1.0)
+        GL.glDisable(GL.GL_DEPTH_TEST)
+        for obj in drawn:
+            gpu = self._gpu.get(obj.id) if obj.id in ids else None
+            if gpu is None:
+                continue
+            model = live.get(obj.id)
+            omvp = (self._anchored(mvp, gpu.anchor) if model is None else
+                    carried(mvp, view, clips, gpu.anchor, model)[0])
+            self._draw_edge_lines(gpu, omvp, gold, JOINT_PART_PX)
+        carry = live.get(base_id)
+        if carry is not None:
+            axis = axis @ carry[:3, :3].T + carry[:3, 3]
+        segs = rebased(axis, self._frame_anchor).reshape(-1, 2, 3)
+        self._draw_thick_segments(segs, mvp, theme.CONTROL_POINT_EDGE,
+                                  PART_HOVER_HALO_PX)
+        self._draw_thick_segments(segs, mvp, (*theme.SELECTION_COLOR, 1.0),
+                                  PART_HOVER_PX)
+        GL.glEnable(GL.GL_DEPTH_TEST)
 
     def _draw_edges(self, gpu, mvp, color, width: float,
                     hatch: bool = False, rank: int = 0,
@@ -8130,6 +8177,16 @@ class Viewport(QOpenGLWidget):
         self._set_part_hover(None)
         self._aim_soon()
 
+    def set_hand(self, hand):
+        """Left drags go to `hand` from now on, None for as usual."""
+        if hand is not self._hand:
+            self._hand, self._hand_down, self._hand_text = hand, False, None
+            self.update()
+
+    def say_at(self, text: str, x: float, y: float):
+        """Show `text` beside the cursor while a hand drags."""
+        self._hand_text = (text, x, y)
+
     def _set_part_hover(self, part, dot=None):
         """In every pane, for the reason set_choice_hover is."""
         obj = self.scene.get(part[0]) if part is not None else None
@@ -8526,13 +8583,22 @@ class Viewport(QOpenGLWidget):
             return (oid, "vertex", i)
         return None
 
-    def pick_part(self, px: float, py: float, locked: bool = False):
+    def pick_part(self, px: float, py: float, locked: bool = False,
+                  past=()):
         """pick_subobject on solids and surfaces for someone who means the
         part they see: the seam where a round face closes on itself is
-        passed over, and so is the corner at its end."""
+        passed over, and so is the corner at its end. The ids in `past`
+        are taken only where nothing else is in sight."""
+        if past:
+            hit = self._part_past(px, py, locked, past)
+            if hit is not None:
+                return hit
+        return self._part_past(px, py, locked)
+
+    def _part_past(self, px, py, locked, past=()):
         kinds = ("solid", "surface")
         for only in (None, "edge", "face"):
-            hit = self.pick_subobject(px, py, only, kinds, locked)
+            hit = self.pick_subobject(px, py, only, kinds, locked, past)
             if hit is None:
                 if only is None:
                     return None
@@ -8570,19 +8636,22 @@ class Viewport(QOpenGLWidget):
                      + t * (segs[i, 1] - segs[i, 0]))
 
     def pick_subobject(self, px: float, py: float, only: str | None = None,
-                       kinds: tuple | None = None, with_locked: bool = False):
+                       kinds: tuple | None = None, with_locked: bool = False,
+                       past=()):
         """(obj_id, "vertex"|"edge"|"face", index) under the pixel, or None.
         `only="face"` looks past points and edges to the face, and
         `only="edge"` past points to an edge, None where a face is nearer.
         `kinds` looks past objects of any other kind, such as a trim curve
-        lying on the edge wanted."""
+        lying on the edge wanted, and `past` past these ids."""
         w, h = self.width(), self.height()
         eye = self._eye()
         eye, origin, direction = _pick_ray(eye, px, py, w, h)
         r = PICK_RADIUS_PX
         near_cursor = self._pick_near(
             px - r, py - r, px + r, py + r, w, h,
-            None if kinds is None else (lambda o: o.kind in kinds),
+            None if kinds is None and not past else (
+                lambda o: (kinds is None or o.kind in kinds)
+                and o.id not in past),
             with_locked)
         point = (None if only in ("face", "edge")
                  else self._pick_point(near_cursor, px, py, w, h))
@@ -8824,6 +8893,9 @@ class Viewport(QOpenGLWidget):
                 if not self.gumball.commit_typed():
                     self.gumball.cancel_drag()
                 self.update()
+            if self._hand is not None and self.space == "model":
+                self._hand_down = self._hand.grab(self, pos.x(), pos.y())
+                return
             if self.point_mode:
                 # On a sheet a click is a point on the paper, over a detail
                 # too: only a detail you double-clicked into draws in the
@@ -8957,6 +9029,9 @@ class Viewport(QOpenGLWidget):
                 speed = self._mouse_speed("orbit_speed")
                 self.camera.orbit(dx * speed, dy * speed)
             self.update()
+        elif self._hand is not None:
+            if self._hand_down:
+                self._hand.drag(self, pos.x(), pos.y())
         elif self._move_gumball(pos, ev):
             pass
         elif self._cv_drag is not None:
@@ -9385,6 +9460,13 @@ class Viewport(QOpenGLWidget):
             self.layout_view.release_drag()
             self.layoutSelectionChanged.emit()
             self.update()
+            return
+        if self._hand is not None:
+            if self._hand_down:
+                self._hand_down = False
+                self._hand_text = None
+                self._hand.drop()
+                self.update()
             return
         if self.gumball.drag is not None:
             self._release_gumball(ev)

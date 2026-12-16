@@ -280,6 +280,16 @@ class OptionReq(Req):
 
 
 @dataclass
+class DragReq(Req):
+    """Parts dragged in the model by `hand` (commands/joint.py), which
+    answers when they are let go. Typed text is handed on as it is."""
+    prompt: str
+    hand: object = None
+    extra_options: tuple = ()
+    gumball: bool = False                 # see SelectReq.gumball
+
+
+@dataclass
 class FormField:
     """One answer a form asks for: a name to give it back under, the
     ordinary request that asks it, and when it applies at all.
@@ -348,6 +358,12 @@ class SelectReq(Req):
     part_dot: object = None
     # Take parts of locked objects too, as something to aim at.
     allow_locked: bool = False
+    # Ids a want_part click looks past where another part is under the cursor
+    # too: the drawer whose edge lies on the cabinet's, once it is picked.
+    past: tuple = ()
+    # a ghost shown while this prompt is up, over everything if on top
+    standing_ghost: object = None
+    ghost_on_top: bool = False
     # Ask for an edge: a click on a solid or surface takes the edge under
     # the cursor, and its index lands in ctx.pick_edges.
     want_edge: bool = False
@@ -1032,6 +1048,13 @@ def parse_value(req: Req, text: str, ctx: CommandContext,
             if text and opt.lower().startswith(text.lower()):
                 return True, opt
         return False, f"Options: {', '.join(req.options)}"
+    if isinstance(req, DragReq):
+        if not text:
+            return True, None
+        for opt in req.extra_options:
+            if opt.lower().startswith(text.lower()):
+                return True, opt
+        return True, text
     return False, "Unsupported input"
 
 

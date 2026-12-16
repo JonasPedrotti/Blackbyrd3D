@@ -577,6 +577,11 @@ class _Only:
         return layers_in_use(self._scene, self._ids)
 
     @property
+    def joints(self):
+        return [j for j in self._scene.joints
+                if j.part.id in self._ids and j.base.id in self._ids]
+
+    @property
     def history_records(self):
         return [r for r in self._scene.history_records
                 if r["output"] in self._ids

@@ -22,7 +22,7 @@ from ..core.layers import (DEFAULT_CUT_LINE_WIDTH, DEFAULT_LAYER_ID,
 
 # The newest version this reader understands. Anything newer is refused
 # with the version it asks for, never a traceback.
-FORMAT_VERSION = 14
+FORMAT_VERSION = 15
 # What a document with none of the version-3 kinds is written as.
 PLAIN_VERSION = 2
 # The Blackbyrd3D release a version-3 file asks its reader to be.
@@ -358,6 +358,13 @@ def _save_scene(scene, path, thumbnail, progress, display_meshes=True):
            for shape in new_shapes + in_blocks):
         doc["version"] = 14
         doc["requires"] = "0.13.0"
+    # A release before joints drops them, and a save there loses them.
+    from ..core import joints
+    saved_joints = joints.to_json(scene)
+    if saved_joints:
+        doc["joints"] = saved_joints
+        doc["version"] = 15
+        doc["requires"] = "0.19.0"
     _write_container(doc, path, thumbnail, blobs, progress.part(0.4, 1.0))
 
 
@@ -680,6 +687,11 @@ def merge_scene(scene, path: str, notes: list | None = None,
             record["params"] = _rescaled_params(record.get("params", {}),
                                                 factor)
         scene.history_records.append(record)
+    if incoming.joints:
+        from ..core import joints
+        scene.joints = [*scene.joints, *joints.rescaled(
+            incoming.joints, new_id, factor, {j.name for j in scene.joints})]
+        scene.notify("objects")
     scene.layers.current_id = current
     from ..core.level import sync_units
     sync_units(scene)
@@ -1003,6 +1015,10 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None):
                             for oid in record.get("inputs", [])]
         if "output" in record:
             record["output"] = object_id_map.get(record["output"], record["output"])
+    if doc.get("joints"):
+        from ..core import joints
+        scene.joints = joints.from_json(doc["joints"], object_id_map)
+        scene.notify("objects")
     # So must what a detail hides of its own, or it all comes back.
     for layout in scene.layouts:
         for detail in layout.details:

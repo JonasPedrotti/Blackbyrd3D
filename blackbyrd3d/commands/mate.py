@@ -139,15 +139,15 @@ class _Offers:
     """What each part under the cursor offers, worked out once: the cursor
     asks on every move."""
 
-    def __init__(self):
-        self._kept = {}
+    def __init__(self, offers=mating.offers):
+        self._kept, self._offers = {}, offers
 
     def of(self, obj, kind, index, at):
         key = (obj.id, kind, index)
         kept = self._kept.get(key)
         if kept is None or kept[0] is not obj.shape:
             kept = self._kept[key] = (
-                obj.shape, mating.offers(obj.shape, kind, index))
+                obj.shape, self._offers(obj.shape, kind, index))
         return mating.nearest(kept[1], at)
 
     def dot(self, obj, kind, index, at):
@@ -156,7 +156,11 @@ class _Offers:
             "point", *mating.ROUND) else None
 
 
-def _pick(ctx, offers, prompt, refuse, marked=(), **kw):
+NOTHING = ("That face is neither flat nor round (cylinder or cone). "
+           "Pick another one.")
+
+
+def _pick(ctx, offers, prompt, refuse, marked=(), nothing=NOTHING, **kw):
     """(object, its part as (id, kind, index), the offer) of the place
     clicked, None when no place came with the answer, or the answer itself
     when it was not an object. `refuse(obj, offer)` says why a place will
@@ -182,8 +186,7 @@ def _pick(ctx, offers, prompt, refuse, marked=(), **kw):
             ctx.echo("Click on a face, an edge or a corner.")
             return None
         found = offers.of(obj, *part)
-        why = ("That face is neither flat nor round (cylinder or cone). "
-               "Pick another one." if found is None else refuse(obj, found))
+        why = nothing if found is None else refuse(obj, found)
         if why is None:
             return obj, (obj.id, *part[:2]), found
         ctx.echo(why)
@@ -296,7 +299,7 @@ def cmd_mate(ctx):
     second = None
     try:
         second = yield from _pick(ctx, offers, "Click where it goes",
-                                  _no_target, marked=[held],
+                                  _no_target, marked=[held], past=tuple(ids),
                                   allow_locked=True, choices=COPY)
     finally:
         if not second:
@@ -406,6 +409,7 @@ def _copy_to(ctx, offers, parts, held, moving, first, refuse):
                 ctx, offers,
                 f"{_said(ctx, how, options, set_to)}. Click the next place, "
                 "Enter when done", _no_place, marked=[held],
+                past=tuple(o.id for o in parts),
                 allow_locked=True, min_count=0,
                 extra_options=(*options, "Done"))
         done = True

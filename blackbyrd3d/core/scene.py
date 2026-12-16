@@ -364,6 +364,7 @@ class Scene:
         self.record_history = False     # new surfaces remember their inputs
         self.history_records: list = []   # {"op", "inputs", "output", ...}
         self._regen_active = False
+        self.joints: list = []          # hinges and sliders (core/joints.py)
         # What a scan session's .byrd carries beside its point clouds
         # (protocol/SERP-SESSION-RECORD.md): camera trajectories, one dict
         # per stream, and the session record. Held as the plain dicts the
@@ -1072,6 +1073,7 @@ class Scene:
         self.showing_only = None
         self.image_planes = []
         self.history_records = []
+        self.joints = []
         self.trajectories = []
         self.edges_shown.clear()
         self.session = None
@@ -1108,7 +1110,11 @@ class Scene:
         if part == "paper":
             return {"layouts": [lay.clone() for lay in self.layouts],
                     "sheet_groups": copy.deepcopy(self.sheet_groups)}
+        if self.joints:
+            from . import joints
+            joints.follow(self)
         snap = {
+            "joints": [j.clone() for j in self.joints],
             "units": self.units,
             "objects": {k: v.clone() for k, v in self.objects.items()},
             "order": list(self._order),
@@ -1166,6 +1172,7 @@ class Scene:
             self.image_planes = copy.deepcopy(snap.get("image_planes", []))
         self.history_records = copy.deepcopy(
             snap.get("history_records", []))
+        self.joints = [j.clone() for j in snap.get("joints", [])]
         self.trajectories = snap.get("trajectories", [])
         self.session = snap.get("session")
         self.notify()
