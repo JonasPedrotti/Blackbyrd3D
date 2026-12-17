@@ -130,7 +130,12 @@ chmod +x Blackbyrd3D-x86_64.AppImage   # allow it to run, once
 ./Blackbyrd3D-x86_64.AppImage          # start it
 ```
 
-On ARM, use `Blackbyrd3D-aarch64.AppImage` the same way.
+On ARM:
+
+```bash
+chmod +x Blackbyrd3D-aarch64.AppImage   # allow it to run, once
+./Blackbyrd3D-aarch64.AppImage          # start it
+```
 
 On a Wayland desktop it runs through XWayland, so panels can be torn off and
 docked again. Set `BYRD3D_WAYLAND=1` to run it on Wayland directly. Known
