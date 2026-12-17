@@ -13,7 +13,7 @@ Built on [Serpentine3D](https://github.com/chisomobanzi/Serpentine3D) by Chisomo
 
 [**Download**](#download) · [Documentation](docs/index.md) · [Coming from Rhino?](docs/coming-from-rhino.md) · [Roadmap](ROADMAP.md) · [Issues](https://github.com/JonasPedrotti/Blackbyrd3D/issues)
 
-<img src="assets/splash.png" alt="The Blackbyrd3D splash screen" width="560">
+https://github.com/user-attachments/assets/6e7a1488-baef-4201-ac82-4c68aba34ca6
 
 </div>
 
@@ -171,3 +171,8 @@ To work on the code, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Blackbyrd3D is free and always will be: no subscription, no licence server, no
 "upgrade to Pro". MIT licensed.
+
+## More of my work
+
+Curious what else I make? My other projects are at
+[jonas-pedrotti.com](https://jonas-pedrotti.com).
