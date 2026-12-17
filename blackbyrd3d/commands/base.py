@@ -38,6 +38,7 @@ class Req:
 class PointReq(Req):
     prompt: str
     default: Point | None = None
+    default_text: str = ""                # what the prompt shows for it
     rubber_from: Point | None = None      # draw rubber-band line while picking
     rubber_pts: list | None = None        # accumulated points (polyline preview)
     rubber_sides: object = None           # point -> the sides of the frame it
@@ -224,10 +225,12 @@ class EdgeReq(Req):
     are on, which is what a journal can write down.
 
     `actions` are words that do something to the picks and leave the
-    prompt standing, such as SelectChain: {word: callable()}."""
+    prompt standing, such as SelectChain: {word: callable()}. Those named
+    in `finishing` leave nothing more to pick and take the picks at once."""
     prompt: str
     choices: dict | None = None
     actions: dict = field(default_factory=dict)
+    finishing: tuple = ()
 
     @property
     def extra_options(self) -> tuple:
@@ -367,6 +370,9 @@ class SelectReq(Req):
     # Ask for an edge: a click on a solid or surface takes the edge under
     # the cursor, and its index lands in ctx.pick_edges.
     want_edge: bool = False
+    # Light the object a click would take: with want_point the side of the
+    # curve under the cursor, otherwise all of it.
+    light: bool = False
     # Leave the answer selected rather than letting go of it: what a
     # transform moves stays lit while you place it.
     keep: bool = False
@@ -1081,6 +1087,8 @@ def format_prompt(req: Req, ctx: CommandContext | None = None) -> str:
         if paper:
             # in those units; Enter still keeps the default exactly
             p += f" <{round(default / per, 4)}>"
+        elif getattr(req, "default_text", ""):
+            p += f" <{req.default_text}>"
         elif isinstance(default, tuple):
             p += f" <{','.join(str(round(c, 4)) for c in default)}>"
         else:
@@ -1738,13 +1746,14 @@ class CommandProcessor:
 
     def _finish_edges(self, text: str):
         word = text.strip().replace(" ", "").lower()
-        action = next((act for w, act in self.request.actions.items()
-                       if word and w.lower().startswith(word)), None)
-        if action is not None:
-            action()
-            self._notify()
-            return
-        if text.strip():
+        name = next((w for w in self.request.actions
+                     if word and w.lower().startswith(word)), None)
+        if name is not None:
+            self.request.actions[name]()
+            if name not in self.request.finishing or not self.picked_edges():
+                self._notify()
+                return
+        elif text.strip():
             self.ctx.echo("Click edges to pick them, Enter when done.")
             self._notify()
             return
@@ -1770,6 +1779,11 @@ class CommandProcessor:
             return
         keyword = next((w for w in req.extra_options
                         if w.lower().startswith(text.lower())), None)
+        # an object called A is meant by "A", not the keyword All
+        named = self.ctx.scene.find_by_name(text)
+        if (keyword is not None and keyword.lower() != text.lower()
+                and named is not None and self._matching(named, req)):
+            keyword = None
         if keyword is not None:
             self._select_buffer = []
             self.ctx.selection.clear()

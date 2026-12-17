@@ -2348,8 +2348,8 @@ class Gumball:
                         try:
                             edges = [g.edges_of(orig)[k] for k in idxs]
                             vp.scene.replace_shape(
-                                oid, g.fillet_edges(orig, radius, edges=edges,
-                                                    chamfer=chamfer))
+                                oid, g.fillet_picked_edges(
+                                    orig, radius, edges, chamfer=chamfer)[0])
                             d["fillet_done"] = True
                         except (g.GeometryError, IndexError) as exc:
                             failed = str(exc)   # too big — keep last good

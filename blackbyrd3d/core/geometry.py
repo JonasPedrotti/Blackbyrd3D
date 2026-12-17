@@ -1786,11 +1786,13 @@ def fillet_curves(edge_a, edge_b, radius: float, near: Point,
     # half of each that runs to this corner. Even then it can round that
     # corner from outside, as it does a half circle's left corner given
     # the diameter first, so it is asked both ways round and the arc kept
-    # is the one nearer a point just inside the corner.
-    ka, kb, pick, orders = ea, eb, at, (False,)
-    if len(_shared_ends(ea, eb)) > 1:
+    # is the one that ends on both curves, then the one nearer a point just
+    # inside the corner.
+    ka, kb, pick = ea, eb, at
+    twice = len(_shared_ends(ea, eb)) > 1
+    if twice:
         ka, kb = _half_to(ea, at), _half_to(eb, at)
-        pick, orders = _just_inside(ka, kb, at), (False, True)
+        pick = _just_inside(ka, kb, at)
     performed, best = False, None
     # A radius exactly as long as a side is at the kernel's limit: Linux's
     # build rounds the corner and stops a hair short of the side's end, and
@@ -1799,7 +1801,7 @@ def fillet_curves(edge_a, edge_b, radius: float, near: Point,
     # kernel stops short.
     radii = [float(radius)] + [float(radius) - f * tol() for f in (0.01, 0.1)
                                if float(radius) > f * tol()]
-    for swapped in orders:
+    for swapped in (False, True):
         first, second = (kb, ka) if swapped else (ka, kb)
         for r in radii:
             api = ChFi2d_FilletAPI(first, second,
@@ -1815,9 +1817,12 @@ def fillet_curves(edge_a, edge_b, radius: float, near: Point,
             continue
         away = float(np.linalg.norm(np.asarray(sample_curve(found, 3)[1])
                                     - np.asarray(pick, float)))
-        if best is None or away < best[0]:
-            best = (away, found) + ((out_2, out_1) if swapped
-                                    else (out_1, out_2))
+        off = not _runs_between(found, ka, kb)
+        if best is None or (off, away) < best[0]:
+            best = ((off, away), found) + ((out_2, out_1) if swapped
+                                           else (out_1, out_2))
+        if not off and not twice:
+            break
     if not performed:
         raise GeometryError("Fillet failed: the radius is too large for "
                             "that corner, or the curves are not on one "
@@ -1875,6 +1880,17 @@ def _half_to(edge, corner: Point):
     a, b = (u0, mid) if at_start else (mid, u1)
     return BRepBuilderAPI_MakeEdge(BRep_Tool.Curve_s(edge, 0.0, 0.0),
                                    a, b).Edge()
+
+
+def _runs_between(arc, edge_a, edge_b) -> bool:
+    """Whether an arc starts on one of two curves and ends on the other,
+    not out on what either would be if it were longer."""
+    def on(point, edge):
+        return distance_point_to_shape(edge, point) <= 10 * tol()
+
+    p, q = _curve_ends(arc)
+    return ((on(p, edge_a) and on(q, edge_b))
+            or (on(q, edge_a) and on(p, edge_b)))
 
 
 def _just_inside(edge_a, edge_b, corner: Point) -> Point:
@@ -2331,6 +2347,47 @@ def _trimmed_arc_piece(edge, p_from: Point, p_to: Point,
     return BRepBuilderAPI_MakeEdge(trimmed).Edge()
 
 
+def _pieces_in_order(curve) -> list:
+    """A polyline's pieces the way it runs: joined from lines drawn one by
+    one, it lists them in any order."""
+    from OCP.BRepTools import BRepTools_WireExplorer
+    pieces = edges_of(curve)
+    if curve.ShapeType() != occ.WIRE:
+        return pieces
+    walk, out = BRepTools_WireExplorer(occ.to_wire(curve)), []
+    while walk.More():
+        out.append(occ.to_edge(walk.Current()))
+        walk.Next()
+    return out if len(out) == len(pieces) else pieces
+
+
+def _piece_between_corners(edge, before: tuple, after: tuple,
+                           backwards: bool, piece: int, size: float,
+                           label: str, what: str):
+    """What is left of a piece cut back at both ends, `before` and `after`
+    being its corners as (trimmed, arc or bevel, trimmed). `backwards` is a
+    piece that was drawn against the way the polyline runs."""
+    from OCP.GeomAbs import GeomAbs_CurveType
+    p_from = _shared_end(before[1], before[2])
+    p_to = _shared_end(after[1], after[0])
+    if p_from is None or p_to is None:
+        raise GeometryError(
+            f"{label} {size:g} failed on piece {piece + 1} of the polyline")
+    if backwards:
+        p_from, p_to = p_to, p_from
+    if occ.edge_adaptor(edge).GetType() != GeomAbs_CurveType.GeomAbs_Line:
+        return _trimmed_arc_piece(edge, p_from, p_to, piece, size,
+                                  label=label, what=what)
+    start, end = curve_endpoints(edge)
+    run = [b - a for a, b in zip(p_from, p_to)]
+    if (sum(d * (b - a) for d, a, b in zip(run, start, end)) <= 0
+            or math.hypot(*run) <= tight()):
+        raise GeometryError(
+            f"{label} {size:g} is too large: the {what} overlap "
+            f"on piece {piece + 1} of the polyline")
+    return make_line(p_from, p_to)
+
+
 def fillet_corners(curve, radius: float) -> TopoDS_Shape:
     """Round every corner of a polyline in one go — Rhino's
     FilletCorners. Straight and arc pieces both round; a closed curve
@@ -2342,7 +2399,7 @@ def fillet_corners(curve, radius: float) -> TopoDS_Shape:
 
     if radius <= 0:
         raise GeometryError("Fillet radius must be positive")
-    edges = edges_of(curve)
+    edges = _pieces_in_order(curve)
     line_t = GeomAbs_CurveType.GeomAbs_Line
     arc_t = GeomAbs_CurveType.GeomAbs_Circle
     for k, e in enumerate(edges):
@@ -2355,6 +2412,8 @@ def fillet_corners(curve, radius: float) -> TopoDS_Shape:
     n = len(edges)
     ends = [curve_endpoints(e) for e in edges]
     corner_at = {}             # joint k (between k, k+1) -> (ta, arc, tb)
+    met = set()                # (piece, at its start) ends already joined
+    met_out = set()            # the ones a piece leaves by, to the next
 
     for k in range(n if closed else n - 1):
         j2 = (k + 1) % n
@@ -2364,16 +2423,24 @@ def fillet_corners(curve, radius: float) -> TopoDS_Shape:
         # which end each pairing uses is carried, not compared — the joined
         # ends can differ by a hair that == would call different
         best = None
-        for a_at_start in (True, False):
+        # end to start is tried first and kept on a tie: two pieces closing
+        # on each other meet at both ends
+        for a_at_start in (False, True):
+            if (k, a_at_start) in met:
+                continue
             p = a_start if a_at_start else a_end
             for b_at_start in (True, False):
+                if (j2, b_at_start) in met:
+                    continue
                 q = b_start if b_at_start else b_end
                 d2 = sum((x - y) ** 2 for x, y in zip(p, q))
-                if best is None or d2 < best[0]:
+                if best is None or d2 < best[0] - tol() ** 2:
                     best = (d2, p, a_at_start, b_at_start)
         d2, near, a_at_start, b_at_start = best
         if d2 > tol() ** 2:
             continue                     # the pieces do not touch here
+        met |= {(k, a_at_start), (j2, b_at_start)}
+        met_out.add((k, a_at_start))
         din = _piece_end_tangent(edges[k], at_start=a_at_start)
         dout = _piece_end_tangent(edges[j2], at_start=b_at_start)
         dot = float(np.dot(din, dout))
@@ -2412,19 +2479,9 @@ def fillet_corners(curve, radius: float) -> TopoDS_Shape:
                 f"Fillet radius {radius:g} is too large: the rounds "
                 f"overlap on piece {j + 1} of the polyline")
         else:
-            p_from = curve_endpoints(exit_)[0]
-            p_to = curve_endpoints(entry)[1]
-            if occ.edge_adaptor(edges[j]).GetType() == line_t:
-                run = np.array(p_to, float) - np.array(p_from, float)
-                old = np.array(ends[j][1], float) - np.array(ends[j][0], float)
-                if float(np.dot(run, old)) <= 0:
-                    raise GeometryError(
-                        f"Fillet radius {radius:g} is too large: the rounds "
-                        f"overlap on piece {j + 1} of the polyline")
-                out.append(make_line(tuple(p_from), tuple(p_to)))
-            else:
-                out.append(_trimmed_arc_piece(edges[j], tuple(p_from),
-                                              tuple(p_to), j, radius))
+            out.append(_piece_between_corners(
+                edges[j], corner_at[prev], corner_at[j], (j, True) in met_out,
+                j, radius, "Fillet radius", "rounds"))
         if j in corner_at:
             out.append(corner_at[j][1])
     return join_curves(out)
@@ -2480,6 +2537,23 @@ def _straight_law_points(law: list, steps: int = 8) -> list:
             t = k / steps
             out.append((u1 + t * (u2 - u1), r1 + t * (r2 - r1)))
     out.append(law[-1])
+    return out
+
+
+def sharp_edges(shape) -> list[int]:
+    """Indices of the edges a fillet or chamfer can work on: where two faces
+    meet at a corner, not smooth joins, seams or open borders."""
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+    from OCP.Standard import Standard_Failure
+    mk = BRepFilletAPI_MakeFillet(shape)
+    out = []
+    for i, e in enumerate(edges_of(shape)):
+        try:
+            mk.Add(e)
+            if mk.Contour(e) > 0:
+                out.append(i)
+        except Standard_Failure:
+            continue
     return out
 
 
@@ -2592,6 +2666,149 @@ def fillet_edges(shape, radius=None, edges: list | None = None,
                 except _FilletBuildError:
                     pass  # the original failure is the honest one to report
         raise err.as_geometry_error()
+
+
+def fillet_picked_edges(shape, size, edges: list,
+                        chamfer: bool = False) -> tuple:
+    """Fillet or chamfer these edges and no others. Returns (shape, whether
+    it took more than them).
+
+    The kernel carries a blend on along every edge that runs on smoothly,
+    so a corner beside an earlier fillet took the next side with it. The
+    rounding in the way is taken off a copy, the edges are blended there,
+    and what that removed or added is done to `shape` itself. Where it can't
+    be taken off the whole chain is blended. So it is for a size that varies,
+    which is spread over the chain."""
+    constant = isinstance(size, (int, float))
+    if constant and size > 0 and shape_kind(shape) == "solid":
+        beyond = _edges_run_on_to(shape, edges)
+        if not beyond:
+            return fillet_edges(shape, size, edges=edges,
+                                chamfer=chamfer), False
+        bare = _without_roundings(shape, edges, beyond)
+        if bare is not None:
+            plain, there = bare
+            try:
+                blended = fillet_edges(plain, size, edges=there,
+                                       chamfer=chamfer)
+            except GeometryError as exc:
+                exc.blamed = []          # numbers of the copy's edges
+                raise
+            out = _same_change(shape, plain, blended)
+            if out is not None:
+                return out, False
+        return fillet_edges(shape, size, edges=edges, chamfer=chamfer), True
+    return fillet_edges(shape, size, edges=edges, chamfer=chamfer), False
+
+
+def _edges_run_on_to(shape, edges: list) -> list:
+    """The edges the kernel would blend along with `edges`, leaving out one
+    that only bridges two of them."""
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+    from OCP.Standard import Standard_Failure
+    mk = BRepFilletAPI_MakeFillet(shape)
+    try:
+        for e in edges:
+            mk.Add(e)
+        runs = [mk.Edge(c, k) for c in range(1, mk.NbContours() + 1)
+                for k in range(1, mk.NbEdges(c) + 1)]
+    except Standard_Failure:
+        return []                        # the blend itself says what is wrong
+    ends = [p for e in edges for p in _curve_ends(e)]
+
+    def bridges(edge):
+        return all(any(math.dist(p, q) <= tol() for q in ends)
+                   for p in _curve_ends(edge))
+
+    return [x for x in runs
+            if not any(x.IsSame(e) for e in edges) and not bridges(x)]
+
+
+def _without_roundings(shape, edges: list, beyond: list):
+    """(`shape` without the faces that make `edges` run on smoothly, the
+    edges standing in for them there), or None if that cannot be done."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Defeaturing
+    from OCP.TopExp import TopExp
+    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
+    amap = TopTools_IndexedDataMapOfShapeListOfShape()
+    TopExp.MapShapesAndAncestors_s(shape, occ.EDGE, occ.FACE, amap)
+    keep = [f for e in edges if amap.Contains(e) for f in amap.FindFromKey(e)]
+    gone = []
+    for x in beyond:
+        if any(_shared_ends(x, e) for e in edges):
+            gone += [f for f in amap.FindFromKey(x)
+                     if not any(f.IsSame(k) for k in keep + gone)]
+    if not gone:
+        return None
+    op = BRepAlgoAPI_Defeaturing()
+    op.SetShape(shape)
+    for face in gone:
+        op.AddFaceToRemove(face)
+    try:
+        op.Build()
+        if not op.IsDone() or op.Shape().IsNull():
+            return None
+        plain = unwrap_compound(op.Shape())
+    except Exception:                                      # noqa: BLE001
+        return None
+    if (shape_kind(plain) != "solid" or not is_valid(plain)
+            or len(faces_of(plain)) >= len(faces_of(shape))):
+        return None
+    there = []
+    for e in edges:
+        inside = sample_curve(e, 5)[1:4]
+        stand_in = next((c for c in edges_of(plain) if all(
+            distance_point_to_shape(c, tuple(p)) <= tol()
+            for p in inside)), None)
+        if stand_in is None:
+            return None
+        if not any(stand_in.IsSame(t) for t in there):
+            there.append(stand_in)
+    return None if _edges_run_on_to(plain, there) else (plain, there)
+
+
+def _same_change(shape, before, after):
+    """`shape` with what `after` lost and gained against `before`, or None
+    where that comes out broken or changes nothing. Nor where an inside
+    corner meets an outside rounding or the other way about: what fills the
+    one would stand up past the other as a fin."""
+    out, changed = shape, False
+    grew = volume(before) > volume(shape)
+    for op, a, b in ((boolean_difference, before, after),
+                     (boolean_union, after, before)):
+        try:
+            part = boolean_difference(a, b)
+        except GeometryError:
+            continue
+        if abs(volume(part)) <= tol() ** 3:
+            continue
+        if grew != (op is boolean_difference):
+            return None
+        try:
+            out, changed = op(out, part), True
+        except GeometryError:
+            return None
+    out = unwrap_compound(out)
+    if changed:
+        out = _seams_merged(out, edges_of(shape))
+    if not changed or shape_kind(out) != "solid" or not is_valid(out):
+        return None
+    return None if abs(volume(out) - volume(shape)) <= tol() ** 3 else out
+
+
+def _seams_merged(shape, keep: list):
+    """`shape` with the faces a boolean left in pieces whole again, the
+    edges in `keep` staying."""
+    from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
+    op = ShapeUpgrade_UnifySameDomain(shape, True, True, False)
+    for edge in keep:
+        op.KeepShape(edge)
+    try:
+        op.Build()
+        out = unwrap_compound(op.Shape())
+    except Exception:                                      # noqa: BLE001
+        return shape
+    return out if is_valid(out) else shape
 
 
 def _repaired_input(shape):
@@ -2798,7 +3015,10 @@ def largest_fillet_radius(shape, radius, edges: list | None = None,
 
     def builds(r):
         try:
-            fillet_edges(shape, r, edges=edges, chamfer=chamfer)
+            if edges is None:
+                fillet_edges(shape, r, chamfer=chamfer)
+            else:
+                fillet_picked_edges(shape, r, edges, chamfer=chamfer)
             return True
         except GeometryError:
             return False
@@ -9132,7 +9352,7 @@ def chamfer_corners(curve, distance: float) -> TopoDS_Shape:
 
     if distance <= 0:
         raise GeometryError("Chamfer distance must be positive")
-    edges = edges_of(curve)
+    edges = _pieces_in_order(curve)
     line_t = GeomAbs_CurveType.GeomAbs_Line
     arc_t = GeomAbs_CurveType.GeomAbs_Circle
     for k, e in enumerate(edges):
@@ -9145,29 +9365,40 @@ def chamfer_corners(curve, distance: float) -> TopoDS_Shape:
     n = len(edges)
     ends = [curve_endpoints(e) for e in edges]
     corner_at = {}             # joint k -> (ta, bevel, tb)
+    met = set()                # (piece, at its start) ends already joined
+    met_out = set()            # the ones a piece leaves by, to the next
 
     for k in range(n if closed else n - 1):
         j2 = (k + 1) % n
         a_start, a_end = ends[k]
         b_start, b_end = ends[j2]
         best = None
-        for a_at_start in (True, False):
+        # end to start is tried first and kept on a tie: two pieces closing
+        # on each other meet at both ends
+        for a_at_start in (False, True):
+            if (k, a_at_start) in met:
+                continue
             p = a_start if a_at_start else a_end
             for b_at_start in (True, False):
+                if (j2, b_at_start) in met:
+                    continue
                 q = b_start if b_at_start else b_end
                 d2 = sum((x - y) ** 2 for x, y in zip(p, q))
-                if best is None or d2 < best[0]:
+                if best is None or d2 < best[0] - tol() ** 2:
                     best = (d2, p, a_at_start, b_at_start)
-        d2, _near, a_at_start, b_at_start = best
+        d2, near, a_at_start, b_at_start = best
         if d2 > tol() ** 2:
             continue
+        met |= {(k, a_at_start), (j2, b_at_start)}
+        met_out.add((k, a_at_start))
         din = _piece_end_tangent(edges[k], at_start=a_at_start)
         dout = _piece_end_tangent(edges[j2], at_start=b_at_start)
         dot = float(np.dot(din, dout))
         if dot < -1 + 1e-9 or dot > 1 - 1e-9:
             continue
         try:
-            corner_at[k] = chamfer_curves(edges[k], edges[j2], distance)
+            corner_at[k] = chamfer_curves(edges[k], edges[j2], distance,
+                                          near_a=near, near_b=near)
         except GeometryError as exc:
             raise GeometryError(
                 f"Chamfer distance {distance:g} is too large at the joint "
@@ -9193,23 +9424,9 @@ def chamfer_corners(curve, distance: float) -> TopoDS_Shape:
                 f"Chamfer distance {distance:g} is too large: the "
                 f"chamfers overlap on piece {j + 1} of the polyline")
         else:
-            p_from = _shared_end(exit_[1], exit_[2])
-            p_to = _shared_end(entry[1], entry[0])
-            if p_from is None or p_to is None:
-                raise GeometryError(
-                    f"Chamfer distance {distance:g} failed on piece {j + 1}")
-            if occ.edge_adaptor(edges[j]).GetType() == line_t:
-                run = np.array(p_to, float) - np.array(p_from, float)
-                old = np.array(ends[j][1], float) - np.array(ends[j][0], float)
-                if float(np.dot(run, old)) <= 0 or np.linalg.norm(run) <= tight():
-                    raise GeometryError(
-                        f"Chamfer distance {distance:g} is too large: the "
-                        f"chamfers overlap on piece {j + 1} of the polyline")
-                out.append(make_line(p_from, p_to))
-            else:
-                out.append(_trimmed_arc_piece(
-                    edges[j], p_from, p_to, j, distance,
-                    label="Chamfer distance", what="chamfers"))
+            out.append(_piece_between_corners(
+                edges[j], exit_, entry, (j, True) in met_out, j, distance,
+                "Chamfer distance", "chamfers"))
         if entry is not None:
             out.append(entry[1])
     return join_curves(out)

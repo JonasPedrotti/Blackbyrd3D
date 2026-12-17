@@ -175,12 +175,12 @@ Commands that need a file open a filtered chooser by default. Append
 | Command | Does |
 |---|---|
 | `boundingbox` (`bb`) | Create the world-aligned bounding box of the selection. |
-| `chamfer` | Bevel the corner between two curves, or inside a polyline, with a straight cut-off, or bevel the edges of a solid clicked one by one. |
+| `chamfer` | Bevel the corner between two curves, or inside a polyline, with a straight cut-off, or bevel the edges of a solid clicked one by one. All bevels every edge of a solid or every corner of a polyline at once. |
 | `chamfercorners` | Bevel every sharp corner of a polyline at once with one distance. |
 | `delete` (`del`, `erase`) | Delete the selected objects, or held control points, faces or curve segments; on a sheet, the picked sheet items. |
 | `dir` | Show which way curves run and which way surfaces face. |
 | `explode` (`x`) | Break objects into their parts: polysurfaces into surfaces, polycurves into segments. |
-| `fillet` | Round the corner between two curves, or fillet a solid's edges. |
+| `fillet` | Round the corner between two curves, or fillet a solid's edges. All rounds every edge of a solid or every corner of a polyline at once. |
 | `filletcorners` | Round every corner of a polyline at once, straight and arc pieces alike. |
 | `flip` | Turn curves round and surfaces inside out, as Rhino's Flip does. |
 | `hide` | Hide the selected objects. |
@@ -312,11 +312,11 @@ Commands that need a file open a filtered chooser by default. Append
 |---|---|
 | `booleansplit` (`bsplit`) | Split solids with cutters, keeping every piece. |
 | `cap` | Close the planar holes of open surfaces to make solids. |
-| `chamferedge` (`che`) | Chamfer edges: click the edges to bevel, Enter, then the distance. Edges Ctrl+Shift-picked beforehand are taken as they are, and a solid picked whole has every edge bevelled. |
+| `chamferedge` (`che`) | Chamfer edges: click the edges to bevel, Enter, then the distance. All picks every edge of the solid clicked on. Edges Ctrl+Shift-picked beforehand are taken as they are, and a solid picked whole has every edge bevelled. |
 | `contour` | Section curves through objects at even spacing along Z, X, Y or the CPlane normal. |
 | `copyhole` | Copy holes, bosses or pockets of a solid: click an edge of each, Enter, then the point to copy from and as many points to copy to as wanted, on the same solid or others, Enter when done. |
 | `draftangle` (`adddraft`) | Give a whole solid a draft angle in one go, as ArtCAM's Add Draft does: every side standing steeper than the angle to the CPlane's Z leans to exactly that angle, holes widen the same way, so the part comes out of a mould. DraftAngle is set while selecting, a number typed there sets it, and Enter drafts at once. Neutral sets where each side keeps its size: Bottom keeps its foot, so a boss keeps the outline it stands on, Top keeps its top edge and widens the foot. With solids selected beforehand the angle is asked instead. Faces the kernel cannot lean, such as a sphere's, stay as they were. |
-| `filletedge` (`fe`) | Fillet edges: click the edges to round, Enter, then the radius. Edges Ctrl+Shift-picked beforehand are taken as they are, and a solid picked whole has every edge rounded. |
+| `filletedge` (`fe`) | Fillet edges: click the edges to round, Enter, then the radius. All picks every edge of the solid clicked on. Edges Ctrl+Shift-picked beforehand are taken as they are, and a solid picked whole has every edge rounded. |
 | `intersect` (`int`) | Curves where two surfaces or solids meet. |
 | `mergeallcoplanarfaces` (`mergeallfaces`) | Fuse coplanar neighbouring faces of each selected polysurface. |
 | `movehole` | Move holes, bosses or pockets of a solid: click an edge of each, Enter, then the point to move from and the point to move to, on the same solid or another. The place they leave is closed. |

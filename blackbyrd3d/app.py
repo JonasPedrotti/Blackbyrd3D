@@ -2243,6 +2243,21 @@ class MainWindow(QMainWindow):
                                        kinds=("solid", "surface"))
         return None
 
+    def _object_hint(self, pane, px):
+        """The object a click at a pixel takes whole, to light it up: a
+        curve by its side under the cursor where the prompt asks for a
+        point on it. None where the click takes nothing."""
+        req = self.processor.request
+        hits = pane.pick_objects(*px)
+        obj = self.scene.get(hits[0]) if hits else None
+        if obj is None or (self._wants_edge(req) and obj.kind != "curve"):
+            return None
+        if req.want_point and obj.kind == "curve":
+            side = pane.pick_subobject(*px, only="edge", kinds=("curve",))
+            if side is not None and side[0] == obj.id:
+                return obj.id, "side", side[2]
+        return obj.id, "object", 0
+
     def _part_finder_for(self, pane):
         """What lights up under the cursor in `pane`: only what the click
         would be accepted on. None when no face or edge is asked for."""
@@ -2250,12 +2265,16 @@ class MainWindow(QMainWindow):
         hand = getattr(req, "hand", None)
         if hand is not None:
             return lambda x, y: hand.hover(pane, x, y)
-        if not (self._wants_edge(req) or (isinstance(req, SelectReq) and (
-                req.want_face or req.want_part))):
+        light = isinstance(req, SelectReq) and req.light
+        if not (light or self._wants_edge(req) or (
+                isinstance(req, SelectReq) and (
+                    req.want_face or req.want_part))):
             return None
 
         def find(x, y):
             hit = self._part_under(pane, (x, y))
+            if hit is None and light:
+                hit = self._object_hint(pane, (x, y))
             if hit is None:
                 return None
             at = self._clicked_on_edge(pane, hit, (x, y))

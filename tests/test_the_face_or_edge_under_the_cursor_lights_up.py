@@ -266,3 +266,64 @@ def test_a_hidden_edge_running_up_close_does_not_beat_the_hole(window,
         part = _hover(pane, rim)
         assert part is not None and part[:2] == (plate.id, "edge")
         assert np.allclose(pane._part_dot, (10, 10, 6), atol=1e-5)
+
+
+def _rect(w, at=(20, 0, 0)):
+    x, y, z = at
+    obj = w.scene.add(g.make_rectangle((x, y, z), (x + 10.0, y + 10.0, z)))
+    w.viewport.zoom_extents()
+    return obj
+
+
+def _click(pane, point):
+    x, y = _px(pane, point)
+    QTest.mouseClick(pane, Qt.MouseButton.LeftButton,
+                     Qt.KeyboardModifier.NoModifier,
+                     QPoint(round(x), round(y)))
+
+
+@pytest.mark.parametrize("command", ["fillet", "chamfer"])
+def test_fillet_and_chamfer_light_the_side_of_a_curve(window, command):
+    box, rect, pane = _box(window), _rect(window), window.viewport
+    window.processor.run(command)
+    assert _hover(pane, (5, 0, 10))[:2] == (box.id, "edge")
+    assert _hover(pane, (5, 5, 10)) is None, "A click there wants an edge"
+    first = _hover(pane, (28, 0, 0))
+    assert first[:2] == (rect.id, "side")
+    _click(pane, (28, 0, 0))
+    assert "second curve" in window.processor.request.prompt
+    second = _hover(pane, (30, 2, 0))
+    assert second[:2] == (rect.id, "side") and second != first
+    assert _hover(pane, (5, 0, 10)) is None, "Only a curve is taken now"
+    _tris, lines = vp_mod.part_outline(rect.mesh, *second[1:])
+    assert np.linalg.norm(lines[:, 1] - lines[:, 0],
+                          axis=1).sum() == pytest.approx(10)
+
+
+@pytest.mark.parametrize("command", ["fillet", "chamfer"])
+def test_all_lights_the_whole_object(window, command):
+    box, rect, pane = _box(window), _rect(window), window.viewport
+    window.processor.run(command)
+    window.processor.provide_text("All")
+    assert _hover(pane, (5, 5, 10)) == (box.id, "object", 0)
+    assert _hover(pane, (28, 0, 0)) == (rect.id, "object", 0)
+    tris, lines = vp_mod.part_outline(box.mesh, "object", 0)
+    assert len(tris) == 36 and len(lines) == 12
+    _click(pane, (5, 5, 10))
+    _click(pane, (28, 0, 0))
+    window.processor.provide_text("")
+    window.processor.provide_text("1")
+    assert not window.processor.busy
+    assert pane._part_hover is None
+    assert len(g.faces_of(window.scene.get(box.id).shape)) == 26
+
+
+def test_two_curves_in_one_place_still_open_the_list(window, monkeypatch):
+    _rect(window), _rect(window)
+    pane, asked = window.viewport, []
+    monkeypatch.setattr(pane, "_offer_the_stack",
+                        lambda ids=None, *_a: asked.append(ids) or True)
+    window.processor.run("fillet")
+    assert _hover(pane, (28, 0, 0)) is not None
+    _click(pane, (28, 0, 0))
+    assert len(asked) == 1 and len(asked[0]) == 2
