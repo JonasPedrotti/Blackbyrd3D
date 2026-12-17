@@ -20,6 +20,8 @@
   edge, such as Mate, PushPull or FilletEdge, the one under the cursor
   lights up in every view, and the click takes exactly that one. Zoomed in
   on a tall part in Top or Front, it is no longer the face on the far side.
+  Holding Ctrl+Shift does the same: the face, edge or corner a click would
+  pick lights up first.
 - **Mate works on geometry from Rhino.** Flat and round faces that came in
   as NURBS are taken, only faces Mate can use light up, and a click on
   another one asks again instead of ending the command.

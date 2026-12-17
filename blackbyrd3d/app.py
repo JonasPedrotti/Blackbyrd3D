@@ -335,7 +335,7 @@ class MainWindow(QMainWindow):
         self.ctx.add_echo_listener(self.command_line.echo)
         self.processor.add_listener(self._sync_command_state)
         QApplication.instance().installEventFilter(
-            CtrlTap(self._tap_guide, self))
+            CtrlTap(self._tap_guide, self, self._hold_part_chord))
         self.processor.add_listener(self._resume_dropped_imports)
         self.processor.add_listener(self._after_hatch_patterns)
 
@@ -1789,6 +1789,10 @@ class MainWindow(QMainWindow):
         if typed.strip():
             self._live_preview(typed)
         vp.update()
+
+    def _hold_part_chord(self, held: bool):
+        for vp in self.all_viewports():
+            vp.hold_part_chord(held)
 
     def _tap_guide(self):
         """A tap of Ctrl drops a guide in the pane the cursor is over.

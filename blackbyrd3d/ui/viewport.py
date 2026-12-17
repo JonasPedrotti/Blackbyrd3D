@@ -2069,6 +2069,7 @@ class Viewport(QOpenGLWidget):
         # pixel would take, as ((object id, kind, index), the point of it
         # that counts or None), or None.
         self._part_finder = None
+        self._part_chord = False            # Ctrl and Shift are held
         self._hand = None                   # drags parts on their joints
         self._hand_down = False
         self._hand_text = None              # (text, x, y) beside the cursor
@@ -8177,6 +8178,40 @@ class Viewport(QOpenGLWidget):
         self._set_part_hover(None)
         self._aim_soon()
 
+    def hold_part_chord(self, held: bool):
+        """While Ctrl and Shift are held, light the face, edge or point
+        a click would take."""
+        if held != self._part_chord:
+            self._part_chord = held
+            self._set_part_hover(None)
+            self._aim_soon()
+
+    def _live_finder(self):
+        """What names the part to light. Ctrl+Shift goes before a prompt's
+        own, as its click does."""
+        if (self._part_chord and not self.point_mode and self._hand is None
+                and (self.space == "model"
+                     or self.layout_view._entered() is not None)):
+            return self._chord_part
+        return self._part_finder
+
+    def _chord_part(self, x, y):
+        """What a Ctrl+Shift click takes, None where a press goes to a
+        control point or the gumball."""
+        gb = self._live_gumball()
+        if (self._box_active or gb.drag is not None
+                or getattr(gb, "relocating", False)
+                or self._cv_hit(x, y) is not None
+                or gb.hit_test(x, y) is not None):
+            return None
+        hit = self.pick_subobject(x, y)
+        if hit is None:
+            return None
+        if hit[1] != "vertex":
+            return hit, None
+        points = self.held_points(self.scene.get(hit[0]))
+        return hit, tuple(float(c) for c in points[hit[2]])
+
     def set_hand(self, hand):
         """Left drags go to `hand` from now on, None for as usual."""
         if hand is not self._hand:
@@ -8202,15 +8237,16 @@ class Viewport(QOpenGLWidget):
     def _aim_soon(self):
         """Look again at what is under the cursor, once for any number of
         moves, and less often where looking is slow."""
-        if (self._part_finder is not None and self._hover_px is not None
+        if (self._live_finder() is not None and self._hover_px is not None
                 and not self._part_timer.isActive()):
             self._part_timer.start(int(min(100.0, 2.0 * self._part_ms)))
 
     def _aim_at_part(self):
-        if self._part_finder is None or self._hover_px is None:
+        finder = self._live_finder()
+        if finder is None or self._hover_px is None:
             return
         start = time.perf_counter()
-        found = self._part_finder(self._hover_px.x(), self._hover_px.y())
+        found = finder(self._hover_px.x(), self._hover_px.y())
         self._part_ms = (time.perf_counter() - start) * 1000.0
         self._set_part_hover(*(found or (None,)))
 
@@ -8967,7 +9003,7 @@ class Viewport(QOpenGLWidget):
 
     def leaveEvent(self, ev):
         self._hover_px = self._hover_world = None
-        if self._part_finder is not None:
+        if self._part_hover is not None:
             self._set_part_hover(None)
         if getattr(self, "_cursor_shape", None) == "drawn":
             self.update()
@@ -8977,6 +9013,9 @@ class Viewport(QOpenGLWidget):
         self._input_at = time.monotonic()
         self._hover_px = ev.position()
         if not ev.buttons():
+            both = (Qt.KeyboardModifier.ControlModifier
+                    | Qt.KeyboardModifier.ShiftModifier)
+            self.hold_part_chord(ev.modifiers() & both == both)
             self._aim_soon()
         if getattr(self, "_cursor_shape", None) == "drawn":
             self.update()

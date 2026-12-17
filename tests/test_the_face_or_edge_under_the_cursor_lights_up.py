@@ -111,6 +111,53 @@ def test_a_click_takes_the_lit_face_with_another_part_under_it(window):
     assert low.id != high.id
 
 
+BOTH = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
+
+
+def _hold_both(w):
+    """Ctrl and Shift go down, the keyboard being the command line's."""
+    QTest.keyPress(w.command_line.input, Qt.Key.Key_Control)
+    QTest.keyPress(w.command_line.input, Qt.Key.Key_Shift,
+                   Qt.KeyboardModifier.ControlModifier)
+
+
+def _let_go(w):
+    QTest.keyRelease(w.command_line.input, Qt.Key.Key_Shift, BOTH)
+    QTest.keyRelease(w.command_line.input, Qt.Key.Key_Control)
+
+
+def test_ctrl_shift_lights_what_its_click_would_take(window):
+    box, pane = _box(window), window.viewport
+    for point, kind in (((5, 5, 10), "face"), ((5, 0, 10), "edge"),
+                        ((0, 0, 10), "vertex")):
+        pane._hover_px = QPointF(*_px(pane, point))
+        _hold_both(window)
+        assert pane._part_timer.isActive(), "The keys alone are enough"
+        pane._aim_at_part()
+        lit = pane._part_hover
+        assert lit is not None and lit[:2] == (box.id, kind)
+        assert lit == pane.pick_subobject(*_px(pane, point))
+        if kind == "vertex":
+            assert pane._part_dot == pytest.approx(point, abs=1e-6)
+        _let_go(window)
+        assert pane._part_hover is None, "Dark again without the keys"
+    assert not window.selection.subobjects
+
+
+def test_ctrl_shift_lights_nothing_where_the_click_means_something_else(
+        window):
+    box, pane = _box(window), window.viewport
+    pane.hold_part_chord(True)
+    assert _hover(pane, (5, 5, 10)) is not None
+    assert _hover(pane, (500, 500, 0)) is None
+    window.processor.run("line")
+    assert pane._live_finder() is None, "A click is a point of the line"
+    window.processor.cancel()
+    window.selection.set([box.id])
+    pane.gumball.hit_test = lambda x, y: ("center", 0)
+    assert _hover(pane, (5, 5, 10)) is None, "The gumball takes the press"
+
+
 def test_a_tall_part_seen_from_inside_its_height_gives_its_near_face(window):
     """Zoomed in, the parallel eye plane sinks into the part, and the ray
     started behind the face on show."""
