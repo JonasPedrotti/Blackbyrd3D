@@ -53,7 +53,7 @@ def test_each_tip_points_at_something(open_window):
 def test_tips_go_from_the_basics_outwards(open_window):
     texts = [text for text, _where in byrdie_tips.TIPS]
     order = ["F1 to F4", "show or hide tools", "variant", "view title",
-             "F5 to F9", "Up here", "blocks and groups", "units", "Shortcuts", "Aliases",
+             "F5 to F9", "Ctrl+Shift+click", "Up here", "blocks and groups", "units", "Shortcuts", "Aliases",
              "Good luck"]
     at = [next(i for i, t in enumerate(texts) if key in t) for key in order]
     assert at == list(range(len(order)))
@@ -90,11 +90,35 @@ def test_display_modes_tip_brings_a_cube_and_takes_it_away(open_window):
     assert len(window.scene.layers.all()) == layers + 1
     card.btn_next.click()
     _settle()
+    assert window.scene.all() == [cube, plane], "Kept to pick parts of"
+    card.btn_next.click()
+    _settle()
     assert not window.scene.all()
     assert len(window.scene.layers.all()) == layers
     card.show_tip(_tip("F5 to F9"))
     card.dismiss()
     assert not window.scene.all()
+
+
+def test_undo_does_not_bring_the_tried_cube_back(open_window):
+    from blackbyrd3d.core import geometry
+    window = open_window()
+    layers = len(window.scene.layers.all())
+    card = byrdie_tips.show_tips(window, _tip("Ctrl+Shift+click"))
+    _settle()
+    assert [k for k, _ in card.keys_picture.keys] == ["Ctrl", "Shift", "Click"]
+    cube = window.scene.all()[0]
+    window.selection.toggle_subobject(cube.id, "face", 0)
+    window.history.checkpoint("push")
+    window.scene.replace_shape(cube.id,
+                               geometry.make_box((-5, -5, 0), 10, 10, 20))
+    card.btn_next.click()
+    _settle()
+    assert not window.selection.subobjects
+    window.history.undo()
+    _settle()
+    assert not window.scene.all()
+    assert len(window.scene.layers.all()) == layers
 
 
 def test_no_cube_when_the_drawing_has_something(open_window):

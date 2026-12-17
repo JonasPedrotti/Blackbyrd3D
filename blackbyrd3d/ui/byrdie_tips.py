@@ -173,6 +173,10 @@ TIPS = [
     ("<b>F5 to F9</b> switch how the model is shown.",
      _keys(("F5", "Wireframe"), ("F6", "Ghosted"), ("F7", "Shaded"),
            ("F8", "Plaster"), ("F9", "Plaster Color"), cube=True)),
+    ("<b>Ctrl+Shift+click</b> picks a single face, edge or corner. "
+     "<b>Try it</b> on a solid.",
+     _keys(("Ctrl", "Hold"), ("Shift", "Hold"), ("Click", "Face or edge"),
+           cube=True)),
     ("<b>Up here</b>: view, zoom, hide and lock. "
      "<b>Right-click</b> for show and unlock.", _view_strip),
     ("<b>Structure</b> shows your blocks and groups as a tree. "
@@ -480,12 +484,32 @@ class TipCard(QFrame):
         ids, layer_id = self._cube
         self._cube = None
         scene = self.window_.scene
+        self.window_.selection.set_subobjects(
+            e for e in self.window_.selection.subobjects if e[0] not in ids)
+        self._forget_cube(ids, layer_id)
         scene.remove_many(ids)
         if any(la.id == layer_id for la in scene.layers.all()):
             if scene.layers.current_id == layer_id:
                 scene.layers.current_id = scene.layers.all()[0].id
             scene.remove_layer(layer_id)
             scene.notify("layers")
+
+    def _forget_cube(self, ids, layer_id):
+        """Take the cube out of the undo steps made by trying things on it,
+        or undo would bring it back."""
+        for snap in self.window_.history.snapshots():
+            if "objects" not in snap:
+                continue
+            for obj_id in ids:
+                snap["objects"].pop(obj_id, None)
+            snap["order"] = [i for i in snap["order"] if i not in ids]
+            layers = snap["layers"]
+            if layer_id in layers["layers"]:
+                del layers["layers"][layer_id]
+                layers["order"] = [i for i in layers["order"]
+                                   if i != layer_id]
+                if layers["current"] == layer_id:
+                    layers["current"] = layers["order"][0]
 
     def no_more(self):
         cfg = getattr(self.window_, "cfg", None)
