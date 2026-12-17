@@ -56,6 +56,15 @@ def _prefer_xwayland() -> None:
         os.environ["QT_QPA_PLATFORM"] = "xcb;wayland"
 
 
+def _qt_argv() -> list[str]:
+    """The arguments Qt gets. Under X11 and XWayland it names the window
+    class after the first one, which `python -m` makes `__main__.py`; the
+    desktop finds our icon and name by StartupWMClass=blackbyrd3d."""
+    if sys.platform.startswith("linux"):
+        return ["blackbyrd3d", *sys.argv[1:]]
+    return sys.argv
+
+
 def running_scale() -> float:
     """The interface scale this process runs at: whatever was in
     QT_SCALE_FACTOR when Qt read it. Not the saved setting, which may be
@@ -131,7 +140,7 @@ def main() -> int:
     set_default_gl_format()
 
     from PySide6.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication(sys.argv)
+    app = QApplication.instance() or QApplication(_qt_argv())
 
     # Now that there is a context to ask about, and while PyOpenGL is
     # still unimported: point it at whichever driver binding Qt got. It
