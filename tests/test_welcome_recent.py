@@ -102,7 +102,7 @@ def test_the_units_start_on_the_default(tmp_path):
 
 @pytest.mark.parametrize("index", [0, -1])
 def test_a_card_opens_its_document(tmp_path, index):
-    dlg, win, _paths = _screen(tmp_path, ["stool.byrd"])
+    dlg, win, _paths = _screen(tmp_path, ["arm.byrd"])
     card = dlg.cards[index]
     dlg._open_path(card.path)
     assert win.opened == card.path

@@ -35,6 +35,8 @@
   nothing back.
   Files with joints need this version. A right-click on the toolbar shows
   Mate, Hinge, Slider and Pose there, as Assembly.
+- **New example: an excavator arm.** It opens from the welcome screen in
+  place of the stool, with joints to move and a workshop sheet.
 - **Zoom Extents finds models at survey coordinates.** It took them for a
   single point and zoomed into nothing.
 

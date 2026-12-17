@@ -33,6 +33,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 EXAMPLES_DIR = os.path.join(ROOT, "blackbyrd3d", "examples")
 SHOTS_DIR = os.path.join(ROOT, "assets", "examples")
+ICONS_DIR = os.path.join(ROOT, "assets", "icons")
 
 
 def _layer(scene, name, color):
@@ -223,94 +224,57 @@ def build_flange(scene, geo):
     text("General tolerances ISO 2768-m", 4, -half, ty + 22)
 
 
-def _stool(scene, geo, wood, fabric, origin, turn, n):
-    """One stool: a cushion on a plywood board, two rails crossing in a
-    halving joint under it, and four splayed, tapered legs at their ends."""
-    parts = []
-    seat_h, board_t, cushion_t = 450.0, 18.0, 62.0
-    r_seat = 170.0
-    rail_h, rail_w, reach = 44.0, 28.0, 118.0
-    z_board = seat_h - cushion_t - board_t
-    z_rail = z_board - rail_h
-    cushion = geo.make_cylinder((0, 0, z_board + board_t), r_seat, cushion_t)
-    try:
-        cushion = geo.fillet_edges(cushion, 12)
-    except Exception:                                   # noqa: BLE001
-        pass
-    parts.append(("Cushion", cushion, fabric))
-    parts.append(("Board", geo.make_cylinder((0, 0, z_board), r_seat - 6,
-                                             board_t), wood))
-    half = rail_w / 2
-    rail_x = geo.make_box((-reach, -half, z_rail), 2 * reach, rail_w, rail_h)
-    rail_y = geo.make_box((-half, -reach, z_rail), rail_w, 2 * reach, rail_h)
-    # the halving: each rail gives up half its depth where they cross
-    rail_x = geo.boolean_difference(rail_x, geo.make_box(
-        (-half, -half - 1, z_rail - 1), rail_w, rail_w + 2, rail_h / 2 + 1))
-    rail_y = geo.boolean_difference(rail_y, geo.make_box(
-        (-half - 1, -half, z_rail + rail_h / 2), rail_w + 2, rail_w,
-        rail_h / 2 + 1))
-    parts.append(("Rail A", rail_x, wood))
-    parts.append(("Rail B", rail_y, wood))
-    splay = 80.0
-    for i in range(4):
-        a = math.pi / 2 * i
-        c, s = math.cos(a), math.sin(a)
-
-        def ring(r, zz, along, across):
-            pts = [(r + dx, dy) for dx, dy in (
-                (-along, -across), (along, -across), (along, across),
-                (-along, across))]
-            return geo.make_polyline(
-                [(x * c - y * s, x * s + y * c, zz) for x, y in pts],
-                closed=True)
-        top = ring(reach + 24, z_board, 24, half + 6)
-        foot = ring(reach + 24 + splay, 0.0, 16, 15)
-        parts.append((f"Leg {i + 1}", geo.loft([foot, top], solid=True),
-                      wood))
-    ids = []
-    for name, shape, layer in parts:
-        shape = geo.rotate(shape, (0, 0, 0), (0, 0, 1), turn)
-        shape = geo.translate(shape, origin)
-        ids.append(scene.add(shape, name=f"{name} {n}", layer_id=layer).id)
-    return ids
-
-
-def build_stool(scene, geo):
-    """Two oak stools with upholstered seats, and a workshop drawing of one
-    on an A3 sheet."""
-    from blackbyrd3d.core.layout import DetailView, Layout
+def build_arm(scene, geo):
+    """An excavator arm on its console, moved by hydraulic cylinders through
+    joints, and its drawing with dimensions on an A3 sheet."""
+    import arm
+    from blackbyrd3d.core import joints
+    from blackbyrd3d.core.layout import (DetailView, Layout, LinearDim,
+                                         TextNote)
     scene.units = "mm"
-    wood = _layer(scene, "Oak", (0.78, 0.56, 0.34))
-    fabric = _layer(scene, "Fabric", (0.80, 0.77, 0.73))
-    first = _stool(scene, geo, wood, fabric, (0, 0, 0), 20.0, 1)
-    second = _stool(scene, geo, wood, fabric, (430, -300, 0), 5.0, 2)
+    at = arm.build(scene, geo, {name: _layer(scene, name, color)
+                                for name, color in (
+        ("Structure", (0.80, 0.81, 0.82)), ("Console", (0.30, 0.32, 0.35)),
+        ("Bucket", (0.42, 0.44, 0.47)), ("Teeth", (0.62, 0.64, 0.67)),
+        ("Cylinders", (0.17, 0.18, 0.20)), ("Rods", (0.82, 0.84, 0.87)),
+        ("Pins", (0.66, 0.68, 0.71)), ("Logo", (0.04, 0.045, 0.055)))})
 
     lay = Layout(name="Workshop drawing", paper_w=420.0, paper_h=297.0)
-    lo = [math.inf] * 3
-    hi = [-math.inf] * 3
-    for oid in first:
-        b = geo.bbox(scene.get(oid).shape)
-        lo = [min(a, v) for a, v in zip(lo, b[0])]
-        hi = [max(a, v) for a, v in zip(hi, b[1])]
-    target = [(a + b) / 2 for a, b in zip(lo, hi)]
-    views = (
-        (math.radians(-90), 0.0, 20, 45, 180, 225),
-        (math.radians(-90), math.radians(89.9), 210, 150, 190, 120),
-    )
-    for az, el, x, y, w, h in views:
-        lay.details.append(DetailView(
-            x=x, y=y, w=w, h=h, azimuth=az, elevation=el,
-            target=list(target), scale_denom=5.0, display_mode="hidden",
-            hidden_objects=list(second)))
-    both = scene.bbox()
+    front, above = math.radians(-90), math.radians(89.9)
+
+    def view(x, y, w, h, target, scale, title, elevation=0.0):
+        detail = DetailView(
+            x=x, y=y, w=w, h=h, azimuth=front, elevation=elevation,
+            target=list(target), scale_denom=scale, label_title=title,
+            display_mode="technical")
+        lay.details.append(detail)
+        return detail
+    side = view(20, 112, 272, 165, (2420, 0, 1700), 25.0, "Side view")
+    view(20, 20, 272, 84, (2420, 0, 1700), 25.0, "Top view", above)
+    view(300, 152, 100, 125, (4900, 0, 1020), 18.0, "Bucket linkage")
+    lo, hi = scene.bbox()
     lay.details.append(DetailView(
-        x=210, y=45, w=95, h=95, azimuth=math.radians(-60),
-        elevation=math.radians(22),
-        target=[(a + b) / 2 for a, b in zip(*both)], perspective=True,
-        perspective_distance=2300.0, display_mode="shaded",
-        show_border=False))
+        x=300, y=50, w=100, h=94, azimuth=math.radians(-60),
+        elevation=math.radians(20),
+        target=[(a + b) / 2 for a, b in zip(lo, hi)], perspective=True,
+        perspective_distance=8800.0, display_mode="shaded",
+        show_border=False, show_label=False))
+
+    def dim(p, q, offset):
+        lay.dims.append(LinearDim(
+            offset=offset, scale_denom=side.scale_denom, detail_id=side.id,
+            m1=[float(p[0]), 0.0, float(p[1])],
+            m2=[float(q[0]), 0.0, float(q[1])]))
+    dim(at["foot"], at["knee"], -26)
+    dim(at["knee"], at["wrist"], 26)
+    dim((0, 0), at["foot"], 26)
+    strokes = [(j.name, j.high - j.low) for j in scene.joints
+               if j.kind == joints.SLIDER]
+    lay.notes.append(TextNote(
+        x=112, y=128, height=3.0, text="\n".join(
+            f"{name}, stroke {stroke:.0f}" for name, stroke in strokes)))
     lay.title_block = {"template": "standard", "fields": {
-        "project": "Example", "title": "Stool with crossed rails",
+        "project": "Example", "title": "Excavator arm",
         "author": "Blackbyrd3D"}}
     scene.layouts.append(lay)
 
@@ -718,9 +682,10 @@ def build_scan(scene, geo):
 
 
 # azimuth and elevation in degrees, where the standard view will not do
-CAMERAS = {"quarter": (-40.0, 25.27), "scan": (-125.0, 22.0)}
+CAMERAS = {"arm": (-62.0, 18.0), "quarter": (-40.0, 25.27),
+           "scan": (-125.0, 22.0)}
 # how much closer than Zoom Extents
-ZOOM = {"scan": 0.6}
+ZOOM = {"arm": 0.68, "scan": 0.6}
 # an exact frame where Zoom Extents will not do, for a parallel view: the
 # left and right edge in view and the bottom edge; the height follows from
 # the pane's shape
@@ -732,7 +697,7 @@ AIM_Z = {}
 # of one part of a larger model
 FOCUS = {"quarter": ((146.04, 38.19, 13.87), 65.2)}
 # shown without the construction grid
-NO_GRID = {"flange", "stool", "quarter", "scan"}
+NO_GRID = {"flange", "arm", "quarter", "scan"}
 # a second display mode shown right of a slanting cut through the
 # screenshot, which runs from SPLIT_TOP to SPLIT_BOTTOM of the pane's width
 SPLIT = {"quarter": "ghosted"}
@@ -742,7 +707,7 @@ SHOT_SIZE = (1440, 900)
 
 EXAMPLES = (
     ("flange", build_flange, "top", "shaded"),
-    ("stool", build_stool, "perspective", "shaded"),
+    ("arm", build_arm, "perspective", "shaded"),
     ("quarter", build_quarter, "perspective", "plastercolor"),
     ("scan", build_scan, "perspective", "shaded"),
 )
@@ -821,9 +786,89 @@ def _sheet_shot(window, name):
     _wait(500)
 
 
+def _centre(vp, scene, geo):
+    """Aim the camera so that the drawing as seen lies in the middle of the
+    pane: in perspective the middle of its bounds does not."""
+    import numpy as np
+    pts = np.array([p for o in scene.all() if o.kind == "solid"
+                    for e in geo.edges_of(o.shape)
+                    for p in geo.sample_curve(e, 6)])
+    cam = vp.camera
+    az, el = cam.azimuth, cam.elevation
+    right = np.array([-math.sin(az), math.cos(az), 0.0])
+    up = np.array([-math.sin(el) * math.cos(az),
+                   -math.sin(el) * math.sin(az), math.cos(el)])
+    w, h = vp.width(), vp.height()
+    for _ in range(6):
+        seen = np.asarray(cam.project(pts, w, h))[:, :2]
+        x, y = (seen.min(axis=0) + seen.max(axis=0)) / 2
+        size = 2 * cam.distance * math.tan(math.radians(cam.fov) / 2) / h
+        cam.target[:] = (np.asarray(cam.target) + right * (x - w / 2) * size
+                         - up * (y - h / 2) * size)
+    vp.update()
+
+
+def _icon_tiles():
+    """The Assembly tools' icons for the README, each on a dark tile so
+    that it reads on a light page as well."""
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QColor, QPainter, QPixmap
+    from blackbyrd3d.ui.icons import command_icon
+    os.makedirs(ICONS_DIR, exist_ok=True)
+    for name in ("mate", "hinge", "slider", "pose"):
+        tile = QPixmap(128, 128)
+        tile.fill(Qt.GlobalColor.transparent)
+        p = QPainter(tile)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#26272b"))
+        p.drawRoundedRect(QRectF(0, 0, 128, 128), 24, 24)
+        command_icon(name).paint(p, 20, 20, 88, 88)
+        p.end()
+        tile.save(os.path.join(ICONS_DIR, f"{name}.png"))
+
+
+def _joints_shot(window, name):
+    """The whole window with the Joints panel and the Assembly tools, while
+    Pose holds the stick."""
+    from blackbyrd3d.core import geometry as geo
+    from blackbyrd3d.commands.joint import light
+    from blackbyrd3d.core import joints
+    if name != "arm":
+        return
+    _icon_tiles()
+    size = window.size()
+    window.resize(1600, 900)
+    window._set_toolbar_category_shown("assembly", True)
+    window.show_joints()
+    _wait(500)
+    for dock in window._panel_docks:    # room for the joints' names
+        dock.setMinimumWidth(330)
+    _wait(300)
+    window._set_lists_height(405)
+    vp = window.viewport
+    vp.world_axes_visible = True
+    _wait(800)
+    vp.zoom_extents()
+    _wait(800)
+    vp.camera.distance *= 0.88
+    _centre(vp, window.scene, geo)
+    window.run_command("pose")
+    light(window.ctx, joints.find(window.scene, "Stick").id)
+    _wait(800)
+    window.grab().save(os.path.join(SHOTS_DIR, f"{name}-joints.png"))
+    window.processor.cancel()
+    window._set_toolbar_category_shown("assembly", False)
+    for dock in window._panel_docks:
+        dock.setMinimumWidth(0)
+    window.resize(size)
+    _wait(500)
+
+
 def main():
     app = QApplication(sys.argv)
     import blackbyrd3d.commands  # noqa: F401
+    from OCP.BRepTools import BRepTools
     from blackbyrd3d import fileio
     from blackbyrd3d.app import MainWindow
     from blackbyrd3d.core import geometry as geo
@@ -868,6 +913,7 @@ def main():
             _split_shot(window, name, _shot(window)).save(
                 os.path.join(SHOTS_DIR, f"{name}.png"))
             _sheet_shot(window, name)
+            _joints_shot(window, name)
             print(f"{name}: screenshot of {path}")
             continue
         window.start_new("mm")
@@ -895,6 +941,8 @@ def main():
             land()
         if name in ZOOM:
             vp.camera.distance *= ZOOM[name]
+        if name == "arm":
+            _centre(vp, window.scene, geo)
         if name in AIM_Z:
             vp.camera.target[2] = AIM_Z[name]
         if name in FOCUS:
@@ -910,6 +958,9 @@ def main():
                 math.radians(vp.camera.fov) / 2)
         vp.update()
         _wait(500)
+        for obj in window.scene.all():      # not their triangles as well
+            if obj.kind in ("solid", "surface"):
+                BRepTools.Clean_s(obj.shape)
         thumb = vp.grabFramebuffer().scaled(
             512, 512, Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation)
@@ -921,6 +972,7 @@ def main():
         _split_shot(window, name, _shot(window)).save(
                 os.path.join(SHOTS_DIR, f"{name}.png"))
         _sheet_shot(window, name)
+        _joints_shot(window, name)
         print(f"{name}: {len(window.scene.all())} objects -> {path}")
     window.close()
 

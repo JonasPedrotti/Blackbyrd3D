@@ -17,7 +17,7 @@ EXAMPLES = (
      "Clipping plane, plaster colour, sheet"),
     ("flange.byrd", "Flanged hub",
      "2D drafting, section, dimensions, linetypes"),
-    ("stool.byrd", "Stool", "Workshop sheet, live views"),
+    ("arm.byrd", "Excavator arm", "Joints, workshop sheet, live views"),
     ("scan.byrd", "Soglio scan",
      "Georeferenced point cloud, far from the origin"),
 )
