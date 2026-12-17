@@ -9,7 +9,7 @@ to install.
 |---|---|
 | **Linux** | [`Blackbyrd3D-x86_64.AppImage`](https://github.com/JonasPedrotti/Blackbyrd3D/releases/latest/download/Blackbyrd3D-x86_64.AppImage) — `chmod +x` and run |
 | **Linux ARM** (64-bit, glibc 2.39 or newer, such as Ubuntu 24.04 or Fedora 40) | [`Blackbyrd3D-aarch64.AppImage`](https://github.com/JonasPedrotti/Blackbyrd3D/releases/latest/download/Blackbyrd3D-aarch64.AppImage) - `chmod +x` and run. E57 import is not available there yet. |
-| **Windows** | [`Blackbyrd3D-Setup-x86_64.exe`](https://github.com/JonasPedrotti/Blackbyrd3D/releases/latest/download/Blackbyrd3D-Setup-x86_64.exe) — installer ([Privacy](../privacy.md)) |
+| **Windows** | [`Blackbyrd3D-Setup-x86_64.exe`](https://github.com/JonasPedrotti/Blackbyrd3D/releases/latest/download/Blackbyrd3D-Setup-x86_64.exe) - installer ([Privacy](../privacy.md)). Unsigned for now: choose **More info**, then **Run anyway** |
 | **macOS** (Apple Silicon, macOS 14 or newer) | [`Blackbyrd3D-arm64.dmg`](https://github.com/JonasPedrotti/Blackbyrd3D/releases/latest/download/Blackbyrd3D-arm64.dmg) - drag to Applications, then on first launch **System Settings > Privacy & Security > Open Anyway** |
 
 On Linux, give the AppImage a home of its own before the first start,
@@ -23,7 +23,14 @@ chmod +x ~/Applications/Blackbyrd3D-x86_64.AppImage
 ```
 
 The first start adds Blackbyrd3D to the app menu. *Help > Remove
-Blackbyrd3D from the App Menu* takes it out again.
+Blackbyrd3D from the App Menu* takes it out again. On ARM, use
+`Blackbyrd3D-aarch64.AppImage` in the commands above.
+
+On a Wayland desktop it runs through XWayland, so panels can be torn off and
+docked again. Set `BYRD3D_WAYLAND=1` to run it on Wayland directly. Known
+issues, seen on COSMIC: once Wyrm has been docked and torn off again, its
+floating window can no longer be dragged by its title bar, and dialogs open
+where the desktop places them rather than centred on the window.
 
 The GUI needs a GPU with OpenGL 3.3 drivers (any normal desktop). Headless
 use (`byrd3d-batch`, the MCP server, file conversion) works anywhere.
