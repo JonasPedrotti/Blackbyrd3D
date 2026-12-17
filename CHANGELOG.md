@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **The Linux dock shows Blackbyrd3D.** On Wayland desktops such as COSMIC
+  the AppImage appeared as "py" with a gear icon.
+
 ## 0.20.0
 
 - **Examples in the Help menu.** Help > Examples opens the example models and
