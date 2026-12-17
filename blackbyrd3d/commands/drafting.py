@@ -134,7 +134,7 @@ def cmd_layout(ctx):
 
 @command("savelayout", mutates=False)
 def cmd_savelayout(ctx):
-    """Save the open layout to a file of its own (.byrdlayout), with its
+    """Save the open layout to a file of its own (.prynt), with its
     details, notes, dimensions and title block, to load in other drawings."""
     import os
     from ..fileio import layout_file

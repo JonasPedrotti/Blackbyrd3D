@@ -29,9 +29,9 @@ def _drawing():
 
 def test_a_layout_comes_back_whole_in_another_drawing(tmp_path):
     scene, lay = _drawing()
-    path = str(tmp_path / "plan.byrdlayout")
+    path = str(tmp_path / "plan.prynt")
     save_layout(scene, lay, path)
-    assert [p.name for p in tmp_path.iterdir()] == ["plan.byrdlayout"]
+    assert [p.name for p in tmp_path.iterdir()] == ["plan.prynt"]
 
     other = Scene()
     other.units = "m"
@@ -55,7 +55,7 @@ def test_a_layout_comes_back_whole_in_another_drawing(tmp_path):
     '{"format": "blackbyrd3d-layout", "version": 1, "units": "mm"}',
     '{"format": "blackbyrd3d-layout", "version": 99}'])
 def test_a_file_that_is_no_layout_changes_nothing(tmp_path, text):
-    path = tmp_path / "x.byrdlayout"
+    path = tmp_path / "x.prynt"
     path.write_text(text, encoding="utf-8")
     scene = Scene()
     with pytest.raises(ValueError):
@@ -72,12 +72,12 @@ def test_the_commands_save_and_load(env, tmp_path):
     ctx.viewport = SimpleNamespace(space=lay.id)
     proc.run("savelayout")
     proc.provide_text(str(tmp_path / "plan"))
-    assert (tmp_path / "plan.byrdlayout").exists()
+    assert (tmp_path / "plan.prynt").exists()
     proc.run("loadlayout")
-    proc.provide_text(str(tmp_path / "plan.byrdlayout"))
+    proc.provide_text(str(tmp_path / "plan.prynt"))
     assert [x.name for x in scene.layouts] == ["Plan", "Plan 2"]
     proc.run("loadlayout")
-    proc.provide_text(str(tmp_path / "missing.byrdlayout"))
+    proc.provide_text(str(tmp_path / "missing.prynt"))
     assert proc.active is None and len(scene.layouts) == 2
 
 

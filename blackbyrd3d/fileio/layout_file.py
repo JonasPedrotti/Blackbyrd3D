@@ -1,4 +1,4 @@
-"""A layout in a file of its own (.byrdlayout), to use in other drawings:
+"""A layout in a file of its own (.prynt), to use in other drawings:
 the sheet with everything on it, and what it is drawn with."""
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from ..core.layout import (Layout, layouts_from_json, layouts_to_json,
 from ..core.text import cap_height_ratio
 from ..utils.units import TO_MM
 
-EXT = ".byrdlayout"
+EXT = ".prynt"
 FILTER = f"Blackbyrd3D layout (*{EXT})"
 _FORMAT = "blackbyrd3d-layout"
 _VERSION = 1
