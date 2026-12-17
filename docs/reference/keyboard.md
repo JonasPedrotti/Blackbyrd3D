@@ -161,7 +161,7 @@ or enter a signed distance such as `-25mm`. Add `! _Move _Vertical` or
 | Shortcut | Action |
 |---|---|
 | ++f10++ / ++f11++ | Show / hide control points (curves *and* surfaces) |
-| ++ctrl+shift++ + click | Pick a **face** (push/pull) or **edge** (fillet) of a solid |
+| ++ctrl+shift++ + click | Pick a **face** (push/pull) or **edge** (fillet) of a solid; what the click would take lights up while both keys are held |
 | ++tab++ | While a command wants a point: lock the direction you're aiming in, then type the distance. ++tab++ again releases it |
 | ++ctrl++ + click | While a command wants a point: stand a vertical up from the point you clicked, then type the height (Rhino's elevator mode) |
 | Tap ++ctrl++ | While a command wants a point: drop a temporary guide at the cursor, which the cursor snaps to and lines up with along the construction plane's axes; the lines through two guides snap too, with Mid and Perp. Tap on a guide to remove it. Guides go when the command ends |
