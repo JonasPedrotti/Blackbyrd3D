@@ -17,6 +17,9 @@ NO_AXIS = ("That gives no axis. Pick a round face, a round edge or a "
            "straight edge.")
 
 
+CLICK_PX = 4                    # less than this between press and release
+
+
 def value_text(scene, joint, value: float) -> str:
     if joint.kind == joints.SLIDER:
         return scene.format_length(round(value, 6) + 0.0)
@@ -280,7 +283,8 @@ def _bring(ctx, ids, moving, target, lit):
 
 class Hand:
     """The cursor holding a part on its joint: the picture follows it, and
-    letting go answers the prompt with the value reached."""
+    letting go answers the prompt with the value reached. A part clicked is
+    taken instead, for the SpaceMouse to move."""
 
     def __init__(self, ctx):
         self.ctx = ctx
@@ -290,21 +294,29 @@ class Hand:
         self._turned = 0.0
         self._looked = None
         self._link = None               # the closed mechanism it is held in
+        self._press = None              # where, until the cursor has moved
+        self._taken = None              # (object id, joint) the puck moves
+        self._pushed = None             # the pane, while the puck is off rest
 
     # -- what the pane calls --
 
     def hover(self, pane, x, y):
         """Light the joint a part under the cursor moves on."""
-        if self._from is None:
+        if self._from is None and self._pushed is None:
             joint = self._joint_at(pane.pick_object(x, y))
+            if joint is None and self._taken is not None:
+                joint = self._taken[1]
             self._light(joint)
 
     def grab(self, pane, x, y) -> bool:
+        self.put_down()
         scene = self.ctx.scene
         obj_id = pane.pick_object(x, y)
         self._looked = None
         joint = self._joint_at(obj_id)
         if joint is None:
+            self._taken = None
+            self._light(None)
             if obj_id is not None:
                 self.ctx.echo("That part cannot move. Drag one that turns or "
                               "slides on a joint and is not held by others.")
@@ -317,6 +329,7 @@ class Hand:
                       joints.moving(scene, joint)[1])
         self._link = joints.circle(scene, joint)
         self._held = obj_id
+        self._press = (x, y)
         self._turned = 0.0
         self._light(joint)
         return True
@@ -324,6 +337,10 @@ class Hand:
     def drag(self, pane, x, y):
         if self._from is None:
             return
+        if self._press is not None:
+            if math.dist(self._press, (x, y)) < CLICK_PX:
+                return
+            self._press = None
         at, start, sense = self._from
         if self._link is not None:
             self._pull(pane, x, y, at)
@@ -418,13 +435,103 @@ class Hand:
         if self._from is None:
             return
         self._from = None
+        if self._press is not None:
+            self._taken = (self._held, self.joint)
+            self.ctx.window.processor.provide_text(f"{self.joint.name}=")
+            return
         self.ctx.window.processor.provide_text(
             f"{self.joint.name}={self.value:.9f}")
+
+    # -- what the SpaceMouse calls --
+
+    @property
+    def ready(self) -> bool:
+        return self._taken is not None and self._from is None
+
+    def nudge(self, pane, push):
+        """Move the part taken by one tick of the puck. `push` gives the
+        shift and the turn at a point; what the joint does not allow is
+        left out."""
+        if not self.ready:
+            return
+        scene, held = self.ctx.scene, self._taken[0]
+        if self._pushed is None:
+            joint = self._joint_at(held)
+            if joint is None:
+                return
+            link = self._link = joints.circle(scene, joint)
+            if link is not None:
+                link.led, link.u = None, np.zeros_like(link.u)
+                i = link.slider_of(held)
+                if i is not None:
+                    joint = link.links[i].joint
+            self.joint, self.value, self._pushed = joint, joint.value(), pane
+            self._way = None
+            self._middle = np.mean(scene.get(held).bbox(), axis=0)
+        joint, link = self.joint, self._link
+        if link is None:
+            sense = joints.moving(scene, joint)[1]
+            a = sense * np.asarray(joint.axis_now()[1], float)
+            self._way = (a, a)
+        elif joint.kind == joints.SLIDER:
+            i = link.index[joint.id]
+            a = link.along(held, i)
+            self._way = (a, a)
+        else:
+            i = link.index[joint.id]
+            # where it stands still for a moment, the way it last went
+            self._way = link.motion(held, i) or self._way
+        if self._way is None:
+            return
+        turn, speed = self._way
+        shift, spin = push(self._seen_at(held))
+        slides = joint.kind == joints.SLIDER or (
+            link is not None and float(np.linalg.norm(turn)) * link.size
+            < 1e-3 * float(np.linalg.norm(speed)))
+        way, by = (speed, shift) if slides else (turn, spin)
+        by = float(by @ way) / max(float(way @ way), 1e-18)
+        if link is not None:
+            most = 0.05 * link.size
+            by = link.outward(link.links[i], float(np.clip(by, -most, most)))
+        elif not slides:
+            by = math.degrees(by)
+        if abs(by) < 1e-9:
+            return
+        try:
+            done = show(self.ctx, joint, self.value + by)
+        except g.GeometryError as exc:
+            self._taken = None
+            self.ctx.echo(str(exc))
+            return
+        self.value = done.value
+        self._light(done.blocker or joint)
+        px, py = pane.camera.project(np.array([self._seen_at(held)]),
+                                     pane.width(), pane.height())[0][:2]
+        pane.say_at(value_text(scene, joint, self.value), float(px), float(py))
+
+    def put_down(self):
+        """The puck is at rest again."""
+        reached = self.landed()
+        if reached is not None:
+            self.ctx.window.processor.provide_text(reached)
+
+    def landed(self) -> str | None:
+        """What the puck's push comes to as an answer, None without one."""
+        pane, self._pushed = self._pushed, None
+        if pane is None:
+            return None
+        pane.say_at(None, 0, 0)
+        return f"{self.joint.name}={self.value:.9f}"
+
+    def _seen_at(self, obj_id):
+        """The middle of a part as it is drawn now."""
+        m = (self.ctx.selection.live_preview or {}).get(obj_id, np.eye(4))
+        return m[:3, :3] @ self._middle + m[:3, 3]
 
     # -- the command's side --
 
     def let_go(self):
-        self._from = self._link = None
+        self._from = self._link = self._taken = self._pushed = None
         self._light(None)
 
     def _joint_at(self, obj_id):
@@ -538,7 +645,9 @@ def cmd_pose(ctx):
     number sets the joint moved last, a name and a number that one, as
     "Hinge 01=30". Home puts every joint back to its home, 0 unless the
     Joints panel sets another, Enter keeps the pose, Esc puts everything
-    back."""
+    back. With a SpaceMouse, click a part and the puck moves it on its
+    joint: turn the cap for a hinge, push it for a slider. A click beside
+    the parts gives the puck back to the view."""
     scene = ctx.scene
     if not joints.follow(scene):
         ctx.echo("There are no joints yet. Hinge and Slider make one.")
@@ -558,6 +667,9 @@ def cmd_pose(ctx):
             answer = yield DragReq(prompt, hand=hand,
                                    extra_options=("Home", "Done"))
             ctx.selection.live_preview = None
+            pushed = hand.landed()          # Enter with the puck off rest
+            if pushed is not None:
+                _answer(ctx, hand, pushed)
             if answer in (None, "Done"):
                 break
             _answer(ctx, hand, answer)
@@ -580,6 +692,9 @@ def _answer(ctx, hand, answer):
     if joint is None:
         ctx.echo(f"No joint is called {name}." if name else
                  "Drag a part first, or name the joint: Hinge 01=30.")
+        return
+    if name and not text:
+        hand.joint = joint                  # its part was clicked
         return
     value = read_value(scene, joint, text)
     if value is None:

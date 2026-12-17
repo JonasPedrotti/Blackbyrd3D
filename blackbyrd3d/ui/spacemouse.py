@@ -177,6 +177,27 @@ def carry_step(nav: dict, camera, pivot, k: float, viewport_h: int):
     the screen's horizontal, twist about its vertical, roll about the
     line of sight.
     """
+    (right, up, fwd), shift, (tilt, twist, roll) = _screen_step(
+        nav, camera, pivot, k, viewport_h)
+    pivot = np.asarray(pivot, float)
+    rot = _turn(fwd, roll) @ _turn(up, twist) @ _turn(right, tilt)
+    m = np.eye(4)
+    m[:3, :3] = rot
+    m[:3, 3] = pivot - rot @ pivot + shift
+    return m
+
+
+def joint_step(nav: dict, camera, pivot, k: float, viewport_h: int) -> tuple:
+    """(shift, turn) of one tick as two world vectors, for a part that can
+    only follow some of it: `turn` runs along its axis, as long as its
+    angle."""
+    axes, shift, angles = _screen_step(nav, camera, pivot, k, viewport_h)
+    return shift, np.asarray(angles) @ np.asarray(axes)
+
+
+def _screen_step(nav, camera, pivot, k, viewport_h):
+    """The screen's right, up and forward, the shift, and the angles about
+    the three."""
     right, up = camera.right_up()
     fwd = np.cross(up, right)
     pivot = np.asarray(pivot, float)
@@ -189,13 +210,9 @@ def carry_step(nav: dict, camera, pivot, k: float, viewport_h: int):
     shift = (nav["pan_x"] * right + nav["pan_y"] * up
              + nav["zoom"] * fwd) * _PAN_PX * k * per_px
     angle = _ORBIT_PX * _ORBIT_RAD * k
-    rot = (_turn(fwd, nav.get("roll", 0.0) * angle)
-           @ _turn(up, nav["twist"] * angle)
-           @ _turn(right, nav["tilt"] * angle))
-    m = np.eye(4)
-    m[:3, :3] = rot
-    m[:3, 3] = pivot - rot @ pivot + shift
-    return m
+    return (right, up, fwd), shift, (
+        nav["tilt"] * angle, nav["twist"] * angle,
+        nav.get("roll", 0.0) * angle)
 
 
 def rigid(m) -> np.ndarray:
@@ -375,6 +392,9 @@ class SpaceMouseNavigator(QObject):
         self._diag_last = 0.0
         # the selection the puck is carrying, while it is off rest
         self._carry = None
+        # Pose's hand while the puck moves a part on its joint, False when
+        # this push is the view's, None at rest
+        self._posing = None
         # quiet retry so plugging in later just works
         self._retry = QTimer(self)
         self._retry.setInterval(5000)
@@ -610,6 +630,13 @@ class SpaceMouseNavigator(QObject):
             self.cfg.get("spacemouse", "sensitivity", default=1.0))
         k = sens * dt
         vp = self.window.active_viewport
+        if self._posing is None:
+            self._posing = self._pose_hand(vp) or False
+        if self._posing:
+            motion = object_motion(self.held, self.cfg, self.driver)
+            self._posing.nudge(vp, lambda at: joint_step(
+                motion, vp.camera, at, k, vp.height()))
+            return
         if self._carry is not None or self._carries(vp):
             self._carry_by(vp, k)
             return
@@ -655,6 +682,17 @@ class SpaceMouseNavigator(QObject):
         processor = getattr(self.window, "processor", None)
         return not (processor is not None and processor.busy)
 
+    def _pose_hand(self, vp):
+        """Pose's hand when it has taken a part for the puck to move. While
+        the mouse drags one the puck stays with the view."""
+        if (not moves_selection(self.cfg) or vp.space != "model"
+                or getattr(vp, "_detail_eye", lambda: None)() is not None):
+            return None
+        request = getattr(getattr(self.window, "processor", None),
+                          "request", None)
+        hand = getattr(request, "hand", None)
+        return hand if hand is not None and hand.ready else None
+
     def _carry_by(self, vp, k: float):
         sel = self.window.selection
         carry = self._carry
@@ -682,6 +720,9 @@ class SpaceMouseNavigator(QObject):
 
     def land(self):
         """Give the carried selection the move it was drawn with."""
+        posing, self._posing = self._posing, None
+        if posing:
+            posing.put_down()
         carry, self._carry = self._carry, None
         if carry is None:
             return

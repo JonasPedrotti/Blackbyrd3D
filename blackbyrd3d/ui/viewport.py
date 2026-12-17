@@ -8183,9 +8183,10 @@ class Viewport(QOpenGLWidget):
             self._hand, self._hand_down, self._hand_text = hand, False, None
             self.update()
 
-    def say_at(self, text: str, x: float, y: float):
-        """Show `text` beside the cursor while a hand drags."""
-        self._hand_text = (text, x, y)
+    def say_at(self, text: str | None, x: float, y: float):
+        """Show `text` beside the cursor while a hand drags, None for
+        nothing."""
+        self._hand_text = None if text is None else (text, x, y)
 
     def _set_part_hover(self, part, dot=None):
         """In every pane, for the reason set_choice_hover is."""

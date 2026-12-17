@@ -404,6 +404,32 @@ class Linkage:
         return max((f for f in found if f[0] > 0.2 * most),
                    key=lambda f: f[1])[2:]
 
+    def motion(self, obj_id, i) -> tuple | None:
+        """(turn, speed) of an object's middle for each bit of joint `i`'s
+        `u`, None where that joint stands still."""
+        free, node = self.freedom(), self.node_of[obj_id]
+        pull = free[:, i]
+        much = float(pull @ pull)
+        if much < 1e-8 or node not in self.paths:
+            return None
+        at, _own = self._placed(self.u)
+        twist = self._of_node(self._twists(at), node) @ (free.T @ pull / much)
+        x = at[node][:3, :3] @ self.middle[node] + at[node][:3, 3]
+        return twist[:3], twist[3:] + _cross(twist[:3], x)
+
+    def slider_of(self, obj_id) -> int | None:
+        """The slider an object is on, as a cylinder's rod or barrel, if it
+        can move."""
+        node, free = self.node_of[obj_id], self.freedom()
+        return next((i for i, k in enumerate(self.links)
+                     if k.slides and node in (k.part, k.base)
+                     and float(free[:, i] @ free[:, i]) > 1e-8), None)
+
+    def along(self, obj_id, i) -> np.ndarray:
+        """The way slider `i` runs now, as it pushes this object."""
+        axis = self._twists(self._placed(self.u)[0])[3:, i]
+        return axis if self.links[i].part == self.node_of[obj_id] else -axis
+
     def go(self, i, value) -> float:
         """Bring joint `i` to a value, or as near as the others let it;
         where it got to."""
