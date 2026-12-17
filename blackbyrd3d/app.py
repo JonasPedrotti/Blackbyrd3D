@@ -5038,6 +5038,7 @@ def _offer_default_app(window):
     if clicked is make:
         window.cfg.set("file_assoc", "asked", True)
         _, message = file_assoc.make_default()
+        file_assoc.follow_the_icon_theme(window.cfg)
         window.command_line.echo(message)
     elif clicked is never:
         window.cfg.set("file_assoc", "asked", True)
@@ -5159,6 +5160,7 @@ def run_app(app, splash=None):
     if file_assoc.join_the_app_menu(window.cfg):
         window.command_line.echo("Blackbyrd3D is now in your app menu.")
     file_assoc.follow_the_appimage()
+    file_assoc.follow_the_icon_theme(window.cfg)
 
     def after_welcome():
         if file_assoc.should_offer(window.cfg):

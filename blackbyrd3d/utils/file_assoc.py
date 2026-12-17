@@ -16,6 +16,7 @@ The launch-time dialog lives in app.py; everything below is headless.
 
 from __future__ import annotations
 
+import configparser
 import os
 import subprocess
 import sys
@@ -25,6 +26,7 @@ WYRM_MIME = "application/x-blackbyrd3d-wyrm"
 MIMES = (MIME, WYRM_MIME)
 DESKTOP_ID = "blackbyrd3d.desktop"
 APP_ICON = "blackbyrd3d"
+MONO_ICON = "blackbyrd3d-mono"
 _WIN_PROGID = "Blackbyrd3D.Document"
 
 
@@ -168,6 +170,8 @@ def _paths() -> dict:
         "mime_xml": os.path.join(share, "mime", "packages",
                                  "blackbyrd3d.xml"),
         "hicolor": hicolor,
+        "mono": os.path.join(hicolor, "scalable", "apps",
+                             f"{MONO_ICON}.svg"),
         "icons": {
             APP_ICON: os.path.join(size, "apps", f"{APP_ICON}.png"),
             _icon_name(MIME): os.path.join(
@@ -218,12 +222,12 @@ def _write_icons(paths: dict) -> None:
         pixmap.save(path, "PNG")
 
 
-def _desktop_exec(path: str) -> str | None:
+def _desktop_value(path: str, key: str) -> str | None:
     try:
         with open(path, encoding="utf-8") as f:
             for line in f:
-                if line.startswith("Exec="):
-                    return line[len("Exec="):].strip()
+                if line.startswith(f"{key}="):
+                    return line[len(key) + 1:].strip()
     except OSError:
         return None
     return None
@@ -275,7 +279,7 @@ def follow_the_appimage() -> bool:
     if not (sys.platform.startswith("linux") and os.environ.get("APPIMAGE")):
         return False
     paths = _paths()
-    current = _desktop_exec(paths["desktop"])
+    current = _desktop_value(paths["desktop"], "Exec")
     wanted = exec_line()
     if current is None or current == wanted:
         return False
@@ -286,12 +290,70 @@ def follow_the_appimage() -> bool:
     return True
 
 
+def icon_theme() -> str:
+    """The icon theme COSMIC or KDE Plasma is set to, "" when unknown."""
+    home = os.environ.get("XDG_CONFIG_HOME") or os.path.join(
+        os.path.expanduser("~"), ".config")
+    desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
+    try:
+        if "cosmic" in desktop:
+            path = os.path.join(home, "cosmic", "com.system76.CosmicTk",
+                                "v1", "icon_theme")
+            with open(path, encoding="utf-8") as f:
+                return f.read().strip().strip('"')
+        if "kde" in desktop:
+            ini = configparser.RawConfigParser(strict=False)
+            ini.read(os.path.join(home, "kdeglobals"), encoding="utf-8")
+            return ini.get("Icons", "Theme", fallback="")
+    except (OSError, UnicodeDecodeError, configparser.Error):
+        pass
+    return ""
+
+
+def wants_mono_icon(config) -> bool:
+    choice = config.get("display", "app_icon", default="auto")
+    if choice in ("colour", "mono"):
+        return choice == "mono"
+    theme = icon_theme().lower()
+    return "yamis" in theme or "monochrome" in theme
+
+
+def follow_the_icon_theme(config) -> bool:
+    """Give the desktop entry the coloured or the one-colour icon.
+
+    The one-colour icon goes in by its full path: COSMIC does not reliably
+    find names in the user's own hicolor. An icon the user put there is
+    left alone. True when the entry changed."""
+    if not sys.platform.startswith("linux"):
+        return False
+    paths = _paths()
+    current = _desktop_value(paths["desktop"], "Icon")
+    if current not in (APP_ICON, paths["mono"]):
+        return False
+    wanted = APP_ICON
+    try:
+        if wants_mono_icon(config):
+            from ..ui.brand import MONO
+            wanted = paths["mono"]
+            _write(wanted, MONO)
+        if current == wanted:
+            return False
+        with open(paths["desktop"], encoding="utf-8") as f:
+            text = f.read()
+        _write(paths["desktop"], text.replace(f"Icon={current}\n",
+                                              f"Icon={wanted}\n", 1))
+    except OSError:
+        return False
+    _refresh(paths)
+    return True
+
+
 def remove_from_desktop() -> tuple[bool, str]:
     """Undo the Linux registration: menu entry, file types and icons."""
     if not sys.platform.startswith("linux"):
         return False, "Only Linux keeps a registration to remove."
     paths = _paths()
-    for path in (paths["desktop"], paths["mime_xml"],
+    for path in (paths["desktop"], paths["mime_xml"], paths["mono"],
                  *paths["icons"].values()):
         try:
             os.remove(path)

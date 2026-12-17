@@ -506,3 +506,20 @@ def test_the_handoff_is_kept_apart_from_crash_recovery(tmp_path):
     taker.discard_handoff()
     assert taker.waiting_handoff() is None
     assert not os.path.exists(manager.handoff_path + ".json")
+
+
+# ------------------------------------------------------------- the app icon
+
+@pytest.mark.parametrize("platform, shown", [("linux", True), ("win32", False)])
+def test_the_app_icon_is_a_linux_setting(monkeypatch, tmp_path, platform, shown):
+    from blackbyrd3d.utils import file_assoc
+    applied = []
+    monkeypatch.setattr(file_assoc, "follow_the_icon_theme", applied.append)
+    monkeypatch.setattr(sd_mod.sys, "platform", platform)
+    cfg = Config(path=str(tmp_path / "settings.json"))
+    dialog = SettingsDialog(_Window(cfg))
+    assert hasattr(dialog, "cb_app_icon") is shown
+    if shown:
+        dialog.cb_app_icon.setCurrentIndex(
+            dialog.cb_app_icon.findData("mono"))
+        assert cfg.get("display", "app_icon") == "mono" and applied == [cfg]

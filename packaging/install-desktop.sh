@@ -27,6 +27,7 @@ refresh() {
 
 if [ "${1:-}" = "--uninstall" ]; then
     rm -f "$DESKTOP_FILE" "$ICON_DIR/blackbyrd3d.png" \
+          "$HOME/.local/share/icons/hicolor/scalable/apps/blackbyrd3d-mono.svg" \
           "$MIME_ICON_DIR/application-x-blackbyrd3d.png" \
           "$MIME_ICON_DIR/application-x-blackbyrd3d-wyrm.png" \
           "$MIME_DIR/packages/blackbyrd3d.xml" \

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **The app icon matches a monochrome icon theme.** On COSMIC and KDE,
+  with a theme such as YAMIS, the dock and app menu get a one-colour
+  Blackbyrd3D icon. Settings > Display > App icon picks it by hand.
+
 ## 0.19.0
 
 - **The AppImage puts itself in the app menu.** Its first start adds

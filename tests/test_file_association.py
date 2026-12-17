@@ -324,3 +324,80 @@ def test_only_an_appimage_joins_the_menu(monkeypatch, tmp_path, config):
     monkeypatch.delenv("APPIMAGE")
     assert not file_assoc.join_the_app_menu(config)
     assert not (share / "applications").exists()
+
+
+# ------------------------------------------- an icon to match the theme
+
+def _icon_theme(monkeypatch, tmp_path, name, desktop="COSMIC"):
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", desktop)
+    home = tmp_path / ".config"
+    if desktop == "KDE":
+        path, text = home / "kdeglobals", f"[Icons]\nTheme={name}\n"
+    else:
+        path = home / "cosmic" / "com.system76.CosmicTk" / "v1" / "icon_theme"
+        text = f'"{name}"'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def _icon(share):
+    return file_assoc._desktop_value(
+        str(share / "applications" / "blackbyrd3d.desktop"), "Icon")
+
+
+@pytest.mark.parametrize("desktop", ["COSMIC", "KDE"])
+def test_a_monochrome_theme_gets_the_one_colour_icon(
+        monkeypatch, tmp_path, config, desktop):
+    share, _ = _linux_home(monkeypatch, tmp_path)
+    file_assoc.make_default()
+    _icon_theme(monkeypatch, tmp_path, "YAMIS-Cosmic", desktop)
+    assert file_assoc.follow_the_icon_theme(config)
+    mono = share / "icons" / "hicolor" / "scalable" / "apps" / \
+        "blackbyrd3d-mono.svg"
+    assert _icon(share) == str(mono) and mono.read_text().startswith("<svg")
+    assert not file_assoc.follow_the_icon_theme(config), "already matches"
+
+    _icon_theme(monkeypatch, tmp_path, "Cosmic", desktop)
+    assert file_assoc.follow_the_icon_theme(config)
+    assert _icon(share) == "blackbyrd3d"
+
+
+def test_the_chosen_icon_wins_over_the_theme(monkeypatch, tmp_path, config):
+    share, _ = _linux_home(monkeypatch, tmp_path)
+    file_assoc.make_default()
+    _icon_theme(monkeypatch, tmp_path, "Cosmic")
+    config.set("display", "app_icon", "mono")
+    assert file_assoc.follow_the_icon_theme(config)
+    assert _icon(share).endswith("blackbyrd3d-mono.svg")
+    _icon_theme(monkeypatch, tmp_path, "YAMIS-Cosmic")
+    config.set("display", "app_icon", "colour")
+    assert file_assoc.follow_the_icon_theme(config)
+    assert _icon(share) == "blackbyrd3d"
+
+
+def test_an_icon_of_the_user_s_own_stays(monkeypatch, tmp_path, config):
+    share, _ = _linux_home(monkeypatch, tmp_path)
+    apps = share / "applications"
+    apps.mkdir(parents=True)
+    entry = "[Desktop Entry]\nIcon=/pics/mine.svg\n"
+    (apps / "blackbyrd3d.desktop").write_text(entry)
+    config.set("display", "app_icon", "mono")
+    assert not file_assoc.follow_the_icon_theme(config)
+    assert (apps / "blackbyrd3d.desktop").read_text() == entry
+
+
+def test_no_icon_is_written_without_an_entry(monkeypatch, tmp_path, config):
+    share, _ = _linux_home(monkeypatch, tmp_path)
+    config.set("display", "app_icon", "mono")
+    assert not file_assoc.follow_the_icon_theme(config)
+    assert not share.exists()
+
+
+def test_removal_takes_the_one_colour_icon_too(monkeypatch, tmp_path, config):
+    share, _ = _linux_home(monkeypatch, tmp_path)
+    file_assoc.make_default()
+    config.set("display", "app_icon", "mono")
+    file_assoc.follow_the_icon_theme(config)
+    file_assoc.remove_from_desktop()
+    assert not list((share / "icons").rglob("*.svg"))

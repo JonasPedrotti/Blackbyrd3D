@@ -944,6 +944,24 @@ class SettingsDialog(CardDialog):
         row6.addStretch(1)
         layout.addLayout(row6)
 
+        if sys.platform.startswith("linux"):
+            row7 = QHBoxLayout()
+            row7.addWidget(QLabel("App icon"))
+            self.cb_app_icon = QComboBox()
+            self.cb_app_icon.addItem("Match the icon theme", "auto")
+            self.cb_app_icon.addItem("Colour", "colour")
+            self.cb_app_icon.addItem("Monochrome", "mono")
+            self.cb_app_icon.setToolTip(
+                "The icon in the dock and the app menu. The desktop may "
+                "show the change only after the next login.")
+            self.cb_app_icon.setCurrentIndex(max(0, self.cb_app_icon.findData(
+                self.cfg.get("display", "app_icon", default="auto"))))
+            self.cb_app_icon.currentIndexChanged.connect(
+                self._app_icon_changed)
+            row7.addWidget(self.cb_app_icon)
+            row7.addStretch(1)
+            layout.addLayout(row7)
+
         layout.addStretch(1)
         return w
 
@@ -1028,6 +1046,11 @@ class SettingsDialog(CardDialog):
         # font has reached it
         self.scale_preview.regrab()
         QTimer.singleShot(0, self, self._show_scale_state)
+
+    def _app_icon_changed(self, *_):
+        from ..utils import file_assoc
+        self.cfg.set("display", "app_icon", self.cb_app_icon.currentData())
+        file_assoc.follow_the_icon_theme(self.cfg)
 
     def _display_changed(self, *_):
         self.cfg.set("display", "grid_extent", self.sp_extent.value())
@@ -1120,6 +1143,8 @@ class SettingsDialog(CardDialog):
         if ret != QMessageBox.StandardButton.Yes:
             return
         self.cfg.reset()
+        from ..utils import file_assoc
+        file_assoc.follow_the_icon_theme(self.cfg)
         self.window.apply_user_aliases()
         self.window.apply_user_shortcuts()
         vp = self.window.viewport
