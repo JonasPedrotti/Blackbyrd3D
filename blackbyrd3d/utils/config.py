@@ -134,6 +134,7 @@ DEFAULTS = {
         # the platform default in charge.
         "ui_scale": 1.0,
         "interface_font": "",
+        "app_icon": "auto",         # Linux: auto | colour | mono
     },
     # Tool strip categories left off it, by key; a right-click on the
     # strip changes them
