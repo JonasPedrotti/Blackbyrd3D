@@ -7,7 +7,9 @@ only for now. Help > Tips brings the card back on demand.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QByteArray, QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt
+from PySide6.QtCore import (
+    QByteArray, QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt, QTimer,
+)
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
@@ -86,18 +88,61 @@ def _view_strip(window):
     return r, QPoint(window.width(), r.bottom() + 16)
 
 
+def _tab_on_show(window) -> QRect:
+    tabs = window._lists_title.tabs
+    tab = tabs.tabRect(tabs.currentIndex())
+    return QRect(tabs.mapTo(window, tab.topLeft()), tab.size())
+
+
+def _beside_lists(window, r):
+    """`r` to glow, and the card beside the list panel, level with its
+    first rows: the same spot for every tip about it."""
+    side = _rect_of(window, window._lists)
+    card = window._tip_card
+    x = side.left() - card.width() - 16
+    return r, QPoint(x if x >= 8 else side.right() + 16,
+                     side.top() + 36 - card.height() // 2)
+
+
 def _structure_tab(window):
-    title = getattr(window, "_lists_title", None)
-    tabs = getattr(title, "tabs", None)
-    if tabs is None or not tabs.isVisible():
+    """The tree's first row with all it holds, or the tab over an empty
+    one."""
+    panel = getattr(window, "structure_panel", None)
+    if panel is None or not panel.isVisible():
         return None
-    index = next((i for i in range(tabs.count())
-                  if tabs.tabText(i) == "Structure"), None)
-    if index is None:
+    tree = panel.tree
+    item = tree.topLevelItem(0)
+    if item is None:
+        return _beside_lists(window, _tab_on_show(window))
+    r = tree.visualItemRect(item)
+    if item.isExpanded():
+        for i in range(item.childCount()):
+            r = r.united(tree.visualItemRect(item.child(i)))
+    view = tree.viewport()
+    r.setLeft(0)
+    r.setRight(view.width())
+    r = r.intersected(view.rect())
+    return _beside_lists(window, QRect(view.mapTo(window, r.topLeft()),
+                                       r.size()).adjusted(6, 0, -6, 0))
+
+
+_structure_tab.sample = "group"
+_structure_tab.page = "Structure"
+
+
+def _joints_tab(window):
+    """The first joint's row, or the tab while there is no joint."""
+    panel = getattr(window, "joints_panel", None)
+    if panel is None or not panel.isVisible():
         return None
-    tab = tabs.tabRect(index)
-    r = QRect(tabs.mapTo(window, tab.topLeft()), tab.size())
-    return r, QPoint(window.width(), r.bottom() + 16)
+    row = next((panel.rows[j.id] for j in window.scene.joints
+                if j.id in panel.rows), None)
+    return _beside_lists(window, _tab_on_show(window) if row is None else
+                         _rect_of(window, row).adjusted(6, 4, -6, -4))
+
+
+_joints_tab.sample = "drawer"
+_joints_tab.page = "Joints"
 
 
 def _units_button(window):
@@ -147,7 +192,7 @@ def _keys(*keys, cube=False):
         r = _rect_of(window, area)
         return None, QPoint(r.center().x(), r.top() + 24)
     where.keys = keys
-    where.cube = cube
+    where.sample = "cube" if cube else None
     return where
 
 
@@ -173,10 +218,16 @@ TIPS = [
     ("<b>F5 to F9</b> switch how the model is shown.",
      _keys(("F5", "Wireframe"), ("F6", "Ghosted"), ("F7", "Shaded"),
            ("F8", "Plaster"), ("F9", "Plaster Color"), cube=True)),
+    ("<b>Ctrl+Shift+click</b> picks a single face, edge or corner. "
+     "<b>Try it</b> on a solid.",
+     _keys(("Ctrl", "Hold"), ("Shift", "Hold"), ("Click", "Face or edge"),
+           cube=True)),
     ("<b>Up here</b>: view, zoom, hide and lock. "
      "<b>Right-click</b> for show and unlock.", _view_strip),
-    ("<b>Structure</b> shows your blocks and groups as a tree. "
+    ("<b>Structure</b> shows your blocks and groups as a tree.<br>"
      "<b>Click a row</b> to select it.", _structure_tab),
+    ("<b>Joints</b> let parts turn and slide.<br>Join two with Hinge or "
+     "Slider, then <b>drag here</b> to move them.", _joints_tab),
     ("<b>Click here</b> to change the units of the drawing.",
      _units_button),
     ("<b>Shortcuts</b>: give any command your own key.",
@@ -362,6 +413,11 @@ class _KeysPicture(QWidget):
 
 # ----------------------------------------------------------------- card
 
+def _without(joints, ids) -> list:
+    """The joints that have none of the objects `ids` as a part."""
+    return [j for j in joints if j.part.id not in ids and j.base.id not in ids]
+
+
 class TipCard(QFrame):
     def __init__(self, window):
         super().__init__(window)
@@ -379,7 +435,8 @@ class TipCard(QFrame):
         self.menu_picture = _MenuPicture(window)
         self.glow.hide()
         self.menu_picture.hide()
-        self._cube = None
+        self._sample = None         # (which, object ids, layer id)
+        self._lists_before = None   # (page, dock hidden) before a tip's
 
         self.byrd = _Byrd(self)
         col = QVBoxLayout(self)
@@ -426,10 +483,8 @@ class TipCard(QFrame):
         self.keys_picture.setVisible(bool(keys))
         if keys:
             self.keys_picture.show_keys(keys)
-        if getattr(where, "cube", False):
-            self._add_cube()
-        else:
-            self._remove_cube()
+        self._show_sample(getattr(where, "sample", None))
+        self._show_page(getattr(where, "page", None))
         self.counter.setText(f"{self.index + 1}/{len(TIPS)}")
         self.btn_next.setText("Got it" if self._last() else "Next tip")
         # the farewell closes with Got it alone
@@ -441,6 +496,7 @@ class TipCard(QFrame):
         self._layout_card()
         self.show()
         self._place()
+        QTimer.singleShot(0, self._place)   # a panel just opened is laid out
 
     def _last(self) -> bool:
         return self.index == len(TIPS) - 1
@@ -454,16 +510,53 @@ class TipCard(QFrame):
     def dismiss(self):
         self.glow.hide()
         self.menu_picture.hide()
-        self._remove_cube()
+        self._show_sample(None)
+        self._show_page(None)
         self.hide()
 
-    def _add_cube(self):
-        """Something to see the display modes on, in an empty drawing: a
-        cube, and under it a plane on a layer of its own colour, which
-        Plaster Color tells apart and Plaster does not."""
-        scene = getattr(self.window_, "scene", None)
-        if scene is None or scene.all() or self._cube is not None:
+    def _show_sample(self, which):
+        """Something to try the tip on, in an empty drawing only. It stays
+        while the next tip wants the same."""
+        if self._sample is not None and self._sample[0] == which:
             return
+        self._remove_sample()
+        scene = getattr(self.window_, "scene", None)
+        if which is None or scene is None or scene.all():
+            return
+        add = {"cube": self._add_cube, "group": self._add_group,
+               "drawer": self._add_drawer}[which]
+        self._sample = (which, *add(scene))
+
+    def _show_page(self, page):
+        """The list tab its tip is about in view, "Structure" or "Joints",
+        and with None the list as it was before."""
+        window = self.window_
+        title = getattr(window, "_lists_title", None)
+        if title is None:
+            return
+        if page is not None:
+            if self._lists_before is None:
+                self._lists_before = (title.tabs.currentIndex(),
+                                      window._layer_dock.isHidden())
+            if page == "Joints":
+                window.show_joints()
+                return
+            window.show_structure()
+            if self._sample is not None:
+                window.structure_panel.tree.expandAll()
+        elif self._lists_before is not None:
+            before, hidden = self._lists_before
+            self._lists_before = None
+            if window._lists.currentWidget() in (window.structure_panel,
+                                                 window.joints_panel):
+                title.show_page(before)
+            window._layer_dock.setHidden(hidden)
+        window.joints_panel.refresh()       # its tab goes with the last joint
+
+    @staticmethod
+    def _add_cube(scene):
+        """A cube, and under it a plane on a layer of its own colour, which
+        Plaster Color tells apart and Plaster does not."""
         from ..core import geometry
         cube = scene.add(geometry.make_box((-5, -5, 0), 10, 10, 10),
                          name="Byrdie's cube")
@@ -472,20 +565,87 @@ class TipCard(QFrame):
             (-20, -20, 0), (20, 20, 0))), name="Byrdie's plane",
             layer_id=layer.id)
         scene.notify("layers")
-        self._cube = ([cube.id, plane.id], layer.id)
+        return [cube.id, plane.id], layer.id
 
-    def _remove_cube(self):
-        if self._cube is None:
+    @staticmethod
+    def _add_cabinet(scene):
+        """A cabinet with its drawer shut."""
+        from ..core import geometry as g
+        cabinet = scene.add(g.boolean_difference(
+            g.make_box((-7, -6, 0), 14, 12, 9),
+            g.make_box((-6, -7, 1), 12, 12, 7)), name="Byrdie's cabinet")
+        tray = g.boolean_difference(
+            g.make_box((-5.9, -6, 1.1), 11.8, 10.9, 6.8),
+            g.make_box((-5.1, -5.2, 1.9), 10.2, 9.3, 8))
+        layer = scene.layers.create("Byrdie's drawer", (0.40, 0.70, 0.95))
+        drawer = scene.add(g.boolean_union(
+            tray, g.make_box((-2, -6.8, 4.1), 4, 0.8, 0.8)),
+            name="Byrdie's drawer", layer_id=layer.id)
+        scene.notify("layers")
+        return cabinet, drawer, layer.id
+
+    def _add_group(self, scene):
+        """The cabinet as one group, the drawer half open."""
+        import uuid
+        import numpy as np
+        cabinet, drawer, layer_id = self._add_cabinet(scene)
+        out = np.eye(4)
+        out[1, 3] = -4.5
+        scene.move([drawer.id], out)
+        ids = [cabinet.id, drawer.id]
+        scene.update_many(ids, group_id=uuid.uuid4().hex[:8])
+        return ids, layer_id
+
+    def _add_drawer(self, scene):
+        """The same on a slider. No group: a joint cannot move parts that
+        are in one."""
+        from ..core import joints
+        cabinet, drawer, layer_id = self._add_cabinet(scene)
+        joint = joints.add(scene, joints.SLIDER, drawer.id, cabinet.id,
+                           (0, -6, 4.5), (0, -1, 0))
+        joints.change(scene, joint.id, name="Drawer", low=0.0, high=9.0,
+                      home=4.5)
+        joints.all_home(scene)
+        return [cabinet.id, drawer.id], layer_id
+
+    def _remove_sample(self):
+        if self._sample is None:
             return
-        ids, layer_id = self._cube
-        self._cube = None
+        _which, ids, layer_id = self._sample
+        self._sample = None
         scene = self.window_.scene
+        active = self.window_.processor.active
+        if active is not None and active.name == "pose":
+            self.window_.processor.cancel()
+        self.window_.selection.live_preview = None
+        scene.joints = _without(scene.joints, ids)
+        self.window_.selection.set_subobjects(
+            e for e in self.window_.selection.subobjects if e[0] not in ids)
+        self._forget_sample(ids, layer_id)
         scene.remove_many(ids)
         if any(la.id == layer_id for la in scene.layers.all()):
             if scene.layers.current_id == layer_id:
                 scene.layers.current_id = scene.layers.all()[0].id
             scene.remove_layer(layer_id)
             scene.notify("layers")
+
+    def _forget_sample(self, ids, layer_id):
+        """Take the sample out of the undo steps made by trying things on it,
+        or undo would bring it back."""
+        for snap in self.window_.history.snapshots():
+            if "objects" not in snap:
+                continue
+            for obj_id in ids:
+                snap["objects"].pop(obj_id, None)
+            snap["order"] = [i for i in snap["order"] if i not in ids]
+            snap["joints"] = _without(snap["joints"], ids)
+            layers = snap["layers"]
+            if layer_id in layers["layers"]:
+                del layers["layers"][layer_id]
+                layers["order"] = [i for i in layers["order"]
+                                   if i != layer_id]
+                if layers["current"] == layer_id:
+                    layers["current"] = layers["order"][0]
 
     def no_more(self):
         cfg = getattr(self.window_, "cfg", None)

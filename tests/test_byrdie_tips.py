@@ -1,5 +1,6 @@
 """Byrdie's tips: one per launch, stepped through, counted, and switchable off."""
 
+import pytest
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication
 
@@ -53,7 +54,7 @@ def test_each_tip_points_at_something(open_window):
 def test_tips_go_from_the_basics_outwards(open_window):
     texts = [text for text, _where in byrdie_tips.TIPS]
     order = ["F1 to F4", "show or hide tools", "variant", "view title",
-             "F5 to F9", "Up here", "blocks and groups", "units", "Shortcuts", "Aliases",
+             "F5 to F9", "Ctrl+Shift+click", "Up here", "blocks and groups", "Joints", "units", "Shortcuts", "Aliases",
              "Good luck"]
     at = [next(i for i, t in enumerate(texts) if key in t) for key in order]
     assert at == list(range(len(order)))
@@ -90,11 +91,35 @@ def test_display_modes_tip_brings_a_cube_and_takes_it_away(open_window):
     assert len(window.scene.layers.all()) == layers + 1
     card.btn_next.click()
     _settle()
+    assert window.scene.all() == [cube, plane], "Kept to pick parts of"
+    card.btn_next.click()
+    _settle()
     assert not window.scene.all()
     assert len(window.scene.layers.all()) == layers
     card.show_tip(_tip("F5 to F9"))
     card.dismiss()
     assert not window.scene.all()
+
+
+def test_undo_does_not_bring_the_tried_cube_back(open_window):
+    from blackbyrd3d.core import geometry
+    window = open_window()
+    layers = len(window.scene.layers.all())
+    card = byrdie_tips.show_tips(window, _tip("Ctrl+Shift+click"))
+    _settle()
+    assert [k for k, _ in card.keys_picture.keys] == ["Ctrl", "Shift", "Click"]
+    cube = window.scene.all()[0]
+    window.selection.toggle_subobject(cube.id, "face", 0)
+    window.history.checkpoint("push")
+    window.scene.replace_shape(cube.id,
+                               geometry.make_box((-5, -5, 0), 10, 10, 20))
+    card.btn_next.click()
+    _settle()
+    assert not window.selection.subobjects
+    window.history.undo()
+    _settle()
+    assert not window.scene.all()
+    assert len(window.scene.layers.all()) == layers
 
 
 def test_no_cube_when_the_drawing_has_something(open_window):
@@ -116,16 +141,99 @@ def test_the_view_strip_tip_glows_at_the_strip(open_window):
     assert ring.contains(top_left.x() + 10, top_left.y() + 5)
 
 
-def test_the_structure_tip_glows_at_the_structure_tab(open_window):
+def test_the_structure_tip_shows_a_group_unfolded(open_window):
     window = open_window()
+    scene, tabs = window.scene, window._lists_title.tabs
+    page = tabs.currentIndex()
     card = byrdie_tips.show_tips(window, _tip("blocks and groups"))
     _settle()
-    tabs = window._lists_title.tabs
-    tab = tabs.tabRect(1)
-    assert tabs.tabText(1) == "Structure"
-    centre = tabs.mapTo(window, tab.center())
+    assert tabs.tabText(tabs.currentIndex()) == "Structure"
+    cabinet, drawer = scene.all()
+    assert cabinet.group_id and cabinet.group_id == drawer.group_id
+    tree = window.structure_panel.tree
+    group = tree.topLevelItem(0)
+    assert tree.topLevelItemCount() == 1 and group.childCount() == 2
+    assert group.isExpanded()
+    for row in (group, group.child(0), group.child(1)):
+        centre = tree.viewport().mapTo(window,
+                                       tree.visualItemRect(row).center())
+        assert card.glow.geometry().contains(centre)
+        assert not card.geometry().contains(centre), "The card hides the tree"
+    box, corner = drawer.bbox(), card.geometry().topRight()
+    card.btn_next.click()
+    _settle()
+    assert card.geometry().topRight() == corner, "The card stays put"
+    assert len(scene.joints) == 1, "On to Joints, with the same drawer"
+    assert all(o.group_id is None for o in scene.all())
+    assert scene.all()[1].bbox()[0] == pytest.approx(box[0], abs=1e-5)
+    card.btn_next.click()
+    _settle()
+    assert not scene.all() and tabs.currentIndex() == page
+
+
+def test_the_structure_tip_leaves_a_drawing_alone(open_window):
+    from blackbyrd3d.core import geometry
+    window = open_window()
+    window.scene.add(geometry.make_box((0, 0, 0), 5, 5, 5))
+    card = byrdie_tips.show_tips(window, _tip("blocks and groups"))
+    _settle()
+    assert len(window.scene.all()) == 1
+    assert card.glow.isVisible()
+    card.dismiss()
+    assert window._lists.currentWidget() is window.layers_panel
+
+
+def test_the_joints_tip_brings_a_drawer_that_slides(open_window):
+    window = open_window()
+    scene, tabs = window.scene, window._lists_title.tabs
+    layers, page = len(scene.layers.all()), tabs.currentIndex()
+    card = byrdie_tips.show_tips(window, _tip("Joints"))
+    _settle()
+    cabinet, drawer = scene.all()
+    (joint,) = scene.joints
+    assert joint.home == 4.5 and abs(joint.value() - 4.5) < 1e-6
+    assert tabs.tabText(tabs.currentIndex()) == "Joints"
+    row = window.joints_panel.rows[joint.id]
+    slider = row.slider
+    centre = slider.mapTo(window, slider.rect().center())
     assert card.glow.isVisible() and card.glow.geometry().contains(centre)
-    assert not card.geometry().contains(centre), "The card hides the tab"
+    assert not card.geometry().contains(centre), "The card hides the slider"
+    still, before = cabinet.bbox(), scene.get(drawer.id).bbox()
+    slider.setValue(slider.maximum())
+    _settle()
+    assert scene.get(cabinet.id).bbox() == still
+    assert scene.get(drawer.id).bbox()[0][1] < before[0][1] - 4, "Opens"
+    card.btn_next.click()
+    _settle()
+    assert not scene.all() and not scene.joints
+    assert len(scene.layers.all()) == layers
+    assert tabs.currentIndex() == page
+    assert not tabs.isTabVisible(3), "No joints, no tab"
+    window.history.undo()
+    _settle()
+    assert not scene.all() and not scene.joints
+
+
+def test_the_drawer_goes_while_pose_is_running(open_window):
+    window = open_window()
+    card = byrdie_tips.show_tips(window, _tip("Joints"))
+    _settle()
+    window.run_command("pose")
+    _settle()
+    card.dismiss()
+    _settle()
+    assert window.processor.active is None
+    assert not window.scene.all() and not window.scene.joints
+
+
+def test_the_joints_tip_leaves_a_drawing_alone(open_window):
+    from blackbyrd3d.core import geometry
+    window = open_window()
+    window.scene.add(geometry.make_box((0, 0, 0), 5, 5, 5))
+    card = byrdie_tips.show_tips(window, _tip("Joints"))
+    _settle()
+    assert len(window.scene.all()) == 1 and not window.scene.joints
+    assert card.glow.isVisible(), "At the tab, with no joint to show"
 
 
 def test_the_units_tip_glows_at_the_units_button(open_window):
