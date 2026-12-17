@@ -387,8 +387,9 @@ class Studio:
 
     def intro(self, seconds: float = 1.2, over: float = 0.6):
         """The splash screen to begin with, which is what a player shows
-        before it plays, dissolving into the window."""
-        self.card = self._splash(99.0)
+        before it plays, dissolving into the window. Without the address,
+        which the player's controls would cover."""
+        self.card = self._splash(99.0, site=False)
         for _ in range(round(seconds * FPS)):
             self.put(self.card)
         n = round(over * FPS)
@@ -401,7 +402,7 @@ class Studio:
         for i in range(1, round(seconds * FPS) + 1):
             self.put(self._splash(i / FPS))
 
-    def _splash(self, t: float) -> QImage:
+    def _splash(self, t: float, site: bool = True) -> QImage:
         """The splash screen `t` seconds after it began to appear."""
         from blackbyrd3d.media.endcard import SITE
         from blackbyrd3d.ui import brand, splash
@@ -431,7 +432,7 @@ class Studio:
         p.setOpacity(shown(0.9))
         p.setPen(splash._MUTED)
         for text, y, px in (("LINUX   \u00b7   WINDOWS   \u00b7   MACOS",
-                             266, 10), (SITE, 286, 8)):
+                             266, 10), (SITE if site else "", 286, 8)):
             mono.setPixelSize(px)
             p.setFont(mono)
             p.drawText(QRectF(0, y, wide, 16),
