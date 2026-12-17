@@ -1640,6 +1640,17 @@ class MainWindow(QMainWindow):
         m_help = mb.addMenu("&Help")
         self._action(m_help, "Commands", None, self._show_commands)
         self._action(m_help, "Command Reference", None, self.show_help_browser)
+        from .examples import examples, wyrm_examples
+        self._examples_menu = m_help.addMenu("Examples")
+        self._examples_menu.setToolTipsVisible(True)
+        for listed, kind in ((examples(), ""), (wyrm_examples(), "Wyrm: ")):
+            if kind and listed:
+                self._examples_menu.addSeparator()
+            for path, title, about in listed:
+                self._examples_menu.addAction(
+                    kind + title,
+                    lambda checked=False, p=path: self._open_example(p)
+                ).setToolTip(about)
         self._action(m_help, "What's New", None, self.show_whats_new)
         self._action(m_help, "Tips", None, self.show_tips)
         self._action(m_help, "Check for Updates…", None,
@@ -3308,6 +3319,16 @@ class MainWindow(QMainWindow):
         else:
             QMessageBox.warning(self, "Open", f"File no longer exists:\n{path}")
             self._rebuild_recent_menu()      # prune it from the menu
+
+    def _open_example(self, path: str):
+        """Open an example as a copy, once what it replaces is saved: the
+        model, or for a graph the one open in Wyrm."""
+        if path.lower().endswith(".wyrm"):
+            if self.wyrm is not None and not self.wyrm.save_changes_first():
+                return
+        elif not self._save_changes_first():
+            return
+        self._open_path(path)
 
     def _clear_recent(self):
         self.cfg.set("recent_files", [])

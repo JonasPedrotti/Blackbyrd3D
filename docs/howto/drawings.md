@@ -94,7 +94,7 @@ copy.
 
 ## Reusing a layout
 
-`savelayout` writes the open layout to a `.byrdlayout` file: the paper, its
+`savelayout` writes the open layout to a `.prynt` file: the paper, its
 details, notes, dimensions, scale bars, north arrows and title block. `loadlayout` adds it
 to any drawing as a new sheet, converted to that drawing's units. The model
 itself is not in the file.

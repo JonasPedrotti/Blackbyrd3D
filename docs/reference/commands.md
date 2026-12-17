@@ -167,7 +167,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `northarrow` (`north`) | Place a north arrow on a layout. North is the model's Y axis, and the arrow turns with the plan detail under it, or the nearest one; its style, size, angle and colour are set in Properties. |
 | `printsheets` (`print`, `plot`) | Print sheets, or save them as PDF, SVG, DXF, PNG or JPG, choosing them from the set. |
 | `revision` | Add a row to this sheet's revision table (drawn by the title block). |
-| `savelayout` | Save the open layout to a file of its own (.byrdlayout), with its details, notes, dimensions and title block, to load in other drawings. |
+| `savelayout` | Save the open layout to a file of its own (.prynt), with its details, notes, dimensions and title block, to load in other drawings. |
 | `scalebar` | Place a scale bar on a layout. It follows the scale of the detail under it, or the nearest one; its style, lengths, units, lettering and colour are set in Properties. |
 | `sheetindex` | Place an index of all sheets as a note on the current layout. |
 | `text` (`note`, `textobject`, `textcurves`) | Place text: a note on a sheet, editable lettering in the model. |
