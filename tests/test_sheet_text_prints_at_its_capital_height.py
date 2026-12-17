@@ -23,7 +23,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QFontMetricsF, QImage, QPainter, QPen
 
 from blackbyrd3d.core.layout import (
-    AngularDim, Layout, Leader, LinearDim, RadialDim, TextNote, annotation_at)
+    AngularDim, Layout, Leader, LinearDim, RadialDim, ScaleBar, TextNote,
+    annotation_at)
 from blackbyrd3d.core.scene import Scene
 from blackbyrd3d.fileio.native import load_scene, save_scene
 from blackbyrd3d.ui import annot_paint
@@ -252,8 +253,8 @@ def test_the_sheets_own_text_keeps_its_size_either_way(tmp_path):
         def draw(painter, to_dev, k):
             annot_paint.draw_title_block(painter, to_dev, k, lay, 1, 1, scene)
             annot_paint.draw_revision_table(painter, to_dev, k, lay)
-            annot_paint.draw_scale_bar(painter, to_dev, k, 5.0, 60.0, 1.0,
-                                       scene)
+            annot_paint.draw_scale_bar(painter, to_dev, k,
+                                       ScaleBar(x=5.0, y=60.0), scene)
         return _render(draw, k=20.0)
 
     _saved_before(_drawing_with("dimension"), tmp_path / "old.byrd")

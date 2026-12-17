@@ -1157,6 +1157,108 @@ def _level(p):
     p.drawLine(QPointF(11, 1.5), QPointF(11, 20.5))
 
 
+def _sheet(p, gold):
+    """A page with a detail on it, and a gold arrow leaving or entering."""
+    p.drawRect(QRectF(2.5, 2.5, 14, 17))
+    p.save()
+    p.setPen(QPen(_STROKE, 1.2))
+    p.drawRect(QRectF(5.5, 5.5, 8, 5))
+    p.restore()
+    p.save()
+    p.setPen(QPen(_ACCENT, 1.9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                  Qt.PenJoinStyle.RoundJoin))
+    for a, b in zip(gold[:-1], gold[1:]):
+        if a is not None and b is not None:
+            p.drawLine(QPointF(*a), QPointF(*b))
+    p.restore()
+
+
+def _savelayout(p):
+    _sheet(p, ((9, 15), (20, 15), None, (16.8, 11.8), (20, 15), (16.8, 18.2)))
+
+
+def _loadlayout(p):
+    _sheet(p, ((20, 15), (9, 15), None, (12.2, 11.8), (9, 15), (12.2, 18.2)))
+
+
+def _detailmove(p):
+    """A detail's frame, its content moved by a gold four-way arrow."""
+    p.drawRect(QRectF(2, 2, 18, 18))
+    p.save()
+    p.setPen(QPen(_ACCENT, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        tip = QPointF(11 + 5.6 * dx, 11 + 5.6 * dy)
+        p.drawLine(QPointF(11, 11), tip)
+        for side in (1, -1):
+            p.drawLine(tip, QPointF(tip.x() - 2.1 * dx + 2.1 * side * dy,
+                                    tip.y() - 2.1 * dy + 2.1 * side * dx))
+    p.restore()
+
+
+def _scalebar(p):
+    """A scale bar in blocks, its ends marked."""
+    p.save()
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(_ACCENT)
+    for x in (2, 11):
+        p.drawRect(QRectF(x, 11, 4.5, 5))
+    p.restore()
+    p.drawRect(QRectF(2, 11, 18, 5))
+    for x in (2, 11, 20):
+        p.drawLine(QPointF(x, 6), QPointF(x, 8))
+
+
+def _northarrow(p):
+    """A circled N with north's gold stroke."""
+    p.drawEllipse(QPointF(11, 13), 7.2, 7.2)
+    p.save()
+    p.setPen(QPen(_STROKE, 1.4))
+    p.drawPolyline([QPointF(8.8, 16.6), QPointF(8.8, 10.6),
+                    QPointF(13.2, 16.6), QPointF(13.2, 10.6)])
+    p.setPen(QPen(_ACCENT, 1.9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    p.drawLine(QPointF(11, 1.6), QPointF(11, 8.2))
+    p.restore()
+
+
+def north_arrow_icon(style: str) -> QIcon:
+    """How a north arrow of a style looks."""
+    from ..core.layout import NorthArrow, north_arrow_parts
+
+    def draw(p):
+        circles, lines, fills = north_arrow_parts(
+            NorthArrow(x=11, y=9, size=13, style=style))
+        for x, y, r in circles:
+            p.drawEllipse(QPointF(x, SIZE - y), r, r)
+        for a, b in lines:
+            p.drawLine(QPointF(a[0], SIZE - a[1]), QPointF(b[0], SIZE - b[1]))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(_STROKE))
+        for poly in fills:
+            p.drawPolygon([QPointF(x, SIZE - y) for x, y in poly])
+    return QIcon(_Drawn(draw, SIZE, 1.2))
+
+
+def scale_bar_icon(style: str) -> QIcon:
+    """How a scale bar of a style looks, as wide as it is."""
+    from ..core.layout import ScaleBar, scale_bar_parts
+    w, h, k = 46, 14, 3
+    pix = QPixmap(w * k, h * k)
+    pix.setDevicePixelRatio(k)
+    pix.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pix)
+    p.setPen(QPen(_STROKE, 1.0))
+    boxes, lines, _texts = scale_bar_parts(
+        ScaleBar(x=1.5, y=3.5, style=style, divisions=4, length=10.75,
+                 height=7, labels="none"))
+    for x, y, bw, bh, filled in boxes:
+        p.setBrush(QBrush(_STROKE) if filled else Qt.BrushStyle.NoBrush)
+        p.drawRect(QRectF(x, h - y - bh, bw, bh))
+    for (ax, ay), (bx, by) in lines:
+        p.drawLine(QPointF(ax, h - ay), QPointF(bx, h - by))
+    p.end()
+    return QIcon(pix)
+
+
 def _walls(p, outline, walls):
     """A part seen from the side, its walls drawn thick in their colours."""
     p.fillPath(outline, _FILL)
@@ -1283,6 +1385,9 @@ _DRAWERS = {
     "group": _group, "ungroup": _ungroup,
     "custompreview": _custom_preview,
     "draftangle": _draftangle, "draftanalysis": _draftanalysis,
+    "detailmove": _detailmove, "scalebar": _scalebar,
+    "northarrow": _northarrow,
+    "savelayout": _savelayout, "loadlayout": _loadlayout,
 }
 
 

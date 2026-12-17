@@ -1323,13 +1323,15 @@ def _add_box(msp, x, y, w, h, attribs):
 
 
 def _add_sheet_text(msp, x, y, em, text, attribs, centred=False,
-                    right=False):
+                    right=False, middle=False):
     """Sheet text given as the font's em, as the print letters it, written
-    at the height of its capitals, which is what DXF calls its height."""
+    at the height of its capitals, which is what DXF calls its height.
+    `middle` centres it on a baseline at `y`, `centred` on its bottom."""
     from ezdxf.enums import TextEntityAlignment
     from ..core.text import cap_height_ratio
     if text:
-        align = (TextEntityAlignment.BOTTOM_CENTER if centred
+        align = (TextEntityAlignment.CENTER if middle
+                 else TextEntityAlignment.BOTTOM_CENTER if centred
                  else TextEntityAlignment.RIGHT if right
                  else TextEntityAlignment.LEFT)
         msp.add_text(text, height=em * cap_height_ratio(),
@@ -1422,7 +1424,8 @@ def export_layout_dxf(window, layout, path: str) -> list:
     for note in layout.notes:
         msp.add_text(note.text, height=note.height, dxfattribs={
             "layer": "ANNOT"}).set_placement((note.x, note.y))
-    from ..core.layout import font_size, resolve_associative
+    from ..core.layout import (font_size, north_arrow_parts,
+                               resolve_associative, scale_bar_parts)
     scene = window.scene
     resolve_associative(layout)
 
@@ -1465,17 +1468,33 @@ def export_layout_dxf(window, layout, path: str) -> list:
             msp.add_line(a, b, dxfattribs={"layer": "SHEET"})
         for tx, ty, em, text in texts:
             _add_sheet_text(msp, tx, ty, em, text, {"layer": "SHEET"})
-    for bar in getattr(layout, "scale_bars", []):
-        segments, texts = annot_paint.scale_bar_parts(bar[0], bar[1],
-                                                      bar[2], scene)
-        for sx, sy, sw, sh, filled in segments:
-            _add_box(msp, sx, sy, sw, sh, {"layer": "ANNOT"})
+    for bar in layout.scale_bars:
+        boxes, lines, texts = scale_bar_parts(bar, scene)
+        attribs = {"layer": "ANNOT"}
+        if bar.color:
+            attribs["true_color"] = _true_color(bar.color)
+        for a, b in lines:
+            msp.add_line(a, b, dxfattribs=dict(attribs))
+        for sx, sy, sw, sh, filled in boxes:
+            _add_box(msp, sx, sy, sw, sh, dict(attribs))
             if filled:
-                hatch = msp.add_hatch(dxfattribs={"layer": "ANNOT"})
+                hatch = msp.add_hatch(dxfattribs=dict(attribs))
                 hatch.paths.add_polyline_path(
                     [(sx, sy), (sx + sw, sy), (sx + sw, sy + sh),
                      (sx, sy + sh)], is_closed=True)
         for tx, ty, em, text in texts:
-            _add_sheet_text(msp, tx, ty, em, text, {"layer": "ANNOT"})
+            _add_sheet_text(msp, tx, ty, em, text, attribs, middle=True)
+    for arrow in layout.north_arrows:
+        circles, lines, fills = north_arrow_parts(arrow)
+        attribs = {"layer": "ANNOT"}
+        if arrow.color:
+            attribs["true_color"] = _true_color(arrow.color)
+        for x, y, r in circles:
+            msp.add_circle((x, y), r, dxfattribs=dict(attribs))
+        for a, b in lines:
+            msp.add_line(a, b, dxfattribs=dict(attribs))
+        for poly in fills:
+            msp.add_hatch(dxfattribs=dict(attribs)).paths.add_polyline_path(
+                poly, is_closed=True)
     doc.saveas(path)
     return written

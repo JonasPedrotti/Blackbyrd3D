@@ -7,13 +7,14 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from PySide6.QtCore import Qt, QPointF
+from PySide6.QtCore import Qt, QPointF, QRectF
 from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QPainter, QPen,
                            QPolygonF, QTransform)
 
 from ..core.layout import (MAX_PAPER_SEGMENTS, annotation_style, font_size,
-                           letters_capitals, measured_text, note_text_height,
-                           resolve_associative)
+                           letters_capitals, measured_text, north_arrow_parts,
+                           note_text_height,
+                           resolve_associative, scale_bar_parts)
 
 INK = QColor(25, 25, 30)
 DIM_INK = QColor(45, 70, 130)
@@ -389,45 +390,43 @@ def draw_title_block(painter, to_dev, k, layout, sheet_index=1,
         painter.drawText(int(to_dev(x, y)[0]), int(to_dev(x, y)[1]), text)
 
 
-def scale_bar_parts(x, y, scale_denom, scene=None):
-    """A scale bar as (segments, texts): five (x, y, w, h, filled) boxes
-    of a round model length, and its (x, baseline y, em mm, text) labels."""
-    # pick a nice model length per segment ~ 10mm of paper
-    target_model = 10.0 * scale_denom
-    mag = 10 ** math.floor(math.log10(max(target_model, 1e-9)))
-    for mult in (1, 2, 5, 10):
-        if mag * mult >= target_model:
-            seg_model = mag * mult
-            break
-    else:
-        seg_model = mag * 10
-    seg_mm = seg_model / scale_denom
-    segments = [(x + i * seg_mm, y, seg_mm, 1.8, i % 2 == 0)
-                for i in range(5)]
-    # The bar occupies y..y+1.8, so a baseline at y draws the labels through
-    # it: the leading digit of the total disappeared into the last black
-    # segment and the "0" vanished under the first.  They go below the bar.
-    label_y = y - 1.0
-    total = 5 * seg_model
-    text = scene.format_length(total) if scene else f"{total:g}"
-    texts = [(x, label_y, 2.4, "0"), (x + 5 * seg_mm, label_y, 2.4, text)]
-    return segments, texts
-
-
-def draw_scale_bar(painter, to_dev, k, x, y, scale_denom, scene=None):
-    """A labelled scale bar: five segments of a round model length."""
-    segments, texts = scale_bar_parts(x, y, scale_denom, scene)
-    painter.setPen(QPen(INK, max(0.25 * k, 1.0)))
-    for x0, y0, w, h, filled in segments:
-        painter.setBrush(INK if filled else QColor(255, 255, 255))
-        painter.drawRect(int(to_dev(x0, y0 + h)[0]),
-                         int(to_dev(x0, y0 + h)[1]),
-                         int(w * k), int(h * k))
+def draw_scale_bar(painter, to_dev, k, bar, scene=None):
+    """A scale bar in the style, colour and lettering it is set to."""
+    boxes, lines, texts = scale_bar_parts(bar, scene)
+    ink = INK if bar.color is None else QColor.fromRgbF(*bar.color[:3])
+    pen = QPen(ink, max(0.25 * k, 1.0))
+    pen.setCapStyle(Qt.PenCapStyle.SquareCap)     # corners meet
+    painter.setPen(pen)
+    for x, y, w, h, filled in boxes:
+        painter.setBrush(ink if filled else QColor(255, 255, 255))
+        painter.drawRect(QRectF(QPointF(*to_dev(x, y + h)),
+                                QPointF(*to_dev(x + w, y))))
     painter.setBrush(QColor(0, 0, 0, 0))
-    painter.setFont(_font(k, 2.4))
-    for tx, ty, _em, text in texts:
-        painter.drawText(int(to_dev(tx, ty)[0]), int(to_dev(tx, ty)[1]),
-                         text)
+    for a, b in lines:
+        _line(painter, to_dev, a, b)
+    for x, y, em, text in texts:
+        font = _font(k, em)
+        painter.setFont(font)
+        half = QFontMetricsF(font).horizontalAdvance(text) / 2
+        at, base = to_dev(x, y)
+        painter.drawText(QPointF(at - half, base), text)
+
+
+def draw_north_arrow(painter, to_dev, k, arrow, scene=None):
+    circles, lines, fills = north_arrow_parts(arrow)
+    ink = INK if arrow.color is None else QColor.fromRgbF(*arrow.color[:3])
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(ink)
+    for poly in fills:
+        painter.drawPolygon(QPolygonF([QPointF(*to_dev(*p)) for p in poly]))
+    pen = QPen(ink, max(0.25 * k, 1.0))
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    painter.setPen(pen)
+    painter.setBrush(QColor(0, 0, 0, 0))
+    for x, y, r in circles:
+        painter.drawEllipse(QPointF(*to_dev(x, y)), r * k, r * k)
+    for a, b in lines:
+        _line(painter, to_dev, a, b)
 
 
 def revision_table_parts(layout):
@@ -480,12 +479,8 @@ def draw_all(painter, to_dev, k, layout, scene=None, sheet_index=1,
     and a print does not: on paper a locked note is a note like any other.
     """
     resolve_associative(layout)
-    for draw, pool in ((draw_hatch, layout.hatches),
-                       (draw_note, layout.notes),
-                       (draw_leader, layout.leaders),
-                       (draw_lin_dim, layout.dims),
-                       (draw_radial_dim, layout.rdims),
-                       (draw_angular_dim, layout.adims)):
+
+    def draw_pool(draw, pool):
         for item in pool:
             if faded and item.item_locked:
                 painter.save()
@@ -494,8 +489,16 @@ def draw_all(painter, to_dev, k, layout, scene=None, sheet_index=1,
                 painter.restore()
             else:
                 draw(painter, to_dev, k, item, scene)
+
+    for draw, pool in ((draw_hatch, layout.hatches),
+                       (draw_note, layout.notes),
+                       (draw_leader, layout.leaders),
+                       (draw_lin_dim, layout.dims),
+                       (draw_radial_dim, layout.rdims),
+                       (draw_angular_dim, layout.adims)):
+        draw_pool(draw, pool)
     draw_title_block(painter, to_dev, k, layout, sheet_index, sheet_count,
                      scene)
     draw_revision_table(painter, to_dev, k, layout)
-    for bar in getattr(layout, "scale_bars", []):
-        draw_scale_bar(painter, to_dev, k, bar[0], bar[1], bar[2], scene)
+    draw_pool(draw_scale_bar, layout.scale_bars)
+    draw_pool(draw_north_arrow, layout.north_arrows)

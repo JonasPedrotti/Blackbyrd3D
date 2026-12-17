@@ -6486,7 +6486,8 @@ class Viewport(QOpenGLWidget):
         so there is nothing to tessellate: the sheet draws it the way it draws
         the details already on it.
         """
-        from ..core.layout import DetailView, Hatch, TextNote
+        from ..core.layout import (DetailView, Hatch, NorthArrow, ScaleBar,
+                                   TextNote)
         from ..core.picture import PictureShape
         from ..core.text_object import TextShape
         self._ghost_texts = ([shape] if isinstance(shape, TextShape)
@@ -6496,9 +6497,17 @@ class Viewport(QOpenGLWidget):
         self._ghost_picture = None
         self.layout_view._ghost_picture = None
         had_note = (self.layout_view._ghost_note is not None
-                    or self.layout_view._ghost_hatch is not None)
+                    or self.layout_view._ghost_hatch is not None
+                    or self.layout_view._ghost_symbol is not None)
         self.layout_view._ghost_note = None
         self.layout_view._ghost_hatch = None
+        self.layout_view._ghost_symbol = None
+        if isinstance(shape, (NorthArrow, ScaleBar)):
+            self.layout_view.set_ghost_detail(None)
+            self.layout_view._ghost_symbol = shape
+            self._ghost = None
+            self.update()
+            return
         if isinstance(shape, Hatch):
             # a sheet's hatch, about to be placed: drawn the way it will be
             self.layout_view.set_ghost_detail(None)

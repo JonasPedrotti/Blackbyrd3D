@@ -37,7 +37,7 @@ def test_a_sheet_hides_the_model_tools(win):
     before = _off(w)
     assert not before & MODEL_ONLY
     w.switch_space(lay.id)
-    assert _off(w) == before | MODEL_ONLY
+    assert _off(w) == (before | MODEL_ONLY) - {"layout"}
     assert w._toolbar_category_shown("cam")
     w.switch_space("model")
     assert _off(w) == before
@@ -49,6 +49,6 @@ def test_what_the_user_hid_stays_hidden_on_either_side(win):
     before = _off(w)
     assert "curves" in before
     w.switch_space(lay.id)
-    assert _off(w) == before | MODEL_ONLY
+    assert _off(w) == (before | MODEL_ONLY) - {"layout"}
     w.switch_space("model")
     assert _off(w) == before

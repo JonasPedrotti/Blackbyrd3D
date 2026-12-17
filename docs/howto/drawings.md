@@ -92,11 +92,21 @@ Shift-drag a plane pad to scale equally along its two coloured axes while
 leaving the axis normal to the pad unchanged. Alt+Shift makes and scales a
 copy.
 
+## Reusing a layout
+
+`savelayout` writes the open layout to a `.byrdlayout` file: the paper, its
+details, notes, dimensions, scale bars, north arrows and title block. `loadlayout` adds it
+to any drawing as a new sheet, converted to that drawing's units. The model
+itself is not in the file.
+
+With a layout open, both sit on the toolbar, beside `detailmove`,
+`scalebar` and `northarrow`.
+
 ## Annotations
 
 `text`, `leader`, `dim`, `dimradius`,
 `dimdiameter`, `dimangle`, `hatch` (corner picks or **Mode=Region** to
-click inside linework), `scalebar`, `titleblock`, `sheetindex`,
+click inside linework), `scalebar`, `northarrow`, `titleblock`, `sheetindex`,
 `revision`.
 
 Everything on a sheet is clickable: drag to move, Delete to remove,
@@ -111,6 +121,17 @@ writes y. The reference height, size, suffix, a second line, unit, decimals
 and decimal mark are set in Properties, for every selected mark at once.
 `levelreference` picks the point that reads ±0, `sellevel` selects every
 mark and `levelcast` turns marks into plain curves, hatches and text.
+
+**Scale bars** (`scalebar`) follow the scale of the detail under them, or
+the nearest one. Properties has the style (step, blocks, double blocks,
+hollow, ticks, ruler or line), the scale, the units, the number and length of the
+divisions, the labels and the colour, for every picked bar at once. A step
+bar starts with one division and goes on in ever longer round steps: ten
+divisions of 10 m are marked 10, 25, 50 and 100.
+
+**North arrows** (`northarrow`) point along the model's Y axis and turn with
+the plan detail under them, or the nearest one. Where true north is not Y,
+set the angle in Properties, beside the style, size and colour.
 
 **Associative dimensions**: a `dim` picked fully inside a detail
 anchors to model space and re-projects when the detail pans or changes

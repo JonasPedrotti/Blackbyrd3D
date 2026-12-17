@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Layout tools on the toolbar.** While a layout is open the toolbar has
+  DetailMove, ScaleBar, NorthArrow, SaveLayout and LoadLayout; in model space
+  they stay away.
+- **North arrows.** NorthArrow places one on a layout, in five styles. It
+  turns with the view of its detail.
+- **Scale bars can be edited.** A scale bar is picked, moved and copied like
+  anything on a sheet, follows the scale of its detail, and has seven styles,
+  its lengths, units, labels and colour in Properties.
+- **Save a layout and load it elsewhere.** SaveLayout writes a sheet to a
+  `.byrdlayout` file, LoadLayout adds it to any drawing.
 - **The app icon matches a monochrome icon theme.** On COSMIC and KDE,
   with a theme such as YAMIS, the dock and app menu get a one-colour
   Blackbyrd3D icon. Settings > Display > App icon picks it by hand.

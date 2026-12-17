@@ -15,7 +15,7 @@ import re
 import uuid
 from dataclasses import dataclass, field, fields, replace
 
-from ..utils.units import TO_MM, paper_units, parse_length
+from ..utils.units import TO_MM, format_length, paper_units, parse_length
 
 # landscape (width, height) in mm
 PAPER_SIZES = {
@@ -329,6 +329,264 @@ class AngularDim:
     y2: float = 0.0
     radius: float = 15.0   # arc placement radius, mm
     item_locked: bool = False  # by `lock` (see DetailView)
+
+
+# How a scale bar can be drawn, as (style, name), in the order Properties
+# lists them.
+SCALE_BAR_STYLES = (("step", "Step"), ("bar", "Blocks"),
+                    ("double", "Double blocks"), ("hollow", "Hollow"),
+                    ("ticks", "Ticks"), ("ruler", "Ruler"), ("line", "Line"))
+# The units a scale bar can read in, whatever the document's are.
+SCALE_BAR_UNITS = {**TO_MM, "km": 1e6}
+
+
+@dataclass
+class ScaleBar:
+    """A scale bar on the paper: `divisions` round model lengths side by
+    side from (x, y), the bar's bottom-left corner."""
+    id: str = field(default_factory=_uid)
+    x: float = 0.0
+    y: float = 0.0
+    scale_denom: float = 1.0   # model units to the paper mm
+    detail_id: str = ""        # the detail whose scale it follows, if any
+    style: str = "step"        # one of SCALE_BAR_STYLES
+    divisions: int = 5
+    length: float = 0.0        # one division, model units; 0 -> a round one
+    units: str = ""            # what it reads in; "" -> the document's
+    height: float = 1.8        # mm
+    text_height: float = 2.4   # the lettering's em, mm
+    labels: str = "all"        # "ends", "all" or "none"
+    labels_above: bool = True
+    show_scale: bool = False   # the scale too, as 1:100
+    color: tuple | None = None     # None -> the sheet's ink
+    item_locked: bool = False  # by `lock` (see DetailView)
+
+
+def scale_bar_division(bar, units: str) -> float:
+    """One division of a scale bar in model units: its own length, or the
+    round one in the units it reads in that takes 10 mm of paper or more."""
+    if bar.length > 0:
+        return bar.length
+    per = SCALE_BAR_UNITS.get(bar.units or units, TO_MM[units]) / TO_MM[units]
+    target = 10.0 * bar.scale_denom / per
+    mag = 10 ** math.floor(math.log10(max(target, 1e-9)))
+    round_length = next(mag * m for m in (1, 2, 5, 10, 20)
+                        if mag * m >= target * (1 - 1e-9))
+    return round_length * per
+
+
+def step_marks(first: float, total: float) -> list:
+    """Where a step bar steps: after its first division, then at round
+    lengths ever farther apart, 10, 25, 50, 100. None has more decimals
+    than the first, and a bar of under ten divisions takes fewer."""
+    apart = 2.0 if total >= 10 * first * (1 - 1e-9) else 2.5
+    places = next((p for p in range(9)
+                   if math.isclose(round(first, p), first, rel_tol=1e-9)), 9)
+    marks, gap = [first], first
+    for power in range(math.floor(math.log10(first)),
+                       math.ceil(math.log10(total)) + 1):
+        for m in (1, 2, 2.5, 5):
+            mark = m * 10.0 ** power
+            wider = mark - marks[-1]
+            if (math.isclose(round(mark, places), mark, rel_tol=1e-9)
+                    and mark >= apart * marks[-1] * (1 - 1e-9)
+                    and wider > gap * (1 + 1e-9)
+                    and total - mark > wider * (1 + 1e-9)):
+                marks.append(mark)
+                gap = wider
+    return marks if total <= first * (1 + 1e-9) else [*marks, total]
+
+
+def scale_bar_parts(bar, scene=None) -> tuple:
+    """A scale bar as (boxes, lines, texts) in paper millimetres: boxes
+    (x, y, w, h, filled), lines (a, b) and texts (middle x, baseline y, em,
+    text)."""
+    from .text import cap_height_ratio, text_advance
+    units = getattr(scene, "units", "mm")
+    division = scale_bar_division(bar, units)
+    n = max(int(bar.divisions), 1)
+    step = division / bar.scale_denom
+    x, y, h, end = bar.x, bar.y, bar.height, bar.x + n * step
+    own = bar.units or units
+    per = SCALE_BAR_UNITS.get(own, TO_MM[units]) / TO_MM[units]
+    # what is marked along it, in the units it reads in
+    marks = [0.0, *(step_marks(division / per, n * division / per)
+                    if bar.style == "step" else
+                    [i * division / per for i in range(1, n + 1)])]
+
+    def along(mark):
+        return x + mark * per / bar.scale_denom
+    boxes, lines = [], []
+
+    def tick(at, tall):
+        lines.append(((at, y), (at, y + tall)))
+
+    if bar.style == "step":
+        # over, then under, changing sides at every mark
+        for i, mark in enumerate(marks):
+            tick(along(mark), h)
+            if i:
+                side = y + h if i % 2 else y
+                lines.append(((along(marks[i - 1]), side),
+                              (along(mark), side)))
+    elif bar.style in ("ticks", "ruler", "line"):
+        lines.append(((x, y), (end, y)))
+        for i in range(n + 1):
+            if bar.style != "line" or i in (0, n):
+                tick(x + i * step, h)
+            if bar.style == "ruler" and i < n:
+                for j in range(1, 5):
+                    tick(x + (i + j / 5) * step, h / 2)
+    elif bar.style == "double":
+        for i in range(n):
+            boxes.append((x + i * step, y, step, h / 2, i % 2 == 1))
+            boxes.append((x + i * step, y + h / 2, step, h / 2, i % 2 == 0))
+    else:
+        for i in range(n):
+            boxes.append((x + i * step, y, step, h,
+                          bar.style != "hollow" and i % 2 == 0))
+
+    em = bar.text_height
+    gap = 0.35 * em
+    below, above = y - gap - em * cap_height_ratio(), y + h + gap
+    texts = []
+    if bar.labels != "none":
+        marked = own in ("ft", "in")     # each length has its own mark
+        # a step names its unit in place of the zero, the rest at the end
+        ahead = bar.style == "step" and not marked
+
+        def said(mark):
+            if not mark:
+                return own if ahead else "0"
+            text = format_length(mark, own)
+            return text if marked or (mark == marks[-1] and not ahead) \
+                else text.removesuffix(f" {own}")
+
+        def label(mark):
+            text = said(mark)
+            half = text_advance(text) * em / 2
+            at = along(mark)
+            return at - half, at + half, (
+                at, above if bar.labels_above else below, em, text)
+
+        first, last = label(marks[0]), label(marks[-1])
+        texts.append(first[2])
+        reach = first[1]
+        for mark in marks[1:-1] if bar.labels == "all" else ():
+            # one that would run into its neighbour is left out
+            left, right, text = label(mark)
+            if left > reach + gap and right < last[0] - gap:
+                texts.append(text)
+                reach = right
+        texts.append(last[2])
+    if bar.show_scale:
+        texts.append(((x + end) / 2, below if bar.labels_above else above, em,
+                      format_scale(bar.scale_denom, units)))
+    return boxes, lines, texts
+
+
+def _nearest_detail(details: list, x: float, y: float) -> DetailView | None:
+    """The topmost detail under (x, y), or else the nearest."""
+    def away(d):
+        return math.hypot(max(d.x - x, 0.0, x - d.x - d.w),
+                          max(d.y - y, 0.0, y - d.y - d.h))
+    return min(reversed(details), key=away, default=None)
+
+
+def detail_for_scale(layout, x: float, y: float) -> DetailView | None:
+    """The detail a scale bar at (x, y) speaks for: the one under it, or
+    the nearest. A perspective one has no scale to show."""
+    return _nearest_detail([d for d in layout.details if not d.perspective],
+                           x, y)
+
+
+# How a north arrow can be drawn, as (style, name), in the order Properties
+# lists them.
+NORTH_ARROW_STYLES = (("circle", "Circle"), ("needle", "Needle"),
+                      ("arrow", "Arrow"), ("star", "Star"), ("line", "Line"))
+
+
+@dataclass
+class NorthArrow:
+    """A north arrow on the paper, about its middle (x, y). North is the
+    model's Y axis, turned by `angle`."""
+    id: str = field(default_factory=_uid)
+    x: float = 0.0
+    y: float = 0.0
+    size: float = 10.0         # mm across
+    angle: float = 0.0         # degrees anticlockwise
+    detail_id: str = ""        # the detail whose view it turns with, if any
+    view_angle: float = 0.0    # where that view has the Y axis
+    style: str = "circle"      # one of NORTH_ARROW_STYLES
+    letter: bool = True        # the N
+    color: tuple | None = None     # None -> the sheet's ink
+    item_locked: bool = False  # by `lock` (see DetailView)
+
+
+def north_arrow_parts(arrow) -> tuple:
+    """A north arrow as (circles, lines, fills) in paper millimetres:
+    circles (x, y, radius), lines (a, b) and filled polygons [points]."""
+    # drawn pointing up, a radius of one, then sized and turned
+    circles, lines, fills = [], [], []
+
+    def outline(pts):
+        lines.extend(zip(pts, [*pts[1:], pts[0]]))
+
+    n_low, n_high = 1.2, 1.8
+    if arrow.style == "needle":
+        circles.append((0.0, 0.0, 1.0))
+        tip, notch = (0.0, 1.0), (0.0, -0.5)
+        outline([tip, (-0.5, -0.866), notch, (0.5, -0.866)])
+        fills.append([tip, (0.5, -0.866), notch])
+    elif arrow.style == "arrow":
+        fills.append([(0.0, 1.0), (-0.6, -1.0), (0.0, -0.55), (0.6, -1.0)])
+    elif arrow.style == "star":
+        for i in range(4):
+            a = math.pi / 2 * i
+            tip = (math.cos(a), math.sin(a))
+            sides = [(0.28 * math.cos(a + t), 0.28 * math.sin(a + t))
+                     for t in (-math.pi / 4, math.pi / 4)]
+            outline([(0.0, 0.0), sides[0], tip, sides[1]])
+            lines.append(((0.0, 0.0), tip))
+            fills.append([(0.0, 0.0), sides[0], tip])
+    elif arrow.style == "line":
+        lines += [((0.0, -1.0), (0.0, 1.0)), ((0.0, 1.0), (-0.3, 0.5)),
+                  ((0.0, 1.0), (0.3, 0.5))]
+    else:
+        circles.append((0.0, 0.0, 1.0))
+        lines.append(((0.0, 0.47), (0.0, 1.5)))
+        n_low, n_high = -0.5, 0.47
+    if arrow.letter:
+        half = (n_high - n_low) * 0.32
+        pts = [(-half, n_low), (-half, n_high), (half, n_low), (half, n_high)]
+        lines += zip(pts[:-1], pts[1:])
+
+    r = arrow.size / 2
+    a = math.radians(arrow.angle + arrow.view_angle)
+    c, s = r * math.cos(a), r * math.sin(a)
+
+    def at(p):
+        return (arrow.x + p[0] * c - p[1] * s, arrow.y + p[0] * s + p[1] * c)
+
+    return ([(*at((cx, cy)), cr * r) for cx, cy, cr in circles],
+            [(at(p), at(q)) for p, q in lines],
+            [[at(p) for p in poly] for poly in fills])
+
+
+def detail_north(detail) -> float | None:
+    """Where a detail shows the model's Y axis, in degrees anticlockwise
+    from up the sheet, or None for a view from the side."""
+    direction, right, up = detail_basis(detail)
+    if abs(direction[2]) < 0.3:
+        return None
+    return round(math.degrees(math.atan2(-right[1], up[1])), 6) + 0.0
+
+
+def detail_for_north(layout, x: float, y: float) -> DetailView | None:
+    """The detail a north arrow at (x, y) speaks for: the one under it, or
+    the nearest, of those that look down on the model."""
+    return _nearest_detail([d for d in layout.details
+                            if detail_north(d) is not None], x, y)
 
 
 @dataclass
@@ -923,8 +1181,18 @@ def detail_model_point(detail, px: float, py: float,
 
 
 def resolve_associative(layout):
-    """Refresh paper coordinates of detail-anchored dimensions."""
+    """Refresh paper coordinates of detail-anchored dimensions, and the
+    scale bars and north arrows that follow a detail."""
     details = {d.id: d for d in layout.details}
+    for arrow in layout.north_arrows:
+        det = details.get(arrow.detail_id)
+        north = detail_north(det) if det is not None else None
+        if north is not None:
+            arrow.view_angle = north
+    for bar in layout.scale_bars:
+        det = details.get(bar.detail_id)
+        if det is not None and not det.perspective:
+            bar.scale_denom = det.scale_denom
     for dim in layout.dims:
         det = details.get(getattr(dim, "detail_id", ""))
         if det is None or dim.m1 is None or dim.m2 is None:
@@ -965,7 +1233,8 @@ def annotation_at(layout, px: float, py: float, tol: float = 2.0,
                   scene=None, locked: bool = True):
     """Topmost annotation near a paper point -> (kind, obj) or None.
 
-    Kinds: note, leader, dim, rdim, adim, hatch (dims before hatches so
+    Kinds: note, leader, scalebar, north, dim, rdim, adim, hatch (dims before
+    hatches so
     outlines don't shadow them). `locked=False` passes over what `lock`
     has locked, as a pick must: what is under it is found instead."""
     def topmost(pool):
@@ -975,6 +1244,14 @@ def annotation_at(layout, px: float, py: float, tol: float = 2.0,
         x0, y0, x1, y1 = annotation_bounds("note", note, scene)
         if x0 - tol <= px <= x1 + tol and y0 - tol <= py <= y1 + tol:
             return ("note", note)
+    for bar in topmost(layout.scale_bars):
+        x0, y0, x1, y1 = annotation_bounds("scalebar", bar, scene)
+        if x0 - tol <= px <= x1 + tol and y0 - tol <= py <= y1 + tol:
+            return ("scalebar", bar)
+    for arrow in topmost(layout.north_arrows):
+        x0, y0, x1, y1 = annotation_bounds("north", arrow, scene)
+        if x0 - tol <= px <= x1 + tol and y0 - tol <= py <= y1 + tol:
+            return ("north", arrow)
     for dim in topmost(layout.dims):
         import numpy as np
         a = np.array([dim.x1, dim.y1])
@@ -1134,7 +1411,7 @@ def _point_in_poly(px: float, py: float, pts: list) -> bool:
 
 def move_annotation(kind: str, obj, dx: float, dy: float):
     """Translate any annotation by paper millimetres."""
-    if kind == "note":
+    if kind in ("note", "scalebar", "north"):
         obj.x += dx
         obj.y += dy
     elif kind == "dim":
@@ -1262,6 +1539,23 @@ def transform_sheet_item(kind: str, obj, matrix, size: float = 1.0,
             x0, y0, x1, y1 = annotation_bounds("note", obj, scene)
             obj.x += middle[0] - (x0 + x1) / 2
             obj.y += middle[1] - (y0 + y1) / 2
+    elif kind == "north":
+        obj.x, obj.y = at(obj.x, obj.y)
+        obj.size *= abs(float(size))
+        if turns and not flips:
+            obj.angle = (obj.angle + math.degrees(
+                math.atan2(linear[1, 0], linear[0, 0]))) % 360.0
+    elif kind == "scalebar":
+        # drawn level whatever turns it, and as long as its scale says
+        obj.height *= abs(float(size))
+        obj.text_height *= abs(float(size))
+        if turns:
+            x0, y0, x1, y1 = annotation_bounds("scalebar", obj, scene)
+            cx, cy = at((x0 + x1) / 2, (y0 + y1) / 2)
+            obj.x += cx - (x0 + x1) / 2
+            obj.y += cy - (y0 + y1) / 2
+        else:
+            obj.x, obj.y = at(obj.x, obj.y)
     elif kind == "dim":
         obj.x1, obj.y1 = at(obj.x1, obj.y1)
         obj.x2, obj.y2 = at(obj.x2, obj.y2)
@@ -1360,7 +1654,8 @@ def sheet_pools(layout) -> dict:
     """Where each kind of pickable thing on a sheet lives."""
     return {"note": layout.notes, "dim": layout.dims, "rdim": layout.rdims,
             "adim": layout.adims, "leader": layout.leaders,
-            "hatch": layout.hatches, "object": layout.objects,
+            "hatch": layout.hatches, "scalebar": layout.scale_bars,
+            "north": layout.north_arrows, "object": layout.objects,
             "detail": layout.details}
 
 
@@ -1392,7 +1687,9 @@ def copy_sheet_item(layout, kind: str, obj):
 def delete_annotation(layout, kind: str, obj) -> bool:
     pool = {"note": layout.notes, "dim": layout.dims,
             "rdim": layout.rdims, "adim": layout.adims,
-            "leader": layout.leaders, "hatch": layout.hatches}.get(kind)
+            "leader": layout.leaders, "hatch": layout.hatches,
+            "scalebar": layout.scale_bars,
+            "north": layout.north_arrows}.get(kind)
     if pool and obj in pool:
         pool.remove(obj)
         return True
@@ -1420,6 +1717,22 @@ def annotation_bounds(kind: str, obj, scene=None) -> tuple:
                    obj.x + w, obj.y + height)
         grow = obj.margin * height if obj.background else 0.0
         return (box[0] - grow, box[1] - grow, box[2] + grow, box[3] + grow)
+    if kind == "north":
+        circles, lines, fills = north_arrow_parts(obj)
+        pts = [p for line in (*lines, *fills) for p in line]
+        pts += [(x + d, y + d) for x, y, r in circles for d in (-r, r)]
+        xs, ys = zip(*pts)
+        return (min(xs), min(ys), max(xs), max(ys))
+    if kind == "scalebar":
+        from .text import cap_height_ratio, text_advance
+        boxes, lines, texts = scale_bar_parts(obj, scene)
+        spans = [(x, y, x + w, y + h) for x, y, w, h, _filled in boxes]
+        spans += [(*a, *b) for a, b in lines]
+        for x, y, em, text in texts:
+            half = text_advance(text) * em / 2
+            spans.append((x - half, y, x + half, y + em * cap_height_ratio()))
+        x0, y0, x1, y1 = zip(*spans)
+        return (min(x0), min(y0), max(x1), max(y1))
     if kind == "dim":
         import numpy as np
         a = np.array([obj.x1, obj.y1])
@@ -1470,6 +1783,16 @@ def sheet_item_linework(kind: str, obj, scene=None) -> list:
     if kind == "note":
         x0, y0, x1, y1 = annotation_bounds("note", obj, scene)
         return [([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], True)]
+    if kind == "north":
+        x0, y0, x1, y1 = annotation_bounds("north", obj, scene)
+        return [([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], True)]
+    if kind == "scalebar":
+        units = getattr(scene, "units", "mm")
+        end = obj.x + max(int(obj.divisions), 1) \
+            * scale_bar_division(obj, units) / obj.scale_denom
+        top = obj.y + obj.height
+        return [([(obj.x, obj.y), (end, obj.y), (end, top), (obj.x, top)],
+                 True)]
     if kind == "leader":
         return [(list(obj.points), False)]
     if kind == "hatch":
@@ -1530,7 +1853,8 @@ class Layout:
     hatches: list = field(default_factory=list)
     rdims: list = field(default_factory=list)
     adims: list = field(default_factory=list)
-    scale_bars: list = field(default_factory=list)   # [x, y, scale_denom]
+    scale_bars: list = field(default_factory=list)
+    north_arrows: list = field(default_factory=list)
     title_block: dict = field(default_factory=dict)
     revisions: list = field(default_factory=list)    # [[rev, date, note]]
     # per-kind name counters for `add`; not saved, because the names are, and
@@ -1568,8 +1892,12 @@ class Layout:
             if f.name in self._PAPER:
                 continue
             for item in getattr(dup, f.name) or ():
-                if hasattr(item, "id"):     # revisions and scale bars are
-                    item.id = _uid()        # bare lists, with no id to move
+                if hasattr(item, "id"):     # revisions are bare lists, with
+                    item.id = _uid()        # no id to move
+        # what follows a detail follows the copy of it
+        ids = dict(self.copied_details(dup))
+        for item in (*dup.dims, *dup.scale_bars, *dup.north_arrows):
+            item.detail_id = ids.get(item.detail_id, item.detail_id)
         return dup
 
     def copied_details(self, dup: Layout) -> list:
@@ -1606,7 +1934,8 @@ class Layout:
             if not dim.measures_paper:
                 dim.scale_denom *= factor
         for bar in self.scale_bars:
-            bar[2] *= factor
+            bar.scale_denom *= factor
+            bar.length *= factor
         if rescaled:
             for dim in self.dims:
                 if dim.m1 is not None:
@@ -1802,7 +2131,10 @@ def layouts_to_json(layouts: list) -> list:
             "hatches": [vars(x).copy() for x in lay.hatches],
             "rdims": [vars(x).copy() for x in lay.rdims],
             "adims": [vars(x).copy() for x in lay.adims],
-            "scale_bars": [list(b) for b in lay.scale_bars],
+            # a release from before scale bars had settings reads the first
+            "scale_bars": [[b.x, b.y, b.scale_denom] for b in lay.scale_bars],
+            "scale_bar_items": [vars(b).copy() for b in lay.scale_bars],
+            "north_arrows": [vars(a).copy() for a in lay.north_arrows],
             "title_block": dict(lay.title_block),
             "revisions": [list(r) for r in lay.revisions],
         })
@@ -1829,7 +2161,17 @@ def layouts_from_json(data: list) -> list:
                 pool.append(_rebuild(cls, d))
                 if key in ("dims", "rdims") and "measures_paper" not in d:
                     pool[-1].measures_paper = _drawn_on_paper(lay, pool[-1])
-        lay.scale_bars = [list(b) for b in ld.get("scale_bars", [])]
+        if "scale_bar_items" in ld:
+            lay.scale_bars = [_rebuild(ScaleBar, b)
+                              for b in ld["scale_bar_items"]]
+        else:
+            # drawn as they were then
+            lay.scale_bars = [ScaleBar(x=x, y=y, scale_denom=denom,
+                                       style="bar", divisions=5, labels="ends",
+                                       labels_above=False)
+                              for x, y, denom in ld.get("scale_bars", [])]
+        lay.north_arrows = [_rebuild(NorthArrow, a)
+                            for a in ld.get("north_arrows", [])]
         lay.title_block = dict(ld.get("title_block", {}))
         lay.revisions = [list(r) for r in ld.get("revisions", [])]
         layouts.append(lay)
