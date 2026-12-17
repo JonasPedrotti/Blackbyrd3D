@@ -60,6 +60,7 @@ tens of thousands of lines of code added or rewritten across some 700 files:
 - **Interoperability.** New file types, and better import of Rhino `.3dm`
   and DXF files.
 - **[Wyrm](#wyrm).** A node editor for driving the model from a graph.
+- **[Assembly](#assembly).** Joints that let the parts of a model move.
 
 ## Examples
 
@@ -70,8 +71,8 @@ before you draw a line.
 | --- | --- |
 | <img src="assets/examples/quarter.png" alt="A city quarter, half in plaster colour and half ghosted, with a clipping plane cutting open a building"> | <img src="assets/examples/flange.png" alt="Workshop drawing of a flanged hub: front view with countersunk holes and keyway, section A-A hatched and dimensioned"> |
 | **3D modelling** with solids, boolean operations, clipping planes, blocks, subobject transformation and display modes. | **2D drafting** with lineweights, material hatches, dimensions, level marks and text. |
-| <img src="assets/examples/stool-sheet.png" alt="Workshop drawing of a stool with crossed rails"> | <img src="assets/examples/scan.png" alt="Lidar point cloud of the mountain village Soglio on its terrace above the valley, coloured from the orthophoto"> |
-| **Workshop sheets** with live views of the solid model at 1:5. | **Point clouds** and JGW pictures in real-world coordinates, far from the origin. Data © swisstopo. |
+| <img src="assets/examples/arm-sheet.png" alt="Workshop drawing of an excavator arm: side view, top view and bucket linkage, with dimensions and a shaded view"> | <img src="assets/examples/scan.png" alt="Lidar point cloud of the mountain village Soglio on its terrace above the valley, coloured from the orthophoto"> |
+| **Workshop sheets** with live views of the solid model at 1:25. | **Point clouds** and JGW pictures in real-world coordinates, far from the origin. Data © swisstopo. |
 
 ## Wyrm
 
@@ -87,6 +88,31 @@ The example graph on Wyrm's start page turns a set of points into a terrain,
 cuts it into contours and tags the main ones with their height. Custom
 Preview components give the terrain, the contours and the labels a colour
 of their own.
+
+## Assembly
+
+Put parts together and watch them move.
+
+| | Command | What it does |
+| :---: | --- | --- |
+| <img src="assets/icons/mate.png" alt="Mate icon" width="36"> | **Mate** | Brings one part to another by a face, an edge or a corner. A screw lands in its hole with two clicks, and Copy puts one in every hole. |
+| <img src="assets/icons/hinge.png" alt="Hinge icon" width="36"> | **Hinge** | Joins two parts so that one turns on the other, like a door or a lever. |
+| <img src="assets/icons/slider.png" alt="Slider icon" width="36"> | **Slider** | Joins two parts so that one slides along the other, like a drawer or a piston. |
+| <img src="assets/icons/pose.png" alt="Pose icon" width="36"> | **Pose** | Moves the parts on their joints: drag them in the model, type a value or use a SpaceMouse. |
+
+The Joints panel lists every joint with a slider, a home position and
+limits. A right-click on the toolbar shows the Assembly tools there.
+
+<img src="assets/examples/arm-joints.png" alt="The excavator arm in Pose: the stick lit up with its hinge axis, the Joints panel with a slider for every joint on the right">
+
+Closed mechanisms move as one. In the excavator arm from the welcome
+screen, push a cylinder and the boom lifts, or pull the bucket and its
+linkage and cylinder follow. Joints are optional and hold nothing back:
+every part can still be edited as before.
+
+Many thanks to [Pr0polis](https://github.com/Pr0polis) for the ideas behind
+this, worked out in
+[blackbyrd3d-assembly-kinematik](https://github.com/Pr0polis/blackbyrd3d-assembly-kinematik).
 
 ## Download
 
@@ -139,7 +165,7 @@ help, they get fixed. Thanks in advance!
 | Milestone                 | Progress                         |
 | ------------------------- | -------------------------------- |
 | **1. Solid basics**       | `██████████████████░░` 90&nbsp;% |
-| **2. Expanding the base** | `███████████░░░░░░░░░` 55&nbsp;% |
+| **2. Expanding the base** | `████████████░░░░░░░░` 60&nbsp;% |
 | **3. Wyrm**               | `████████░░░░░░░░░░░░` 40&nbsp;% |
 | **4. Laser**              | `██░░░░░░░░░░░░░░░░░░` 10&nbsp;% |
 | **5. CAM**                | `█░░░░░░░░░░░░░░░░░░░` 5&nbsp;%  |

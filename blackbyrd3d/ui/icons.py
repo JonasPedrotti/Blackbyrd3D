@@ -1218,11 +1218,13 @@ def _arms(p, hub, solid, faded=()):
 
 
 def _mate(p):
-    """A part over the face it goes onto, that one in gold."""
-    part, face = QPainterPath(), QPainterPath()
-    part.addRoundedRect(QRectF(5, 3.5, 12, 10), 1.5, 1.5)
+    """A part over the face it goes onto, the two that meet in gold."""
+    part, under, face = QPainterPath(), QPainterPath(), QPainterPath()
+    part.addRoundedRect(QRectF(5, 3, 12, 10.5), 1.5, 1.5)
     _part(p, part)
-    face.addRoundedRect(QRectF(1, 16.2, 20, 2.8), 1, 1)
+    under.addRoundedRect(QRectF(4.15, 11.6, 13.7, 2.8), 1, 1)
+    p.fillPath(under, _ACCENT)
+    face.addRoundedRect(QRectF(1, 17.4, 20, 1.6), 0.8, 0.8)
     p.fillPath(face, _ACCENT)
 
 

@@ -581,6 +581,16 @@ def test_set_takes_where_it_stands_for_home_and_limits(window):
     assert now().home == pytest.approx(-20.0)
 
 
+def test_a_long_name_shows_from_its_start(window):
+    _base, _arm, joint = _pair(window.scene)
+    window.show_joints()
+    joints.change(window.scene, joint.id, name="Boom cylinder at the foot")
+    window.joints_panel.refresh()
+    name = window.joints_panel.rows[joint.id].name
+    assert name.cursorPosition() == 0
+    assert "Boom cylinder at the foot" in name.toolTip()
+
+
 def test_a_drag_turns_the_part_and_the_panel_follows(window):
     scene, pane = window.scene, window.viewport
     page = window._lists.indexOf(window.joints_panel)

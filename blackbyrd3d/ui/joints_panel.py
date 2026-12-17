@@ -53,7 +53,6 @@ class _Row(QFrame):
         mark.setToolTip(joint.kind)
         self.name = QLineEdit()
         self.name.setObjectName("name")
-        self.name.setToolTip("Click to rename")
         self.name.editingFinished.connect(self._rename)
         self.value = QLineEdit()
         self.value.setFixedWidth(76)
@@ -135,6 +134,8 @@ class _Row(QFrame):
         self.joint = joint
         if not self.name.hasFocus():
             self.name.setText(joint.name)
+            self.name.setCursorPosition(0)      # a long one from its start
+            self.name.setToolTip(f"{joint.name}\nClick to rename")
         for key, field in self.ends.items():
             if not field.hasFocus():
                 end = getattr(joint, key)
@@ -236,6 +237,7 @@ class _Row(QFrame):
 
     def _rename(self):
         name = self.name.text().strip()
+        self.name.setCursorPosition(0)
         if name == self.joint.name:
             return
         if not name or "=" in name or joints.find(self.panel.scene, name):
