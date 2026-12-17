@@ -122,7 +122,7 @@ Notably absent today:
 
 - The long tail of **specialist commands**: might come over time if requested
 - **SubD** modelling: Unlikely to be integrated any time soon.
-- A production **render engine**: also unlikely to be cooming any time soon.
+- A production **render engine**: also unlikely to be coming any time soon.
 - The third-party plugin ecosystem: Unlikely to be happening
 
 If a command you rely on is missing, ask for it on

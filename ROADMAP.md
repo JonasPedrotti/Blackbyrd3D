@@ -12,14 +12,13 @@ work, then everything else.
 ## 1. Solid basics
 
 Fixing, testing and more fixing. Before anything new gets built on top, what
-is already there has to be reliable.
+is already there has to be reliable: reported bugs and the ones still hiding
+get fixed, a growing test suite keeps them fixed, and Windows, macOS and
+Linux work the same way. The rough edges in the interface, file handling and
+performance get smoothed out along the way.
 
-- Fix the bugs that are reported and the ones that are still hiding.
-- Grow the test suite so fixed bugs stay fixed.
-- Smooth out rough edges in the interface, file handling and performance.
-- Keep Windows, macOS and Linux builds working the same way.
-- Drag and drop files into the window and choose what happens: open,
-  import or attach.
+- Attach a file that is dropped on the window, next to opening or
+  importing it.
 - Sign the Windows installer, through SignPath Foundation's free programme
   for open source, so Windows stops warning about an unknown publisher.
 - Linux: let a torn-off Wyrm window be dragged by its title bar again after
@@ -33,16 +32,14 @@ is already there has to be reliable.
 ## 2. Expanding the base
 
 More commands for modelling and drafting, so everyday work does not run
-into missing tools.
+into missing tools. That means the core modelling commands that are still
+missing, more dimensions, annotations and layout tools, and better import
+and export for common file formats.
 
-- Fill in the core modelling commands that are still missing.
-- Draft angles for moulded and cast parts: a `draftangle` command that
-  gives several faces an exact angle at once, from a pull direction and a
-  neutral plane, and a draft analysis with a pull direction and parting
-  plane of your choice, so faces on the other mould half no longer show as
-  undercuts.
-- More drafting tools: dimensions, annotations and layout.
-- Better import and export for common file formats.
+- Draft angles on single faces: `draftangle` for the faces you pick, with a
+  pull direction and neutral plane of your choice.
+- Draft analysis with a pull direction and parting plane of your choice, so
+  faces on the other mould half no longer show as undercuts.
 - Export a ready to render scene for Blender and Cycles, with cameras,
   lights and materials.
 - An anaglyph stereo view for red and cyan glasses, with adjustable eye
@@ -53,25 +50,37 @@ into missing tools.
 
 ## 3. Wyrm
 
-Grow the node editor into a real way to build and drive models.
+Grow the node editor into a real way to build and drive models. That takes
+more components for geometry, math, lists and data, more ways to drive the
+model from a graph and feed results back into it, better handling of large
+graphs and clearer feedback when something fails.
 
-- More components for geometry, math, lists and data.
-- More ways to drive the model from a graph and feed results back into it.
-- Better handling of large graphs and clearer feedback when something fails.
 - Loops: run part of a graph again and again, each pass building on the
   last, for growth, relaxation and other step by step forms.
 
-## 4. Laser
+## 4. Assembly
+
+Mate, Hinge, Slider and Pose are there. Next, moving a mechanism gets easier.
+
+- Gears and racks: one joint drives another at a ratio, in either direction.
+- Motors: a hinge or slider that runs at a constant speed or follows a
+  function.
+- Inverse kinematics: pull the last part of a chain, such as the bucket of
+  an excavator arm, and all the joints before it follow.
+- Send a part to a target point and let the joints work out how to get there.
+- Cams: a follower that moves along a given curve.
+
+## 5. Laser
 
 Laser cutting and engraving, primarily for **Ruida controllers**.
 
-- The basics: clean 2D output, with what is cut and what is engraved kept
-  apart, plus speed, power and passes per layer.
+- Clean 2D output, with what is cut and what is engraved kept apart.
+- Speed, power and passes per layer.
 - A preview that shows the job and its order before it runs.
 - Direct communication with your laser: send jobs, frame the work area and
   control the machine right from Blackbyrd3D.
 
-## 5. CAM
+## 6. CAM
 
 Basic CNC toolpaths, primarily for **GRBL** controllers, including the
 popular Arduino Nano based boards.
@@ -79,6 +88,8 @@ popular Arduino Nano based boards.
 - Simple 2D and 2.5D toolpaths: profiles, pockets and drilling.
 - Tool and material settings with sensible defaults.
 - G-code output that GRBL understands, and a preview of the toolpath.
+- Run G-code on a machine modelled in Blackbyrd3D, such as a 3D printer, and
+  watch its axes move.
 
 Ideas and requests are welcome on
 [GitHub](https://github.com/JonasPedrotti/Blackbyrd3D).
