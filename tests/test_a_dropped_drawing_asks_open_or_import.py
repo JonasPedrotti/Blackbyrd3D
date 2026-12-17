@@ -1,5 +1,6 @@
 """A drawing dropped on the window asks whether to open it or add its
-objects to the drawing that is open; other files are imported as before."""
+objects to the drawing that is open, and is opened at once when nothing
+is; other files are imported as before."""
 
 import pytest
 
@@ -63,12 +64,34 @@ def test_import_adds_the_objects_in_the_open_units(window, monkeypatch,
     assert window.scene.units == "mm"
 
 
+def test_with_nothing_open_it_opens_without_asking(window, monkeypatch,
+                                                   tmp_path):
+    path = _drawing_in_metres(window, tmp_path / "block.byrd")
+    window.start_new("mm")
+
+    assert _drop(window, monkeypatch, path, None) == []
+
+    assert len(window.scene.all()) == 1
+    assert window.ctx.current_path == path
+    assert _drop(window, monkeypatch, path, None) == [path]
+
+
+def test_an_emptied_drawing_still_asks(window, monkeypatch, tmp_path):
+    path = _drawing_in_metres(window, tmp_path / "block.byrd")
+    box = window.scene.add(g.make_box((0, 0, 0), 1, 1, 1))
+    window.scene.remove(box.id)
+
+    assert _drop(window, monkeypatch, path, None) == [path]
+    assert window.scene.all() == []
+
+
 def test_cancel_leaves_the_drawing_alone(window, monkeypatch, tmp_path):
     path = _drawing_in_metres(window, tmp_path / "block.byrd")
+    window.scene.add(g.make_box((5, 5, 5), 1, 1, 1))
 
     _drop(window, monkeypatch, path, None)
 
-    assert window.scene.all() == []
+    assert len(window.scene.all()) == 1
     assert window._pending_import_paths == []
 
 

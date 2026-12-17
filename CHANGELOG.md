@@ -37,6 +37,8 @@
   Mate, Hinge, Slider and Pose there, as Assembly.
 - **New example: an excavator arm.** It opens from the welcome screen in
   place of the stool, with joints to move and a workshop sheet.
+- **A dropped drawing opens at once when nothing is open.** The question
+  whether to open or import it only comes with a drawing already there.
 - **Zoom Extents finds models at survey coordinates.** It took them for a
   single point and zoomed into nothing.
 
