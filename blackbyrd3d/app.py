@@ -3427,7 +3427,8 @@ class MainWindow(QMainWindow):
                     return
                 self._pending_import_paths.pop(0)
                 from .ui.drop_prompt import OPEN, ask_drop
-                choice = ask_drop(self, path)
+                choice = (OPEN if self._nothing_open()
+                          else ask_drop(self, path))
                 if choice == OPEN:
                     if self._save_changes_first():
                         self._open_path(path)
@@ -3540,6 +3541,11 @@ class MainWindow(QMainWindow):
     @property
     def dirty(self) -> bool:
         return self.scene.revision != self._saved_revision
+
+    def _nothing_open(self) -> bool:
+        """A new drawing nothing has been done in."""
+        return not (getattr(self.ctx, "current_path", None) or self.dirty
+                    or self.scene.all())
 
     def mark_saved(self):
         self._saved_revision = self.scene.revision
