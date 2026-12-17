@@ -88,8 +88,10 @@ slide right and it moves right, push away and it gets smaller.
 Without a driver (Linux, Windows without 3DxWare), whether the puck
 moves the model or the camera, overall speed and,
 per axis, on/off, speed and invert live in *Settings → Mouse*, along with
-Dominant and whether push/pull or lift zooms;
-the `spacemouse` command shows status and a live axis readout (`Diag`).
+Dominant and whether push/pull or lift zooms.
+With something selected the puck moves that instead, and in `pose` it moves
+the part you click on its joint: turn the cap for a hinge, push it for a
+slider. The `spacemouse` command shows status and a live axis readout (`Diag`).
 
 ## Configuration
 
