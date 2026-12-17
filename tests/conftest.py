@@ -55,17 +55,16 @@ def _drops_import_without_asking(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _fresh_fillet_options():
-    """Fillet remembers its radius and Trim, Offset its distance, for as
-    long as the program runs; a test is a fresh program, not the one
+    """Fillet remembers its radius and Trim, Chamfer and Offset their
+    distance, for as long as the program runs; a test is a fresh program, not the one
     before it."""
     from blackbyrd3d.commands import edit
-    was = dict(edit._FILLET_STICKY)
-    offset_was = dict(edit._OFFSET_STICKY)
+    kept = [(d, dict(d)) for d in (edit._FILLET_STICKY, edit._CHAMFER_STICKY,
+                                   edit._OFFSET_STICKY)]
     yield
-    edit._FILLET_STICKY.clear()
-    edit._FILLET_STICKY.update(was)
-    edit._OFFSET_STICKY.clear()
-    edit._OFFSET_STICKY.update(offset_was)
+    for sticky, was in kept:
+        sticky.clear()
+        sticky.update(was)
 
 
 @pytest.fixture(scope="session", autouse=True)

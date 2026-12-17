@@ -403,6 +403,9 @@ def cmd_offset(ctx):
 # again, which is what a module holding them does by itself.
 _FILLET_STICKY = {"Radius": "0", "Trim": "Yes"}
 
+# The same for a chamfer: a distance, or d1,d2 where two curves took two.
+_CHAMFER_STICKY = {"Distance": "0"}
+
 
 def _fillet_choices() -> dict:
     """The options as they stand, the remembered value first so that it
@@ -415,6 +418,7 @@ def _fillet_choices() -> dict:
 @command("fillet")
 def cmd_fillet(ctx):
     """Round the corner between two curves, or fillet a solid's edges.
+    All rounds every edge of a solid or every corner of a polyline at once.
 
     The clicks say which corner: each curve is picked near the end that
     is to meet the other, which is also what decides which side of a
@@ -423,7 +427,7 @@ def cmd_fillet(ctx):
     Radius 0 is Rhino's sharp corner: the curves are cut back, or carried
     out, to the point they cross at, with no arc between them.
     """
-    from .solids_edit import cmd_filletedge
+    from .solids_edit import cmd_filletedge, work_on_all
 
     held = ctx.selection.objects()
     edge_objects = [ctx.scene.get(oid)
@@ -442,20 +446,37 @@ def cmd_fillet(ctx):
                         kinds=("curve", "solid", "surface"),
                         max_count=1, choices=_fillet_choices(),
                         number_option="Radius", want_point=True,
-                        want_edge=True, allow_preselected=False)
+                        want_edge=True, allow_preselected=False,
+                        light=True, extra_options=("All",))
+    if a == "All":
+        yield from _fillet_all(ctx, work_on_all)
+        return
     if a[0].kind != "curve":
+        _fillet_radius(ctx)          # one typed at the prompt opens the next
         yield from cmd_filletedge(ctx, objs=a)
         return
     near_a = ctx.pick_points.get(a[0].id)
     b = yield SelectReq("Select second curve", kinds=("curve",),
                         max_count=1, allow_preselected=False,
                         choices=_fillet_choices(), number_option="Radius",
-                        want_point=True)
+                        want_point=True, light=True, extra_options=("All",))
+    if b == "All":
+        yield from _fillet_all(ctx, work_on_all, a)
+        return
     near_b = ctx.pick_points.get(b[0].id)
     if b[0].id == a[0].id:
         _fillet_same_curve(ctx, a[0], near_a, near_b)
         return
     _fillet_the_corner(ctx, a[0], b[0], near_a, near_b)
+
+
+def _fillet_all(ctx, work_on_all, objs=None):
+    """With the first curve clicked it is made at once with the radius on
+    the prompt, as a click on the second would; otherwise it opens on it."""
+    if ctx.opt("Trim", _FILLET_STICKY["Trim"]) == "No":
+        ctx.echo("All always trims, Trim=No is not used here.")
+    radius = _fillet_radius(ctx)
+    yield from work_on_all(ctx, objs, size=radius if objs else None)
 
 
 def _fillet_same_curve(ctx, obj, near_a, near_b):
@@ -547,7 +568,7 @@ def cmd_filletcorners(ctx):
     """Round every corner of a polyline at once, straight and arc pieces alike."""
     from .solids_edit import _edge_size_req
     objs = yield SelectReq("Select polyline to fillet every corner of",
-                           kinds=("curve",), max_count=1)
+                           kinds=("curve",), max_count=1, light=True)
     read, req = _edge_size_req(
         ctx, objs, "Fillet radius (click, or type a number)",
         lambda r: g.fillet_corners(objs[0].shape, r))
@@ -569,10 +590,10 @@ def cmd_chamfercorners(ctx):
     """Bevel every sharp corner of a polyline at once with one distance."""
     from .solids_edit import _edge_size_req
     objs = yield SelectReq("Select polyline to chamfer every corner of",
-                           kinds=("curve",), max_count=1)
+                           kinds=("curve",), max_count=1, light=True)
     read, req = _edge_size_req(
         ctx, objs, "Chamfer distance (click, or type a number)",
-        lambda d: g.chamfer_corners(objs[0].shape, d))
+        lambda d: g.chamfer_corners(objs[0].shape, d), chamfer=True)
     dist = read((yield req))
     if dist < 1e-9:
         ctx.echo("Zero distance, nothing chamfered.")
@@ -1450,12 +1471,19 @@ def _parse_chamfer_distances(text: str, units: str):
     return d1, None
 
 
+def _chamfer_all(ctx, work_on_all, objs=None):
+    if ctx.opt("Trim", "Yes") == "No":
+        ctx.echo("All always trims, Trim=No is not used here.")
+    yield from work_on_all(ctx, objs, chamfer=True)
+
+
 @command("chamfer")
 def cmd_chamfer(ctx):
     """Bevel the corner between two curves, or inside a polyline, with a
-    straight cut-off, or bevel the edges of a solid clicked one by one."""
+    straight cut-off, or bevel the edges of a solid clicked one by one.
+    All bevels every edge of a solid or every corner of a polyline at once."""
     from .base import TextReq
-    from .solids_edit import cmd_chamferedge
+    from .solids_edit import cmd_chamferedge, work_on_all
 
     held = ctx.selection.objects()
     edge_objects = [ctx.scene.get(oid)
@@ -1472,14 +1500,22 @@ def cmd_chamfer(ctx):
                         kinds=("curve", "solid", "surface"),
                         max_count=1, choices=trim_choices,
                         want_point=True, want_edge=True,
-                        allow_preselected=False)
+                        allow_preselected=False, light=True,
+                        extra_options=("All",))
+    if a == "All":
+        yield from _chamfer_all(ctx, work_on_all)
+        return
     if a[0].kind != "curve":
         yield from cmd_chamferedge(ctx, objs=a)
         return
     near_a = ctx.pick_points.get(a[0].id)
     b = yield SelectReq("Select second curve", kinds=("curve",),
                         max_count=1, allow_preselected=False,
-                        choices=trim_choices, want_point=True)
+                        choices=trim_choices, want_point=True, light=True,
+                        extra_options=("All",))
+    if b == "All":
+        yield from _chamfer_all(ctx, work_on_all, a)
+        return
     near_b = ctx.pick_points.get(b[0].id)
     same_curve = (b[0].id == a[0].id)
     if same_curve:
@@ -1506,7 +1542,8 @@ def cmd_chamfer(ctx):
         joined, bevel = make(d1, d2, trim)
         return joined if trim else bevel
 
-    req = TextReq("Chamfer distance (or d1,d2)", default="0")
+    req = TextReq("Chamfer distance (or d1,d2)",
+                  default=_CHAMFER_STICKY["Distance"])
     req.choices = trim_choices
     req.preview_fn = ghost
     t = yield req
@@ -1517,6 +1554,8 @@ def cmd_chamfer(ctx):
     if d1 <= 0:
         ctx.echo("Zero distance, nothing chamfered.")
         return
+    _CHAMFER_STICKY["Distance"] = (f"{d1:g}" if d2 is None
+                                   else f"{d1:g},{d2:g}")
 
     trim = ctx.opt("Trim", "Yes") == "Yes"
     try:

@@ -47,11 +47,31 @@ def _echo_largest_fit(ctx, obj, radius, edges=None):
                  f"{best:.3g}.")
 
 
-def _edge_size_req(ctx, objs, prompt, build, base=None):
+def _last_size(chamfer: bool) -> str:
+    """The radius or distance used last, on curves or solids, as one
+    number: what the next fillet or chamfer opens on."""
+    from . import edit
+    if chamfer:
+        return edit._CHAMFER_STICKY["Distance"].partition(",")[0]
+    return edit._FILLET_STICKY["Radius"]
+
+
+def _keep_size(size, chamfer: bool):
+    from . import edit
+    if not isinstance(size, (int, float)) or size < 1e-9:
+        return
+    if chamfer:
+        edit._CHAMFER_STICKY["Distance"] = f"{size:g}"
+    else:
+        edit._FILLET_STICKY["Radius"] = f"{size:g}"
+
+
+def _edge_size_req(ctx, objs, prompt, build, base=None, chamfer=False):
     """A radius/chamfer distance dragged off the side of what is selected.
 
     `build(size)` returns the shape to ghost. The drag starts on the surface
     being cut back, so a 1 mm fillet on a 100 mm box is a 1 mm drag.
+    Enter takes the size used last; reading the answer remembers it.
     """
     from . import dragging
     from .base import PointReq
@@ -69,8 +89,18 @@ def _edge_size_req(ctx, objs, prompt, build, base=None):
         except g.GeometryError:
             return None
 
-    return read, PointReq(prompt, number_from=(base, side),
-                          rubber_from=base, preview_fn=_ghost)
+    def _answer(p):
+        size = read(p)
+        _keep_size(size, chamfer)
+        return size
+
+    req = PointReq(prompt, number_from=(base, side),
+                   rubber_from=base, preview_fn=_ghost)
+    last = float(_last_size(chamfer))
+    if last > 0:
+        req.default = tuple(b + last * d for b, d in zip(base, side))
+        req.default_text = f"{last:g}"
+    return _answer, req
 
 
 def _subobject_edge_map(ctx):
@@ -91,8 +121,9 @@ def _subobject_edge_map(ctx):
 @command("filletedge", aliases=("fe",))
 def cmd_filletedge(ctx, objs=None):
     """Fillet edges: click the edges to round, Enter, then the radius.
-    Edges Ctrl+Shift-picked beforehand are taken as they are, and a solid
-    picked whole has every edge rounded."""
+    All picks every edge of the solid clicked on. Edges Ctrl+Shift-picked
+    beforehand are taken as they are, and a solid picked whole has every
+    edge rounded."""
     # edges held before the command are taken as they are; one clicked
     # at its prompt (here or Fillet's/Chamfer's own) starts the picking
     asked = objs is not None
@@ -147,7 +178,8 @@ def _last_picked_edge_middle(ctx):
 
 def _more_edges(ctx, verb: str):
     """After a click took one edge: click more, Enter when done.
-    SelectChain adds the rest of the chain each picked edge is in."""
+    SelectChain adds the rest of the chain each picked edge is in, All
+    every sharp edge of the objects they are on, with no Enter after it."""
     from .base import EdgeReq
 
     def select_chain():
@@ -160,8 +192,114 @@ def _more_edges(ctx, verb: str):
                           for i in g.edge_chain(obj.shape, idx)]
         ctx.selection.set_subobjects(list(dict.fromkeys(grown)))
 
+    def select_all():
+        picks = list(ctx.selection.subobjects)
+        for oid in dict.fromkeys(oid for oid, _k, _i in picks):
+            obj = ctx.scene.get(oid)
+            if obj is not None:
+                picks += [(oid, "edge", i) for i in g.sharp_edges(obj.shape)]
+        ctx.selection.set_subobjects(list(dict.fromkeys(picks)))
+
     yield EdgeReq(f"Select more edges to {verb}, Enter when done",
-                  actions={"SelectChain": select_chain})
+                  actions={"SelectChain": select_chain, "All": select_all},
+                  finishing=("All",))
+
+
+def _run_of_curves(ctx, first) -> list:
+    """`first` and the open curves that carry on from it end to end, as the
+    single lines of an outline do. It stops where more than one meets an end."""
+    import math
+
+    def ends(obj):
+        return list(g.curve_endpoints(obj.shape))
+
+    loose = [(o, ends(o)) for o in ctx.scene.visible_objects()
+             if o.kind == "curve" and ctx.scene.is_selectable(o.id)
+             and not g.is_closed_curve(o.shape)]
+    run, taken = [first], {first.id}
+    open_ends = [(first.id, at) for at in ends(first)]
+    while open_ends:
+        came_from, at = open_ends.pop()
+        met = [(o, pts) for o, pts in loose if o.id != came_from
+               and min(math.dist(at, p) for p in pts) <= g.tol()]
+        if len(met) != 1 or met[0][0].id in taken:
+            continue
+        obj, pts = met[0]
+        run.append(obj)
+        taken.add(obj.id)
+        open_ends.append((obj.id, max(pts, key=lambda p: math.dist(at, p))))
+    return run
+
+
+def work_on_all(ctx, objs=None, chamfer=False, size=None):
+    """Fillet's and Chamfer's All: one size for every corner of the curves
+    and every edge of the solids. A single line or arc given in `objs` brings
+    the curves that carry on from it, joined into one as Fillet joins two.
+    The size is asked for unless `size` gives it."""
+    from ..utils.units import parse_length
+    from .base import TextReq
+    verb, size_name = (("chamfer", "distance") if chamfer
+                       else ("fillet", "radius"))
+    if objs is None:
+        objs = yield SelectReq(
+            f"Select solids, surfaces or polylines to {verb} everywhere",
+            kinds=("curve", "solid", "surface"), allow_preselected=False,
+            light=True)
+        run = []
+    else:
+        only = objs[0]
+        run = (_run_of_curves(ctx, only)
+               if only.kind == "curve" and len(g.edges_of(only.shape)) == 1
+               and not g.is_closed_curve(only.shape) else [])
+
+    def build(obj, size):
+        if obj.kind != "curve":
+            return g.fillet_edges(obj.shape, size, chamfer=chamfer)
+        corners = g.chamfer_corners if chamfer else g.fillet_corners
+        shape = (g.join_curves([o.shape for o in run]) if len(run) > 1
+                 else obj.shape)
+        made = corners(shape, size)
+        if abs(g.curve_length(made) - g.curve_length(shape)) < 1e-9:
+            raise g.GeometryError(f"no corner to {verb}")
+        return made
+
+    def ghost(text):
+        size = parse_length(text, ctx.scene.units)
+        if not size or size <= 0:
+            return None
+        return g.make_compound([build(o, size) for o in objs])
+
+    if not size:
+        req = TextReq(f"{verb.capitalize()} {size_name} for all",
+                      default=_last_size(chamfer))
+        req.preview_fn = ghost
+        size = parse_length((yield req), ctx.scene.units)
+    if size is None:
+        ctx.echo(f"Could not parse the {size_name}.")
+        return
+    if size <= 0:
+        ctx.echo(f"Zero {size_name}, nothing {verb}ed.")
+        return
+    _keep_size(size, chamfer)
+    done = []
+    for o in objs:
+        try:
+            done.append(ctx.scene.replace_shape(o.id, build(o, size)))
+        except g.GeometryError as exc:
+            ctx.echo(f"{o.name}: {exc}")
+            if o.kind != "curve" and not chamfer:
+                _echo_largest_fit(ctx, o, size)
+    if done:
+        for o in run[1:]:
+            ctx.scene.remove(o.id)
+        ctx.select_result([o for o in done if o.kind == "curve"])
+        ctx.echo(f"{verb.capitalize()}ed everything on {len(done)} "
+                 f"object(s) at {size:g}.")
+
+
+def _echo_whole_chain(ctx, obj):
+    ctx.echo(f"{obj.name}: the edge runs on smoothly and cannot be worked on "
+             "alone, so the whole chain was taken.")
 
 
 def _fillet_picked_edges(ctx, picked):
@@ -173,11 +311,11 @@ def _fillet_picked_edges(ctx, picked):
         if radius is None:
             return None
         return g.make_compound(
-            [g.fillet_edges(ctx.scene.get(oid).shape, radius, edges=edges)
+            [g.fillet_picked_edges(ctx.scene.get(oid).shape, radius, edges)[0]
              for oid, edges in picked.items()])
 
     req = TextReq("Fillet radius (start,end or u:r;u:r for variable)",
-                  default="0")
+                  default=_last_size(chamfer=False))
     req.preview_fn = ghost
     r_text = yield req
     radius = _parse_radius(ctx, r_text)
@@ -187,6 +325,7 @@ def _fillet_picked_edges(ctx, picked):
     if isinstance(radius, (int, float)) and radius <= 0:
         ctx.echo("Zero radius, nothing filleted.")
         return
+    _keep_size(radius, chamfer=False)
     transition = "smooth"
     if isinstance(radius, list):
         transition = yield OptionReq(
@@ -200,9 +339,15 @@ def _fillet_picked_edges(ctx, picked):
         span = [idx for (oid, kind, idx) in ctx.selection.subobjects
                 if oid == obj_id and kind == "edge"]
         try:
-            ctx.scene.replace_shape(
-                obj_id, g.fillet_edges(obj.shape, radius, edges=edges,
-                                       transition=transition))
+            if isinstance(radius, (int, float)):
+                shape, chain = g.fillet_picked_edges(obj.shape, radius, edges)
+            else:
+                chain = False
+                shape = g.fillet_edges(obj.shape, radius, edges=edges,
+                                       transition=transition)
+            ctx.scene.replace_shape(obj_id, shape)
+            if chain:
+                _echo_whole_chain(ctx, obj)
             done += len(edges)
             succeeded.add(obj_id)
         except g.GeometryError as exc:
@@ -235,8 +380,9 @@ def _fillet_picked_edges(ctx, picked):
 @command("chamferedge", aliases=("che",))
 def cmd_chamferedge(ctx, objs=None):
     """Chamfer edges: click the edges to bevel, Enter, then the distance.
-    Edges Ctrl+Shift-picked beforehand are taken as they are, and a solid
-    picked whole has every edge bevelled."""
+    All picks every edge of the solid clicked on. Edges Ctrl+Shift-picked
+    beforehand are taken as they are, and a solid picked whole has every
+    edge bevelled."""
     # edges held before the command are taken as they are; one clicked
     # at its prompt (here or Fillet's/Chamfer's own) starts the picking
     asked = objs is not None
@@ -256,10 +402,10 @@ def cmd_chamferedge(ctx, objs=None):
             ctx, [o for o in chosen if o is not None],
             "Chamfer distance (click, or type a number)",
             lambda d: g.make_compound(
-                [g.fillet_edges(ctx.scene.get(oid).shape, d, edges=edges,
-                                chamfer=True)
+                [g.fillet_picked_edges(ctx.scene.get(oid).shape, d, edges,
+                                       chamfer=True)[0]
                  for oid, edges in picked.items()]),
-            base=_last_picked_edge_middle(ctx))
+            base=_last_picked_edge_middle(ctx), chamfer=True)
         dist = read((yield req))
         if dist < 1e-9:
             ctx.echo("Zero distance, nothing chamfered.")
@@ -268,9 +414,11 @@ def cmd_chamferedge(ctx, objs=None):
         for obj_id, edges in picked.items():
             obj = ctx.scene.get(obj_id)
             try:
-                ctx.scene.replace_shape(
-                    obj_id, g.fillet_edges(obj.shape, dist, edges=edges,
-                                           chamfer=True))
+                shape, chain = g.fillet_picked_edges(obj.shape, dist, edges,
+                                                     chamfer=True)
+                ctx.scene.replace_shape(obj_id, shape)
+                if chain:
+                    _echo_whole_chain(ctx, obj)
                 done += len(edges)
             except g.GeometryError as exc:
                 ctx.echo(f"{obj.name}: {exc}")
@@ -280,7 +428,8 @@ def cmd_chamferedge(ctx, objs=None):
     read, req = _edge_size_req(
         ctx, objs, "Chamfer distance (click, or type a number)",
         lambda d: g.make_compound(
-            [g.fillet_edges(o.shape, d, chamfer=True) for o in objs]))
+            [g.fillet_edges(o.shape, d, chamfer=True) for o in objs]),
+        chamfer=True)
     dist = read((yield req))
     if dist < 1e-9:
         ctx.echo("Zero distance, nothing chamfered.")

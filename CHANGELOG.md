@@ -5,6 +5,21 @@
 - **The app icon matches a monochrome icon theme.** On COSMIC and KDE,
   with a theme such as YAMIS, the dock and app menu get a one-colour
   Blackbyrd3D icon. Settings > Display > App icon picks it by hand.
+- **Fillet and Chamfer have an All option.** It rounds or bevels every edge
+  of a solid, or every corner of a polyline, at once. After a click on a
+  single line it takes the whole outline the line belongs to.
+- **Fillet and Chamfer remember the last size.** The radius or distance
+  used last, on curves or solids, is offered again until the program is
+  closed.
+- **Fillet and Chamfer light up curves too.** The line or side of a
+  polyline a click would take lights up first, as edges do, and with All
+  the whole object.
+- **Fillet and Chamfer keep to the edges you pick.** A corner beside an
+  earlier fillet no longer takes the next side along; SelectChain still
+  picks the whole run.
+- **FilletCorners and ChamferCorners reach every corner.** Outlines joined
+  from lines drawn one by one, or made of a line and an arc, no longer
+  keep sharp corners or fail.
 
 ## 0.19.0
 

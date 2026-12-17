@@ -96,7 +96,7 @@ def test_select_chain_picks_the_whole_chain_at_once(env, monkeypatch):
     assert len(chain) >= 3
     proc.run("fillet")
     proc.click_edge(bar.id, first)
-    assert proc.keyword_chips() == ["SelectChain"]
+    assert proc.keyword_chips() == ["SelectChain", "All"]
     proc.provide_text("SelectChain")
     assert proc.busy
     assert sorted(i for _o, _k, i in proc.picked_edges()) == chain

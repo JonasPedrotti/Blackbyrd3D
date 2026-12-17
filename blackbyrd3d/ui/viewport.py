@@ -1040,13 +1040,20 @@ def rebased(pts, anchor):
     return (np.asarray(pts, np.float64) - anchor).astype(np.float32)
 
 
+# Lit to show which object a click takes, not parts the click asks for: the
+# click itself goes the usual way, the object chooser included.
+HINT_KINDS = ("object", "side")
+
+
 def part_outline(mesh, kind: str, index: int) -> tuple:
     """(triangle corners, outline segments) of a face or an edge, in the
     mesh's own coordinates. A face's outline is the triangle sides that
     only one of its triangles has."""
+    if kind == "object":
+        return mesh.local[mesh.triangles.ravel()], mesh.local_edges
     if kind == "vertex":
         return np.zeros((0, 3)), np.zeros((0, 2, 3))
-    if kind == "edge":
+    if kind in ("edge", "side"):
         return (np.zeros((0, 3)),
                 mesh.local_edges[np.asarray(mesh.edge_of_segment) == index])
     tris = mesh.triangles[np.asarray(mesh.face_of_triangle) == index]
@@ -8255,7 +8262,7 @@ class Viewport(QOpenGLWidget):
         if self._part_finder is None:
             return None
         found = self._part_finder(pos.x(), pos.y())
-        return found[0] if found else None
+        return found[0] if found and found[0][1] not in HINT_KINDS else None
 
     def _sibling_views(self) -> list:
         """Every pane in this window, this one included, or just this one
