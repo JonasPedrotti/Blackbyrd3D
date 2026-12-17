@@ -214,6 +214,6 @@ def test_the_launcher_picks_the_binding_at_the_one_moment_it_can():
     src = inspect.getsource(launcher.main)
     assert "match_pyopengl_to_qt()" in src, \
         "nothing tells PyOpenGL which binding Qt picked"
-    assert (src.index("QApplication(sys.argv)")
+    assert (src.index("QApplication(_qt_argv())")
             < src.index("match_pyopengl_to_qt()")
             < src.index("from .app import run_app"))

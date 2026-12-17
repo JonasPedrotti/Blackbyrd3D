@@ -138,7 +138,7 @@ def test_share_contexts_is_set_before_the_application_exists():
 
     src = inspect.getsource(launcher)
     called = src.index("set_default_gl_format()")
-    made = src.index("QApplication(sys.argv)")
+    made = src.index("QApplication(_qt_argv())")
     assert called < made, "share group set after the application was created"
 
 
