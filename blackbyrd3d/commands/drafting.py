@@ -132,6 +132,60 @@ def cmd_layout(ctx):
     scene.notify()
 
 
+@command("savelayout", mutates=False)
+def cmd_savelayout(ctx):
+    """Save the open layout to a file of its own (.byrdlayout), with its
+    details, notes, dimensions and title block, to load in other drawings."""
+    import os
+    from ..fileio import layout_file
+    from .file import _beside_project
+    lay = _active_layout(ctx)
+    if lay is None:
+        ctx.echo("Switch to the layout you want to save first.")
+        return
+        yield  # pragma: no cover
+    name = "".join("_" if c in '<>:"/\\|?*' else c for c in lay.name).strip()
+    path = yield FileReq(
+        "Layout file", save=True, title="Save layout",
+        default=_beside_project(ctx, (name or "layout") + layout_file.EXT),
+        filters=layout_file.FILTER)
+    path = os.path.abspath(os.path.expanduser(path.strip()))
+    if not path.lower().endswith(layout_file.EXT):
+        path += layout_file.EXT
+    try:
+        layout_file.save_layout(ctx.scene, lay, path)
+    except OSError as exc:
+        ctx.echo(f"Could not save the layout: {exc.strerror or exc}")
+        return
+    ctx.echo(f"Saved layout '{lay.name}' to {path}.")
+
+
+@command("loadlayout")
+def cmd_loadlayout(ctx):
+    """Add a layout saved with SaveLayout to this drawing as a new sheet,
+    and open it."""
+    import os
+    from ..fileio import layout_file
+    path = yield FileReq("Layout file", title="Load layout",
+                         filters=layout_file.FILTER)
+    path = os.path.abspath(os.path.expanduser(path.strip()))
+    try:
+        lay = layout_file.load_layout(ctx.scene, path)
+    except FileNotFoundError:
+        ctx.echo(f"File not found: {path}")
+        return
+    except OSError as exc:
+        ctx.echo(f"Could not read the layout: {exc.strerror or exc}")
+        return
+    except ValueError as exc:
+        ctx.echo(str(exc))
+        return
+    ctx.scene.notify()
+    if _window(ctx) is not None:
+        _window(ctx).switch_space(lay.id)
+    ctx.echo(f"Loaded layout '{lay.name}'.")
+
+
 # ------------------------------------------------------------------ details
 
 def _frame(a, b) -> tuple:
@@ -314,7 +368,7 @@ def detail_moved_onto(detail, model_pt, paper_pt) -> list:
     return [float(c) for c in np.asarray(detail.target, float) - shift]
 
 
-@command("detailmove")
+@command("detailmove", aliases=("movedetail",))
 def cmd_detailmove(ctx):
     """Move what a detail shows, the one you are inside or the one picked
     on the sheet: pick a point in the model, then where it goes on the
@@ -1570,20 +1624,66 @@ def cmd_titleblock(ctx):
 
 @command("scalebar", space="paper")
 def cmd_scalebar(ctx):
-    """Place a scale bar on a layout, at the scale of the detail under it."""
+    """Place a scale bar on a layout. It follows the scale of the detail
+    under it, or the nearest one; its style, lengths, units, lettering and
+    colour are set in Properties."""
     lay = _active_layout(ctx)
     if lay is None:
-        ctx.echo("Scale bars go on layouts — switch to one first.")
+        ctx.echo("Scale bars go on layouts. Switch to one first.")
         return
         yield  # pragma: no cover
-    pos = yield PointReq("Scale bar position")
+    from ..core.layout import ScaleBar, detail_for_scale
     units = ctx.scene.units
-    detail = lay.detail_at(pos[0], pos[1])
-    denom = detail.scale_denom if detail and not detail.perspective else (
-        lay.details[0].scale_denom if lay.details else 10.0 / TO_MM[units])
-    lay.scale_bars.append([pos[0], pos[1], denom])
-    ctx.scene.notify()
-    ctx.echo(f"Scale bar placed ({format_scale(denom, units)}).")
+    bar = ScaleBar()
+
+    def placed(at):
+        bar.x, bar.y = float(at[0]), float(at[1])
+        detail = detail_for_scale(lay, bar.x, bar.y)
+        bar.detail_id = detail.id if detail is not None else ""
+        # with nothing to follow, 1:10
+        bar.scale_denom = (detail.scale_denom if detail is not None
+                           else 10.0 / TO_MM[units])
+        return bar
+
+    placed((yield PointReq("Scale bar position", preview_fn=placed)))
+    lay.scale_bars.append(bar)
+    view = getattr(ctx.viewport, "layout_view", None)
+    if view is not None:
+        view.selected = [("scalebar", bar)]
+        view.corners = []
+    ctx.scene.notify("layouts")
+    ctx.echo(f"Scale bar placed ({format_scale(bar.scale_denom, units)}). "
+             "Edit it in Properties.")
+
+
+@command("northarrow", aliases=("north",), space="paper")
+def cmd_northarrow(ctx):
+    """Place a north arrow on a layout. North is the model's Y axis, and the
+    arrow turns with the plan detail under it, or the nearest one; its
+    style, size, angle and colour are set in Properties."""
+    lay = _active_layout(ctx)
+    if lay is None:
+        ctx.echo("North arrows go on layouts. Switch to one first.")
+        return
+        yield  # pragma: no cover
+    from ..core.layout import NorthArrow, detail_for_north, detail_north
+    arrow = NorthArrow()
+
+    def placed(at):
+        arrow.x, arrow.y = float(at[0]), float(at[1])
+        detail = detail_for_north(lay, arrow.x, arrow.y)
+        arrow.detail_id = detail.id if detail is not None else ""
+        arrow.view_angle = detail_north(detail) if detail is not None else 0.0
+        return arrow
+
+    placed((yield PointReq("North arrow position", preview_fn=placed)))
+    lay.north_arrows.append(arrow)
+    view = getattr(ctx.viewport, "layout_view", None)
+    if view is not None:
+        view.selected = [("north", arrow)]
+        view.corners = []
+    ctx.scene.notify("layouts")
+    ctx.echo("North arrow placed. Edit it in Properties.")
 
 
 @command("detailsection")

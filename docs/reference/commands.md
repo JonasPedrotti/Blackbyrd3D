@@ -143,7 +143,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `detaildelete` | Delete the detail you are in. |
 | `detaillock` | Lock or unlock a detail's view and scale; its frame still moves. |
 | `detailmode` | Set how the detail you are in draws the model: Technical, Wireframe, Shaded, Ghosted, Plaster or PlasterColor. Hidden lines are a switch of their own, in Properties. |
-| `detailmove` | Move what a detail shows, the one you are inside or the one picked on the sheet: pick a point in the model, then where it goes on the sheet, a corner or the middle of the detail's frame say. The frame stays where it is. |
+| `detailmove` (`movedetail`) | Move what a detail shows, the one you are inside or the one picked on the sheet: pick a point in the model, then where it goes on the sheet, a corner or the middle of the detail's frame say. The frame stays where it is. |
 | `detailscale` | Set the scale of the detail you are in, e.g. 1:20. |
 | `detailsection` | Cut the detail you are in with a section plane: what is in front is removed, cut faces are hatched. |
 | `dim` (`dimension`, `dimlinear`, `dimaligned`) | Linear dimension between two points, on a layout or in the model. Slanted points in the model, across the plane or through space, are dimensioned at once along their line. |
@@ -162,10 +162,13 @@ Commands that need a file open a filtered chooser by default. Append
 | `level` (`kote`, `spotelevation`, `levelmark`) | Level marks (Kote): click points and each gets its height written beside it, kept up to date when it moves. Type=Auto makes a plan mark in a top view and a side mark (triangle under a line) in a front, back, left or right view; Plan and Side force one. Type=Side on the Top plane makes a flat side mark that writes y, for a section drawn flat. Reference height, size, suffix, second line, unit, decimals, decimal mark and symbol are edited in Properties. |
 | `levelcast` (`castlevel`) | Cast level marks into ordinary objects: their lines become curves, the filled parts of the symbol solid hatches and the writing editable text, grouped per mark. The height is kept as it reads now and no longer follows the point. |
 | `levelreference` (`levelref`) | Set the reference height of level marks by picking a point: that point's height reads ±0 and every selected mark measures from it. |
+| `loadlayout` | Add a layout saved with SaveLayout to this drawing as a new sheet, and open it. |
 | `make2d` | Project the picked objects (or everything visible) to 2D curves as seen from the current view, hidden lines on their own layer. |
+| `northarrow` (`north`) | Place a north arrow on a layout. North is the model's Y axis, and the arrow turns with the plan detail under it, or the nearest one; its style, size, angle and colour are set in Properties. |
 | `printsheets` (`print`, `plot`) | Print sheets, or save them as PDF, SVG, DXF, PNG or JPG, choosing them from the set. |
 | `revision` | Add a row to this sheet's revision table (drawn by the title block). |
-| `scalebar` | Place a scale bar on a layout, at the scale of the detail under it. |
+| `savelayout` | Save the open layout to a file of its own (.byrdlayout), with its details, notes, dimensions and title block, to load in other drawings. |
+| `scalebar` | Place a scale bar on a layout. It follows the scale of the detail under it, or the nearest one; its style, lengths, units, lettering and colour are set in Properties. |
 | `sheetindex` | Place an index of all sheets as a note on the current layout. |
 | `text` (`note`, `textobject`, `textcurves`) | Place text: a note on a sheet, editable lettering in the model. |
 | `titleblock` | Add or edit the layout's title block: project, title and author; date, sheet and scale fill in themselves. |

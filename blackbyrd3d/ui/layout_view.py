@@ -287,6 +287,7 @@ class LayoutView:
         self.ghost_detail = None                 # detail a command is sizing
         self._ghost_note = None
         self._ghost_hatch = None                 # hatch a command is placing
+        self._ghost_symbol = None                # a scale bar, north arrow
         self._ghost_picture = None
         self.selected: list = []                 # [(kind, obj)] on this sheet
         self.corners: list = []                  # [(detail, index)] grips
@@ -1197,6 +1198,16 @@ class LayoutView:
             painter.setOpacity(.7)
             annot_paint.draw_hatch(painter, self.paper_to_screen,
                                    self.px_per_mm, self._ghost_hatch, scene)
+            painter.restore()
+        if self._ghost_symbol is not None:
+            from ..core.layout import ScaleBar
+            draw = (annot_paint.draw_scale_bar
+                    if isinstance(self._ghost_symbol, ScaleBar)
+                    else annot_paint.draw_north_arrow)
+            painter.save()
+            painter.setOpacity(.55)
+            draw(painter, self.paper_to_screen, self.px_per_mm,
+                 self._ghost_symbol, scene)
             painter.restore()
         # Last of all, over the ink and under nothing: a handle is a thing to
         # take hold of, so a detail's own linework must not cover it.

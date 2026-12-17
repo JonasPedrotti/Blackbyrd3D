@@ -34,18 +34,23 @@ from ..core.layers import (HATCH_BACKGROUND_NONE, HATCH_INK,
                            MIN_HATCH_SPACING, PATH_SEPARATOR,
                            hatch_token_rgb, section_fill_dict)
 from ..core.layout import (DETAIL_MODES, DETAIL_VIEWS, LABEL_CORNERS,
-                           PAPER_SIZES, SECTION_FILLS,
-                           DetailView, PaperObject, TextNote,
-                           detail_aimed_at, detail_view_name,
+                           NORTH_ARROW_STYLES, PAPER_SIZES, SCALE_BAR_STYLES,
+                           SCALE_BAR_UNITS, SECTION_FILLS,
+                           DetailView, NorthArrow, PaperObject, ScaleBar,
+                           TextNote,
+                           detail_aimed_at, detail_for_north,
+                           detail_for_scale, detail_north,
+                           detail_view_name, format_scale,
                            hatch_patterns_of, label_height_of,
-                           parse_scale, pattern_label,
-                           scale_presets, section_fills_of, sheet_label)
+                           parse_scale, pattern_label, resolve_associative,
+                           scale_bar_division, scale_presets, section_fills_of, sheet_label)
 from ..core.dimension import DimensionShape
 from ..core.level import LevelShape
 from ..core.scene import GROUP_SEP, outer_group
 from ..core.text import TextShape
 from ..core.linetype import LINETYPES
-from ..utils.units import (TO_MM, format_paper_length, format_paper_size,
+from ..utils.units import (TO_MM, format_length, format_paper_length,
+                           format_paper_size,
                            paper_units, parse_length)
 from . import icons, theme
 from .dock_title import DockTitleBar
@@ -1818,6 +1823,9 @@ class PropertiesPanel(QWidget):
         self._dim_checkpoint_ids = None
         self._dim_shown = {}
 
+        self._build_scale_bar_rows(form)
+        self._build_north_rows(form)
+
         # Level marks in the model, one or several at once: a change here
         # sets that one value on every selected mark. A choice of a few is
         # a strip of buttons, so it is one click and always in sight.
@@ -2033,7 +2041,9 @@ class PropertiesPanel(QWidget):
         # clone, and a panel still offering to edit the thing that used to
         # be there would be editing something nothing draws.
         on_sheet = () if lay is None else {
-            "object": lay.objects, "detail": lay.details, "note": lay.notes}[kind]
+            "object": lay.objects, "detail": lay.details,
+            "note": lay.notes, "scalebar": lay.scale_bars,
+            "north": lay.north_arrows}[kind]
         return [o for k, o in vp.layout_view.selected
                 if k == kind and any(x is o for x in on_sheet)]
 
@@ -2160,7 +2170,17 @@ class PropertiesPanel(QWidget):
         if sheet is not None:
             self.form.setRowVisible(self.layer_combo, False)
             self._show_sheet_size(sheet)
-        if notes:
+        bars = self._editable_bars()
+        for row in self._bar_rows:
+            self.form.setRowVisible(row, bool(bars))
+        norths = self._editable_norths()
+        for row in self._north_rows:
+            self.form.setRowVisible(row, bool(norths))
+        if bars:
+            self._show_scale_bars(bars)
+        elif norths:
+            self._show_norths(norths)
+        elif notes:
             self._blank_editors()
             self.form.setRowVisible(self.layer_combo, False)
             if len(notes) == 1:
@@ -2337,6 +2357,23 @@ class PropertiesPanel(QWidget):
                 return said("Object", papers[0].name, f"{kinds[0]} on paper")
             return said("Objects", f"{n} objects selected",
                         f"{_kinds_text(kinds)} on paper", f"{n} objects")
+        bars = self._editable_bars()
+        if bars:
+            n = len(bars)
+            if n == 1:
+                return said("Scale bar", format_scale(
+                    bars[0].scale_denom, self.scene.units), "On paper",
+                    "Scale bar")
+            return said("Scale bars", f"{n} scale bars selected", "On paper",
+                        f"{n} scale bars")
+        norths = self._editable_norths()
+        if norths:
+            n = len(norths)
+            if n == 1:
+                return said("North arrow", dict(NORTH_ARROW_STYLES).get(
+                    norths[0].style, "North"), "On paper", "North arrow")
+            return said("North arrows", f"{n} north arrows selected",
+                        "On paper", f"{n} north arrows")
         details = self._sheet_picks("detail")
         here = None if details else self._detail_here()
         if here is not None:
@@ -2474,7 +2511,8 @@ class PropertiesPanel(QWidget):
 
     def _objects_signature(self) -> tuple:
         """What the object page would show, as something to compare."""
-        sheet = tuple(id(o) for kind in ("object", "detail", "note")
+        sheet = tuple(id(o) for kind in ("object", "detail", "note",
+                                         "scalebar", "north")
                       for o in self._sheet_picks(kind))
         return (tuple(self.selection.ids), sheet)
 
@@ -3681,7 +3719,7 @@ class PropertiesPanel(QWidget):
         With no override of its own, paper geometry falls back to the sheet's
         ink and a model object to its layer's.
         """
-        if isinstance(obj, PaperObject):
+        if isinstance(obj, (PaperObject, ScaleBar, NorthArrow)):
             return tuple(obj.color) if obj.color else LINE_VISIBLE[:3]
         return self.scene.color_of(obj)
 
@@ -4255,6 +4293,336 @@ class PropertiesPanel(QWidget):
         for obj_id, shape in edited:
             self.scene.replace_shape(obj_id, shape)
 
+    def _build_scale_bar_rows(self, form):
+        """Scale bars on a sheet, one or several at once: a change here
+        sets that one value on every picked bar."""
+        self.bar_style = QComboBox()
+        self.bar_style.setObjectName("bar_style")
+        self.bar_style.setIconSize(QSize(46, 14))
+        for style, name in SCALE_BAR_STYLES:
+            self.bar_style.addItem(icons.scale_bar_icon(style), name, style)
+        self.bar_style.activated.connect(lambda _i: self._change_symbols(
+            "style", self.bar_style.currentData()))
+        form.addRow("Style", self.bar_style)
+        self.bar_scale = QComboBox()
+        self.bar_scale.setObjectName("bar_scale")
+        self.bar_scale.setEditable(True)
+        self.bar_scale.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.bar_scale.setToolTip("The scale the bar is drawn at. One set "
+                                  "here no longer follows the detail.")
+        self.bar_scale.activated.connect(lambda _i: self._set_bar_scale())
+        self.bar_scale.lineEdit().editingFinished.connect(self._set_bar_scale)
+        form.addRow("Scale", self.bar_scale)
+        self.bar_follow = QCheckBox("Follow detail")
+        self.bar_follow.setObjectName("bar_follow")
+        self.bar_follow.setToolTip("Keep to the scale of the detail under "
+                                   "the bar, or the nearest one")
+        self.bar_follow.clicked.connect(self._follow_detail)
+        form.addRow("", self.bar_follow)
+        self.bar_units = QComboBox()
+        self.bar_units.setObjectName("bar_units")
+        self.bar_units.addItem("Document", "")
+        for unit in SCALE_BAR_UNITS:
+            self.bar_units.addItem(unit, unit)
+        self.bar_units.setToolTip("The units the bar reads in")
+        self.bar_units.activated.connect(lambda _i: self._change_symbols(
+            "units", self.bar_units.currentData()))
+        form.addRow("Units", self.bar_units)
+        self.bar_divisions = QSpinBox()
+        self.bar_divisions.setObjectName("bar_divisions")
+        self.bar_divisions.setRange(1, 50)
+        self.bar_divisions.setKeyboardTracking(False)
+        self.bar_divisions.valueChanged.connect(
+            lambda value: self._change_symbols("divisions", value))
+        form.addRow("Divisions", self.bar_divisions)
+        self.bar_length = QLineEdit()
+        self.bar_length.setObjectName("bar_length")
+        self.bar_length.setToolTip("The model length of one division. Empty "
+                                   "picks a round one that fits the scale.")
+        self.bar_length.editingFinished.connect(self._typed_bar_length)
+        form.addRow("Division length", self.bar_length)
+
+        def size(name, low, high, key, tip):
+            box = _CompactSpin()
+            box.setObjectName(name)
+            box.setRange(low, high)
+            box.setDecimals(1)
+            box.setSingleStep(0.1)
+            box.setSuffix(" mm")
+            box.setKeyboardTracking(False)
+            box.setToolTip(tip)
+            box.valueChanged.connect(
+                lambda value: self._change_symbols(key, value))
+            return box
+
+        self.bar_height = size("bar_height", 0.2, 50.0, "height",
+                               "How high the bar is on paper")
+        form.addRow("Bar height", self.bar_height)
+        self.bar_labels = _Segments("bar_labels")
+        self.bar_labels.set_options((
+            ("ends", "Ends", "Label both ends"),
+            ("all", "All", "Label every division there is room for"),
+            ("none", "None", "No labels")))
+        self.bar_labels.changed.connect(
+            lambda value: self._change_symbols("labels", value))
+        form.addRow("Labels", self.bar_labels)
+        self.bar_place = _Segments("bar_place")
+        self.bar_place.set_options((
+            (False, "Below", "Labels under the bar"),
+            (True, "Above", "Labels over the bar")))
+        self.bar_place.changed.connect(
+            lambda value: self._change_symbols("labels_above", value))
+        form.addRow("Position", self.bar_place)
+        self.bar_text_height = size("bar_text_height", 0.5, 50.0,
+                                    "text_height",
+                                    "How high the lettering is on paper")
+        form.addRow("Text size", self.bar_text_height)
+        self.bar_show_scale = QCheckBox("Show scale")
+        self.bar_show_scale.setObjectName("bar_show_scale")
+        self.bar_show_scale.setToolTip("Write the scale, as 1:100, across "
+                                       "from the labels")
+        self.bar_show_scale.clicked.connect(
+            lambda on: self._change_symbols("show_scale", bool(on)))
+        form.addRow("", self.bar_show_scale)
+        self._bar_rows = (
+            self.bar_style, self.bar_scale, self.bar_follow, self.bar_units,
+            self.bar_divisions, self.bar_length, self.bar_height,
+            self.bar_labels, self.bar_place, self.bar_text_height,
+            self.bar_show_scale)
+
+    def _only_picks(self, kind: str) -> list:
+        """What is picked of one kind, when that is all that is picked."""
+        picks = self._sheet_picks(kind)
+        if picks and len(picks) == len(
+                self._viewport_source().layout_view.selected):
+            return picks
+        return []
+
+    def _editable_bars(self) -> list:
+        return self._only_picks("scalebar")
+
+    def _editable_norths(self) -> list:
+        return self._only_picks("north")
+
+    def _build_north_rows(self, form):
+        """North arrows on a sheet, one or several at once."""
+        self.north_style = QComboBox()
+        self.north_style.setObjectName("north_style")
+        self.north_style.setIconSize(QSize(22, 22))
+        for style, name in NORTH_ARROW_STYLES:
+            self.north_style.addItem(icons.north_arrow_icon(style), name,
+                                     style)
+        self.north_style.activated.connect(lambda _i: self._change_symbols(
+            "style", self.north_style.currentData()))
+        form.addRow("Style", self.north_style)
+        self.north_size = _CompactSpin()
+        self.north_size.setObjectName("north_size")
+        self.north_size.setRange(2.0, 200.0)
+        self.north_size.setDecimals(1)
+        self.north_size.setSuffix(" mm")
+        self.north_size.setKeyboardTracking(False)
+        self.north_size.setToolTip("How big the arrow is on paper")
+        self.north_size.valueChanged.connect(
+            lambda value: self._change_symbols("size", value))
+        form.addRow("Size", self.north_size)
+        self.north_angle = _CompactSpin()
+        self.north_angle.setObjectName("north_angle")
+        self.north_angle.setRange(-360.0, 360.0)
+        self.north_angle.setDecimals(2)
+        self.north_angle.setSuffix("°")
+        self.north_angle.setKeyboardTracking(False)
+        self.north_angle.setToolTip("How far north is turned from the "
+                                    "model's Y axis, anticlockwise")
+        self.north_angle.valueChanged.connect(
+            lambda value: self._change_symbols("angle", value))
+        form.addRow("Angle", self.north_angle)
+        self.north_follow = QCheckBox("Follow detail")
+        self.north_follow.setObjectName("north_follow")
+        self.north_follow.setToolTip("Turn with the view of the plan detail "
+                                     "under the arrow, or the nearest one")
+        self.north_follow.clicked.connect(self._north_follows)
+        form.addRow("", self.north_follow)
+        self.north_letter = QCheckBox("Show N")
+        self.north_letter.setObjectName("north_letter")
+        self.north_letter.clicked.connect(
+            lambda on: self._change_symbols("letter", bool(on)))
+        form.addRow("", self.north_letter)
+        self._north_rows = (self.north_style, self.north_size,
+                            self.north_angle, self.north_follow,
+                            self.north_letter)
+
+    def _show_symbol_page(self, items: list):
+        """What scale bars and north arrows share: no name or layer, and a
+        colour that is the sheet's ink unless set."""
+        resolve_associative(self._open_layout())
+        self._blank_editors()
+        self.form.setRowVisible(self.name_edit, False)
+        self.form.setRowVisible(self.layer_combo, False)
+        self.color_widget.setEnabled(True)
+        self.color_reset.setEnabled(any(i.color is not None for i in items))
+        self.color_reset.setText("By sheet")
+        self.color_reset.setToolTip("Remove the override, use the sheet's ink")
+        self._show_swatch(self._ink_of(items[0]))
+
+    def _show_norths(self, norths: list):
+        """The first arrow's values; a change sets one on all of them."""
+        arrow, layout = norths[0], self._open_layout()
+        self._show_symbol_page(norths)
+        for row in self._north_rows:
+            row.blockSignals(True)
+        try:
+            self.north_style.setCurrentIndex(
+                self.north_style.findData(arrow.style))
+            self.north_size.setValue(arrow.size)
+            self.north_angle.setValue(arrow.angle)
+            self.north_follow.setChecked(
+                any(d.id == arrow.detail_id for d in layout.details))
+            self.north_follow.setEnabled(detail_for_north(
+                layout, arrow.x, arrow.y) is not None)
+            self.north_letter.setChecked(arrow.letter)
+        finally:
+            for row in self._north_rows:
+                row.blockSignals(False)
+
+    def _north_follows(self, on: bool):
+        layout = self._open_layout()
+
+        def values(arrow):
+            detail = (detail_for_north(layout, arrow.x, arrow.y) if on
+                      else None)
+            # let go, it stays as it stands; following, it points at Y
+            if detail is None:
+                return {"detail_id": "", "view_angle": 0.0,
+                        "angle": (arrow.angle + arrow.view_angle) % 360.0}
+            return {"detail_id": detail.id, "angle": 0.0,
+                    "view_angle": detail_north(detail)}
+        self._edit_symbols(values)
+
+    def _open_layout(self):
+        return self._viewport_source().layout_view.layout
+
+    def _show_scale_bars(self, bars: list):
+        """The first bar's values; a change sets one on all of them."""
+        bar, units = bars[0], self.scene.units
+        layout = self._open_layout()
+        self._show_symbol_page(bars)
+        for row in self._bar_rows:
+            row.blockSignals(True)
+        try:
+            self.bar_style.setCurrentIndex(self.bar_style.findData(bar.style))
+            self.bar_scale.clear()
+            self.bar_scale.addItems(list(scale_presets(units)))
+            text = format_scale(bar.scale_denom, units)
+            self.bar_scale.setCurrentIndex(self.bar_scale.findText(text))
+            self.bar_scale.setEditText(text)
+            self.bar_follow.setChecked(
+                any(d.id == bar.detail_id for d in layout.details))
+            self.bar_follow.setEnabled(
+                any(not d.perspective for d in layout.details))
+            self.bar_units.setItemText(0, f"Document ({units})")
+            self.bar_units.setCurrentIndex(
+                max(self.bar_units.findData(bar.units), 0))
+            self.bar_divisions.setValue(bar.divisions)
+            division = self._bar_length_text(scale_bar_division(bar, units),
+                                             bar)
+            self.bar_length.setPlaceholderText(f"Auto ({division})")
+            self.bar_length.setText(division if bar.length > 0 else "")
+            self.bar_height.setValue(bar.height)
+            self.bar_labels.set_value(bar.labels)
+            self.bar_place.set_value(bar.labels_above)
+            self.bar_place.setEnabled(bar.labels != "none")
+            self.bar_text_height.setValue(bar.text_height)
+            self.bar_show_scale.setChecked(bar.show_scale)
+        finally:
+            for row in self._bar_rows:
+                row.blockSignals(False)
+        if len(bars) == 1:
+            total = bar.divisions * scale_bar_division(bar, units)
+            self.measure_label.setText(
+                f"{self._bar_length_text(total, bar)}, "
+                f"{format_paper_length(total / bar.scale_denom, units)} "
+                "on paper")
+
+    def _bar_length_text(self, length: float, bar) -> str:
+        units = self.scene.units
+        own = bar.units or units
+        return format_length(length * TO_MM[units] / SCALE_BAR_UNITS[own], own)
+
+    def _change_symbols(self, key: str, value):
+        """Set one value on every picked scale bar or north arrow, as one
+        undo step."""
+        self._edit_symbols(lambda bar: {key: value})
+
+    def _edit_symbols(self, values_of):
+        if self._updating:
+            return
+        bars = self._editable_bars()
+        edits = [(item, values_of(item))
+                 for item in bars or self._editable_norths()]
+        edits = [(item, values) for item, values in edits
+                 if any(getattr(item, k) != v for k, v in values.items())]
+        if not edits:
+            return
+        self.history.checkpoint("edit scale bar" if bars
+                                else "edit north arrow")
+        for item, values in edits:
+            for key, value in values.items():
+                setattr(item, key, value)
+        self.scene.notify("layouts")
+
+    def _set_bar_scale(self):
+        if self._updating:
+            return
+        bars = self._editable_bars()
+        text, units = self.bar_scale.currentText(), self.scene.units
+        if not bars or text == format_scale(bars[0].scale_denom, units):
+            return
+        denom = parse_scale(text, units)
+        if denom is None:
+            self.refresh()
+            return
+        self._edit_symbols(lambda bar: {"scale_denom": denom, "detail_id": ""})
+
+    def _follow_detail(self, on: bool):
+        layout = self._open_layout()
+
+        def values(bar):
+            detail = detail_for_scale(layout, bar.x, bar.y) if on else None
+            if detail is None:
+                return {"detail_id": ""}
+            return {"detail_id": detail.id,
+                    "scale_denom": detail.scale_denom}
+        self._edit_symbols(values)
+
+    def _typed_bar_length(self):
+        if self._updating:
+            return
+        bars = self._editable_bars()
+        if not bars:
+            return
+        text, units = self.bar_length.text().strip(), self.scene.units
+        own = bars[0].units or units
+        if bars[0].length > 0 and text == self._bar_length_text(
+                bars[0].length, bars[0]):
+            return
+        length = 0.0
+        if text:
+            # a bare number, or one in km, is in what the bar reads in
+            number = text[:-2].strip() if text.endswith("km") else text
+            read_in = "km" if text.endswith("km") else own
+            if read_in == "km":
+                try:
+                    length = float(number) * 1e6 / TO_MM[units]
+                except ValueError:
+                    length = 0.0
+            else:
+                typed = parse_length(text, own)
+                length = (typed or 0.0) * TO_MM[own] / TO_MM[units]
+            if not 0 < length < 1e12:
+                self.refresh()
+                return
+        self._change_symbols("length", length)
+
     def _editable_text(self):
         texts = self._editable_texts()
         return texts[0] if len(texts) == 1 else None
@@ -4286,7 +4654,8 @@ class PropertiesPanel(QWidget):
         self.scene.notify("layouts")
 
     def _pick_color(self):
-        obj, _paper = self._current()
+        obj = (next(iter(self._editable_bars() or self._editable_norths()),
+                    None) or self._current()[0])
         if obj is None:
             many = self._many_model()
             if not many:
@@ -4300,6 +4669,9 @@ class PropertiesPanel(QWidget):
             self._set_color((color.redF(), color.greenF(), color.blueF()))
 
     def _set_color(self, rgb):
+        if self._editable_bars() or self._editable_norths():
+            self._change_symbols("color", tuple(rgb))
+            return
         obj, paper = self._current()
         if obj is None:
             self._change_many("object colour", color=tuple(rgb))
@@ -4311,6 +4683,9 @@ class PropertiesPanel(QWidget):
             self.scene.update(obj.id, color=tuple(rgb))
 
     def _reset_color(self):
+        if self._editable_bars() or self._editable_norths():
+            self._change_symbols("color", None)
+            return
         obj, paper = self._current()
         if obj is None:
             self._change_many("object colour", color=None)

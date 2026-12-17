@@ -97,6 +97,11 @@ class PaperSnaps(SnapIndex):
                              (((x0+x1)/2,(y0+y1)/2,0.), "center")])
             for leader in lay.leaders:
                 lines("leader", leader)
+            for bar in lay.scale_bars:
+                lines("scalebar", bar)
+            for arrow in lay.north_arrows:
+                lines("north", arrow,
+                      extra=[((arrow.x, arrow.y, 0.), "center")])
             for hatch in lay.hatches:
                 for i, (loop, closed) in enumerate(
                         sheet_item_linework("hatch", hatch, scene)):

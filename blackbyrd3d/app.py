@@ -80,6 +80,9 @@ _HIDDEN_UNTIL_SHOWN = frozenset({"assembly", "cam"})
 # what a sheet has no use for: the model is made in model space
 _MODEL_ONLY_TOOLS = frozenset({"planes", "surfaces", "solids", "booleans",
                                "assembly", "cam"})
+# what only a sheet has a use for: always on the strip there, never in model
+# space, so it is no choice on the categories card
+_LAYOUT_ONLY_TOOLS = frozenset({"layout"})
 
 
 
@@ -1386,6 +1389,11 @@ class MainWindow(QMainWindow):
                                          ("Radius dimension", "dimradius")),
                                         ("Angle dimension", "dimangle"),
                                         ("Level mark", "level")]),
+            ("layout", "Layout", [("Move what a detail shows", "detailmove"),
+                                  ("Scale bar", "scalebar"),
+                                  ("North arrow", "northarrow"),
+                                  ("Save layout", "savelayout"),
+                                  ("Load layout", "loadlayout")]),
             ("assembly", "Assembly", [("Mate two parts", "mate"),
                                       ("Hinge: a part turns on another",
                                        "hinge"),
@@ -1401,6 +1409,7 @@ class MainWindow(QMainWindow):
         hidden = set(self.cfg.get("toolbar", "hidden", default=[]) or [])
         shown = set(self.cfg.get("toolbar", "shown", default=[]) or [])
         hidden |= _HIDDEN_UNTIL_SHOWN - shown
+        hidden -= _LAYOUT_ONLY_TOOLS
         # One widget rather than thirty-two actions: a toolbar hides the
         # actions it has no room for behind a chevron, where the palette
         # sizes the tools to the height it has and keeps them all in sight.
@@ -1408,6 +1417,7 @@ class MainWindow(QMainWindow):
             [tools for _, _, tools in categories], self.run_command, bar,
             hidden=[i for i, (key, _, _) in enumerate(categories)
                     if key in hidden])
+        self._show_tools_of(self.space)
         bar.addWidget(self._tool_strip)
         bar.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         bar.customContextMenuRequested.connect(
@@ -1417,6 +1427,14 @@ class MainWindow(QMainWindow):
         bar.addWidget(wyrm_button(lambda: self.run_command("wyrm"), bar))
         self.addToolBar(Qt.ToolBarArea.LeftToolBarArea, bar)
         self._tools_toolbar = bar
+
+    def _show_tools_of(self, space_id: str) -> None:
+        """Leave off the strip what the space has no use for."""
+        away = (_LAYOUT_ONLY_TOOLS if space_id == "model"
+                else _MODEL_ONLY_TOOLS)
+        self._tool_strip.set_space_hidden(
+            [i for i, (key, _) in enumerate(self._tool_categories)
+             if key in away])
 
     def _toolbar_category_shown(self, key: str) -> bool:
         index = [k for k, _ in self._tool_categories].index(key)
@@ -1444,7 +1462,8 @@ class MainWindow(QMainWindow):
         card = ToolbarCategories(
             self,
             [(key, title, icon) for (key, title), icon
-             in zip(self._tool_categories, self._tool_category_icons)],
+             in zip(self._tool_categories, self._tool_category_icons)
+             if key not in _LAYOUT_ONLY_TOOLS],
             self._toolbar_category_shown, self._set_toolbar_category_shown,
             at=at)
         self._toolbar_categories_card = card
@@ -1570,6 +1589,10 @@ class MainWindow(QMainWindow):
         m_draft = mb.addMenu("&Drafting")
         self._action(m_draft, "New Layout...", None,
                      lambda: self.run_command("layout"))
+        self._action(m_draft, "Load Layout...", None,
+                     lambda: self.run_command("loadlayout"))
+        self._action(m_draft, "Save Layout...", None,
+                     lambda: self.run_command("savelayout"))
         self._action(m_draft, "Place Detail View...", None,
                      lambda: self.run_command("detail"))
         self._action(m_draft, "Text...", None,
@@ -4183,10 +4206,7 @@ class MainWindow(QMainWindow):
         self._set_active_viewport(self._pane_for_space(space_id))
         self._refresh_space_tabs()
         self.sheets_panel.set_open(space_id)
-        self._tool_strip.set_space_hidden(
-            [] if space_id == "model" else
-            [i for i, (key, _) in enumerate(self._tool_categories)
-             if key in _MODEL_ONLY_TOOLS])
+        self._show_tools_of(space_id)
         if space_id == "model":
             self.command_line.echo("Model space.")
         else:

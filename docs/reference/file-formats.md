@@ -18,6 +18,7 @@ format is chosen by extension.
 | `.usda` / `.usd` |  | ✓ | USD for virtual-production pipelines |
 | `.e57` | ✓ |  | Point clouds: separate registered scans with RGB colours; Cartesian and spherical coordinates |
 | `.skp` | ✓ |  | SketchUp 2013 onward: groups and components as solids and polysurfaces, tags as layers, material colours |
+| `.byrdlayout` |  |  | One layout, written by `savelayout` and added to a drawing by `loadlayout` |
 
 ## Notes
 
