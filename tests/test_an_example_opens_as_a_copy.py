@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 
 from blackbyrd3d.app import MainWindow
-from blackbyrd3d.examples import examples
+from blackbyrd3d.examples import examples, wyrm_examples
 
 
 @pytest.fixture
@@ -65,3 +65,47 @@ def test_saving_from_the_window_keeps_a_preview(window, tmp_path,
     path = str(tmp_path / "saved.byrd")
     window._export_showing_progress(path)
     assert read_thumbnail(path) == b"preview"
+
+
+def _menu_action(window, text):
+    return next(a for a in window._examples_menu.actions()
+                if a.text() == text)
+
+
+def test_the_help_menu_lists_every_example(window):
+    shown = [a.text() for a in window._examples_menu.actions()
+             if not a.isSeparator()]
+    assert shown == [t for _p, t, _a in examples()] + [
+        f"Wyrm: {t}" for _p, t, _a in wyrm_examples()]
+
+
+def test_the_help_menu_opens_a_model_as_a_copy(window):
+    _menu_action(window, "Flanged hub").trigger()
+    assert window.scene.all()
+    assert window.ctx.current_path is None
+
+
+def test_the_help_menu_asks_before_it_replaces_unsaved_work(window,
+                                                            monkeypatch):
+    from blackbyrd3d.core import geometry
+    from blackbyrd3d.ui import save_prompt
+    box = window.scene.add(geometry.make_box((0, 0, 0), 10, 10, 10))
+    monkeypatch.setattr(save_prompt, "ask_save_changes",
+                        lambda *_a: save_prompt.CANCEL)
+    _menu_action(window, "Flanged hub").trigger()
+    assert window.scene.all() == [box]
+
+
+def test_the_help_menu_opens_the_graph_and_leaves_the_model(window,
+                                                            monkeypatch):
+    from blackbyrd3d.core import geometry
+    box = window.scene.add(geometry.make_box((0, 0, 0), 10, 10, 10))
+    _menu_action(window, "Wyrm: Example file").trigger()
+    assert window.wyrm.graph.nodes and window.wyrm.path is None
+    assert window.scene.all() == [box]
+    nodes = len(window.wyrm.graph.nodes)
+    monkeypatch.setattr(window.wyrm, "save_changes_first", lambda: False)
+    monkeypatch.setattr(window.wyrm, "open_path",
+                        lambda _p: pytest.fail("opened over unsaved work"))
+    _menu_action(window, "Wyrm: Example file").trigger()
+    assert len(window.wyrm.graph.nodes) == nodes

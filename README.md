@@ -64,8 +64,8 @@ tens of thousands of lines of code added or rewritten across some 700 files:
 
 ## Examples
 
-Four examples open from the welcome screen, so there is something to try
-before you draw a line.
+Four examples open from the welcome screen, or any time from Help >
+Examples, so there is something to try before you draw a line.
 
 | | |
 | --- | --- |
