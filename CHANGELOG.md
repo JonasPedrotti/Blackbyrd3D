@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.20.0
 
 - **Examples in the Help menu.** Help > Examples opens the example models and
   the Wyrm graph at any time, as copies.
