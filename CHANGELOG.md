@@ -42,6 +42,9 @@
 - **Byrdie shows how to pick parts.** A new tip after the display modes:
   Ctrl+Shift+click takes a single face, edge or corner, with the cube there
   to try it on.
+- **Byrdie explains joints.** A new tip after Structure opens the Joints
+  panel, in an empty drawing with a drawer on a slider to pull open. The
+  Structure tip shows the same cabinet as a group, unfolded in the tree.
 - **Zoom Extents finds models at survey coordinates.** It took them for a
   single point and zoomed into nothing.
 
