@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.19.0
 
 - **The AppImage puts itself in the app menu.** Its first start adds
   Blackbyrd3D with its icon, without asking about file types first.
