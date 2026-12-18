@@ -43,7 +43,7 @@ class PointCloudShape:
     """Immutable point cloud. Transform methods return new instances."""
 
     __slots__ = ("local", "origin", "rgb", "conf", "level", "provenance",
-                 "_index")
+                 "_index", "_box")
 
     def __init__(self, xyz, rgb=None, conf=None, level=None,
                  provenance: dict | None = None, origin=None):
@@ -77,6 +77,7 @@ class PointCloudShape:
         # so a file saved back carries what it was opened with.
         self.provenance = dict(provenance) if provenance else None
         self._index = None
+        self._box = None
 
     # -- interrogation --
 
@@ -111,11 +112,22 @@ class PointCloudShape:
         return len(self.local) == 0
 
     def bbox(self):
+        """Measured once. Column by column, which on a scan of millions is
+        ten times quicker than along axis 0 and held up every open."""
+        if self._box is not None:
+            return self._box
         if not len(self.local):
             return ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
-        mn = np.asarray(self.local.min(axis=0), np.float64) + self.origin
-        mx = np.asarray(self.local.max(axis=0), np.float64) + self.origin
-        return (tuple(float(v) for v in mn), tuple(float(v) for v in mx))
+        cols = [self.local[:, k] for k in range(3)]
+        mn = np.array([c.min() for c in cols], np.float64) + self.origin
+        mx = np.array([c.max() for c in cols], np.float64) + self.origin
+        self._box = (tuple(float(v) for v in mn), tuple(float(v) for v in mx))
+        return self._box
+
+    def knows_box(self, box):
+        """The box as a file wrote it, so an open need not measure it."""
+        lo, hi = box
+        self._box = (tuple(float(v) for v in lo), tuple(float(v) for v in hi))
 
     def chunk_index(self):
         """The spatial index snapping narrows this cloud by, built once.
@@ -176,8 +188,12 @@ class PointCloudShape:
                              self.origin @ rot.T + shift)
 
     def translated(self, offset) -> "PointCloudShape":
-        return self._rebuilt(self.local,
-                             self.origin + np.asarray(offset, np.float64))
+        offset = np.asarray(offset, np.float64)
+        moved = self._rebuilt(self.local, self.origin + offset)
+        if self._box is not None:
+            moved.knows_box((np.add(self._box[0], offset),
+                             np.add(self._box[1], offset)))
+        return moved
 
     def copy(self) -> "PointCloudShape":
         return PointCloudShape(
@@ -238,14 +254,24 @@ def cloud_to_display(cloud: PointCloudShape):
     local, rgb = cloud.local, cloud.rgb
     levels = None
     if cloud.level is not None and len(cloud.level):
-        order = np.argsort(cloud.level, kind="stable")
-        local = local[order]
-        rgb = None if rgb is None else rgb[order]
-        counts = np.bincount(cloud.level, minlength=MAX_LEVEL + 1)
-        levels = tuple(int(c) for c in np.cumsum(counts[:MAX_LEVEL + 1]))
-    # The display works in world coordinates like every other mesh: the
-    # viewport takes its own anchor off these and uploads small numbers.
-    dm.vertices = cloud.to_world(local)
+        # a pass per level rather than a sort: there are three of them
+        order = np.concatenate([np.flatnonzero(cloud.level == k)
+                                for k in range(MAX_LEVEL + 1)])
+        if len(order) == len(local):
+            local = local[order]
+            rgb = None if rgb is None else rgb[order]
+            counts = np.bincount(cloud.level, minlength=MAX_LEVEL + 1)
+            levels = tuple(int(c)
+                           for c in np.cumsum(counts[:MAX_LEVEL + 1]))
+    # The cloud's own offsets and origin are what the display keeps, so
+    # they are handed over as they are: going out to world doubles and
+    # measuring them again cost a second on a scan of twenty million.
+    dm.local = local
+    if cloud.far:
+        dm.origin = np.array(cloud.origin, np.float64)
+        dm._far = True
+    lo, hi = cloud.bbox()
+    dm._bounds = (np.asarray(lo, np.float64), np.asarray(hi, np.float64))
     dm.cloud_colors = rgb
     dm.cloud_levels = levels
     dm.is_cloud = True

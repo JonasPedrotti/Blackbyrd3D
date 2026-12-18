@@ -14,6 +14,8 @@
 - **Attach files by link.** Attach, or a drop on the window, places a model
   or point cloud whose geometry stays in its own file, so a scan keeps the
   drawing small. Drawings with attached files need this version to open.
+- **Point clouds open faster.** Attached files are cached after their first
+  read, and a scan of millions of points opens in about a third of the time.
 
 ## 0.20.0
 

@@ -166,3 +166,54 @@ def test_a_missing_file_is_named_and_not_lost_on_save(env, tmp_path):
     os.rename(scan + ".away", scan)
     back, notes = _reopened(project)
     assert not notes and len(back.all()) == 1
+
+
+def _ply(folder, n=2000, seed=11):
+    from blackbyrd3d import fileio
+    rng = np.random.default_rng(seed)
+    src = Scene()
+    src.add(PointCloudShape(rng.random((n, 3)) * 10, None), name="Scan")
+    path = os.path.join(folder, "scan.ply")
+    fileio.export_file(src, path)
+    return path
+
+
+def test_a_file_read_once_is_read_from_the_cache_after(tmp_path,
+                                                       monkeypatch):
+    from blackbyrd3d import fileio
+    from blackbyrd3d.fileio import links
+    monkeypatch.setenv("BYRD3D_LINK_CACHE_DIR", str(tmp_path / "cache"))
+    path = _ply(str(tmp_path))
+    first = links.read_definition(path, "mm")
+
+    def never(*_args, **_kwargs):
+        raise AssertionError("read the file again")
+    monkeypatch.setattr(fileio, "import_file", never)
+    again = links.read_definition(path, "mm")
+    np.testing.assert_allclose(_world(again["shapes"][0]),
+                               _world(first["shapes"][0]), atol=1e-5)
+    assert again["names"] == first["names"]
+
+
+def test_a_changed_file_is_read_afresh(tmp_path, monkeypatch):
+    from blackbyrd3d.fileio import links
+    monkeypatch.setenv("BYRD3D_LINK_CACHE_DIR", str(tmp_path / "cache"))
+    path = _ply(str(tmp_path), n=2000)
+    assert links.read_definition(path, "mm")["shapes"][0].count == 2000
+    _ply(str(tmp_path), n=3000, seed=12)
+    assert links.read_definition(path, "mm")["shapes"][0].count == 3000
+
+
+def test_the_cache_clears_what_was_used_longest_ago(tmp_path, monkeypatch):
+    from blackbyrd3d.fileio import links
+    cache = tmp_path / "cache"
+    monkeypatch.setenv("BYRD3D_LINK_CACHE_DIR", str(cache))
+    for n, name in enumerate(("old", "mid", "new")):
+        for ext in (".byrd", ".json"):
+            entry = cache / (name + ext)
+            cache.mkdir(exist_ok=True)
+            entry.write_bytes(b"x" * 100)
+            os.utime(entry, (1000 + n, 1000 + n))
+    links._prune(keep=str(cache / "new.byrd"), limit=250)
+    assert sorted(p.name for p in cache.iterdir()) == [
+        "mid.byrd", "mid.json", "new.byrd", "new.json"]

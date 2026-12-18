@@ -54,7 +54,12 @@ def read_definition(path: str, units: str, read=None) -> dict:
     with its name and the colour it shows in.
 
     `read(scene, path)` reads the file into a scene, by default
-    `import_file`; the app passes one that shows progress."""
+    `import_file`; the app passes one that shows progress. What was read
+    once is kept in the cache, so the next open of the drawing reads it
+    from there instead of from a slow format such as E57."""
+    cached = _from_cache(path, units)
+    if cached is not None:
+        return cached
     from ..core.scene import Scene
     from . import import_file
     scene = Scene()
@@ -76,8 +81,122 @@ def read_definition(path: str, units: str, read=None) -> dict:
     if not shapes:
         raise ValueError(f"{os.path.basename(path)} holds nothing to attach.")
     name = os.path.splitext(os.path.basename(path))[0]
-    return {"name": name, "shapes": shapes, "names": names, "colors": colors,
+    definition = {"name": name, "shapes": shapes, "names": names,
+                  "colors": colors, "link": link_info(path)}
+    try:
+        _to_cache(path, units, definition)
+    except Exception:                                      # noqa: BLE001
+        pass        # a full disk or a read-only cache costs only speed
+    return definition
+
+
+# -------------------------------------------------------------- the cache
+
+# A drawing of our own reads as fast as its cached copy would.
+_UNCACHED = (".byrd", ".serp")
+CACHE_LIMIT = 20 * 1024 ** 3
+_CACHE_FORMAT = 1
+
+
+def cache_dir() -> str:
+    return os.environ.get("BYRD3D_LINK_CACHE_DIR") or os.path.join(
+        os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")),
+        "blackbyrd3d", "links")
+
+
+def _cache_paths(path: str, units: str) -> tuple[str, str] | None:
+    """(cached drawing, its index) for the file as it is now, in these
+    units, read by this release; None for a file not worth caching."""
+    if path.lower().endswith(_UNCACHED):
+        return None
+    import hashlib
+    from .. import __version__
+    stat = os.stat(path)
+    key = "|".join((os.path.normcase(os.path.abspath(path)),
+                    str(stat.st_size), str(stat.st_mtime_ns), units,
+                    __version__, str(_CACHE_FORMAT)))
+    stem = os.path.join(cache_dir(),
+                        hashlib.sha1(key.encode("utf-8")).hexdigest())
+    return stem + ".byrd", stem + ".json"
+
+
+def _from_cache(path: str, units: str) -> dict | None:
+    import json
+    try:
+        found = _cache_paths(path, units)
+        if found is None or not all(os.path.isfile(p) for p in found):
+            return None
+        drawing, index = found
+        with open(index, encoding="utf-8") as f:
+            kept = json.load(f)
+        from ..core.scene import Scene
+        from . import native
+        scene = Scene()
+        scene.units = units
+        native.load_scene(scene, drawing)
+        by_id = {o.id: o.shape for o in scene.all()}
+        shapes = [by_id.get(i) for i in kept["ids"]]
+        if any(s is None for s in shapes):
+            return None
+        for p in found:
+            os.utime(p)     # recently used, so the last to be cleared
+    except Exception:                                      # noqa: BLE001
+        return None
+    return {"name": os.path.splitext(os.path.basename(path))[0],
+            "shapes": shapes, "names": kept["names"],
+            "colors": [tuple(c) if c else None for c in kept["colors"]],
             "link": link_info(path)}
+
+
+def _to_cache(path: str, units: str, definition: dict):
+    import json
+    found = _cache_paths(path, units)
+    if found is None:
+        return
+    drawing, index = found
+    os.makedirs(cache_dir(), exist_ok=True)
+    from ..core.scene import Scene
+    from . import native
+    scene = Scene()
+    scene.units = units
+    ids = []
+    with scene.batched():
+        for n, shape in enumerate(definition["shapes"]):
+            ids.append(scene.add(shape, obj_id=f"m{n:06d}").id)
+    native.save_scene(scene, drawing, display_meshes=False)
+    tmp = index + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"source": os.path.abspath(path), "ids": ids,
+                   "names": definition["names"],
+                   "colors": [list(c) if c else None
+                              for c in definition["colors"]]}, f)
+    os.replace(tmp, index)
+    _prune(keep=drawing)
+
+
+def _prune(keep: str, limit: int | None = None):
+    """The least recently used cached files cleared until the cache fits
+    in `limit`."""
+    limit = CACHE_LIMIT if limit is None else limit
+    folder = cache_dir()
+    entries = []
+    for name in os.listdir(folder):
+        if name.endswith(".byrd"):
+            full = os.path.join(folder, name)
+            stat = os.stat(full)
+            entries.append((stat.st_mtime, stat.st_size, full))
+    total = sum(size for _t, size, _p in entries)
+    for _t, size, full in sorted(entries):
+        if total <= limit:
+            break
+        if os.path.samefile(full, keep):
+            continue
+        for p in (full, full[:-len(".byrd")] + ".json"):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+        total -= size
 
 
 def placed(base, matrix):

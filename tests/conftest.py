@@ -69,7 +69,8 @@ def _fresh_fillet_options():
 
 @pytest.fixture(scope="session", autouse=True)
 def _isolated_session_data(tmp_path_factory):
-    """Journals and autosaves of the suite's own, thrown away after.
+    """Journals, autosaves and cached attached files of the suite's own,
+    thrown away after.
 
     A suite run opens dozens of windows, and each one lands in these
     directories: journals nobody wants to read next to the ones someone
@@ -82,6 +83,7 @@ def _isolated_session_data(tmp_path_factory):
     data = tmp_path_factory.mktemp("session_data")
     os.environ["BYRD3D_JOURNAL_DIR"] = str(data / "journals")
     os.environ["BYRD3D_AUTOSAVE_DIR"] = str(data / "autosave")
+    os.environ["BYRD3D_LINK_CACHE_DIR"] = str(data / "links")
 
 
 @pytest.fixture(scope="session", autouse=True)
