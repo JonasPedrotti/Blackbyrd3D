@@ -1194,11 +1194,15 @@ def _cloud_from_json(cd: dict, blobs):
         # colours with the wrong points from the first row.
         return arr if arr is not None and len(arr) == n else None
 
-    return PointCloudShape(xyz, sized(read("rgb", np.uint8, 3)),
-                           sized(read("conf", "<f4")),
-                           sized(read("level", np.uint8)),
-                           provenance=cd.get("provenance"),
-                           origin=cd.get("origin"))
+    cloud = PointCloudShape(xyz, sized(read("rgb", np.uint8, 3)),
+                            sized(read("conf", "<f4")),
+                            sized(read("level", np.uint8)),
+                            provenance=cd.get("provenance"),
+                            origin=cd.get("origin"))
+    box = cd.get("bbox")
+    if box and len(box) == 2 and cd.get("count") == n:
+        cloud.knows_box(box)
+    return cloud
 
 
 def _mesh_to_json(mesh) -> dict:
