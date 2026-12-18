@@ -839,6 +839,10 @@ def set_units(ctx, choice: str, rescale: bool):
         for o in ctx.scene.all():
             ctx.scene.replace_shape(
                 o.id, g.scale(o.shape, (0, 0, 0), factor))
+            if o.clip_plane and o.clip_plane.get("thickness"):
+                ctx.scene.update(o.id, clip_plane={
+                    **o.clip_plane,
+                    "thickness": o.clip_plane["thickness"] * factor})
     from ..core.level import sync_units
     sync_units(ctx.scene, factor if rescale else None)
     for lay in ctx.scene.layouts:

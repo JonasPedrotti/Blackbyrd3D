@@ -1617,6 +1617,17 @@ class PropertiesPanel(QWidget):
         form.addRow("Clipped by", self.detail_clips)
         self.clip_views = _ClipViews(self._set_clip_view, self._pause_clip)
         form.addRow("Cuts", self.clip_views)
+        self.clip_thickness = QDoubleSpinBox()
+        self.clip_thickness.setObjectName("clip_thickness")
+        self.clip_thickness.setDecimals(3)
+        self.clip_thickness.setRange(0.0, 1e9)
+        self.clip_thickness.setSpecialValueText("Off")
+        self.clip_thickness.setToolTip(
+            "Keep a slab this thick, half on either side of the plane, "
+            "and cut away both sides")
+        self.clip_thickness.valueChanged.connect(self._set_clip_thickness)
+        self._clip_thickness_id = None
+        form.addRow("Thickness", self.clip_thickness)
         form.addRow("Info", self.measure_label)
         self.text_content = QPlainTextEdit()
         self.text_content.setObjectName("text_content")
@@ -2779,7 +2790,14 @@ class PropertiesPanel(QWidget):
         """A clipping plane's views, ticked where it cuts them."""
         shown = bool(obj.clip_plane)
         self.form.setRowVisible(self.clip_views, shown)
+        self.form.setRowVisible(self.clip_thickness, shown)
+        if obj.id != self._clip_thickness_id:
+            self._clip_thickness_id = None
         if shown:
+            with QSignalBlocker(self.clip_thickness):
+                self.clip_thickness.setSuffix(" " + self.scene.units)
+                self.clip_thickness.setValue(
+                    clipping.thickness(obj.clip_plane))
             panes = self._panes_source() if self._panes_source else []
             self.clip_views.show_for(obj, panes, self.scene.layouts,
                                      self._detail_view_name,
@@ -2790,6 +2808,20 @@ class PropertiesPanel(QWidget):
         if obj is not None and obj.clip_plane:
             clipping.switch(self.scene, obj.id, view, on,
                             before=self._clip_checkpoint)
+
+    def _set_clip_thickness(self, value: float):
+        obj = self._selected()
+        if obj is None or not obj.clip_plane \
+                or value == clipping.thickness(obj.clip_plane):
+            return
+        # one undo step for a run of edits to the same plane
+        if self._clip_thickness_id != obj.id:
+            self.history.checkpoint("clipping plane thickness")
+            self._clip_thickness_id = obj.id
+        setting = {**obj.clip_plane, "thickness": value}
+        if not value:
+            setting.pop("thickness")
+        self.scene.update(obj.id, clip_plane=setting)
 
     def _pause_clip(self, paused: bool):
         obj = self._selected()
@@ -3315,6 +3347,7 @@ class PropertiesPanel(QWidget):
         self.form.setRowVisible(self.detail_layers, False)
         self.form.setRowVisible(self.detail_clips, False)
         self.form.setRowVisible(self.clip_views, False)
+        self.form.setRowVisible(self.clip_thickness, False)
         # a model object's own, which _refresh_model shows when there is one
         self.form.setRowVisible(self.print_width_combo, False)
         self.form.setRowVisible(self.faceted_box, False)

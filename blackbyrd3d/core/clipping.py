@@ -22,6 +22,10 @@ goes on cutting, which is how a section is kept without the plane in the
 way. Nothing on screen then shows why the model is missing a part, so
 everything that lists the planes cutting a view names the hidden ones,
 and hiding one that cuts says it still does.
+
+A plane given a `thickness` keeps a slab of that thickness, centred on
+it, and cuts away both sides: it makes two cuts, so a view takes two such
+planes, or one of them and two plain ones, before the four run out.
 """
 
 from __future__ import annotations
@@ -40,6 +44,27 @@ def chosen(clip_plane: dict, view: str) -> bool:
     if "on_in" in clip_plane:
         return view in clip_plane["on_in"]
     return view not in clip_plane.get("off_in", ())
+
+
+def thickness(clip_plane: dict | None) -> float:
+    """How thick a slab the plane keeps, half on either side of it; 0 for
+    a plane that cuts away one side."""
+    try:
+        return max(float((clip_plane or {}).get("thickness") or 0.0), 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def sides(clip_plane: dict | None, origin, normal) -> list:
+    """(origin, normal) for each cut the plane makes: its own, or with a
+    thickness the two faces of its slab, each facing away from it."""
+    half = thickness(clip_plane) / 2.0
+    if not half:
+        return [(tuple(origin), tuple(normal))]
+    length = sum(c * c for c in normal) ** 0.5 or 1.0
+    n = [c / length for c in normal]
+    return [(tuple(o + c * s * half for o, c in zip(origin, n)),
+             tuple(c * s for c in n)) for s in (1.0, -1.0)]
 
 
 def drawn_in(view: str) -> dict:
