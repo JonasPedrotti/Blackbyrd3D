@@ -50,7 +50,7 @@ def _drops_import_without_asking(monkeypatch):
     answer."""
     from blackbyrd3d.ui import drop_prompt
     monkeypatch.setattr(drop_prompt, "ask_drop",
-                        lambda parent, path: drop_prompt.IMPORT)
+                        lambda parent, path, *_: drop_prompt.IMPORT)
 
 
 @pytest.fixture(autouse=True)

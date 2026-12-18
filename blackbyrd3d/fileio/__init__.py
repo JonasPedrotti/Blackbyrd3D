@@ -235,7 +235,7 @@ def _import_file(scene, path: str, ext: str, report, replace: bool = False,
     if ext in (".byrd", ".serp"):
         if not replace:
             return native.merge_scene(scene, path, notes, progress=report)
-        native.load_scene(scene, path, progress=report)
+        native.load_scene(scene, path, progress=report, notes=notes)
         return len(scene.all())
     if ext in (".step", ".stp"):
         from . import step_process

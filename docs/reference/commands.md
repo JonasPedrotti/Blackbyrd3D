@@ -216,6 +216,7 @@ Commands that need a file open a filtered chooser by default. Append
 
 | Command | Does |
 |---|---|
+| `attach` (`xref`) | Attach a model file or a point cloud by link: it shows where the file places it, but its geometry stays in its own file and is read from there whenever the drawing opens, so a large scan keeps the drawing small. It is one block in Structure; attaching the same file again adds another copy of it. |
 | `export` (`exp`) | Export what is picked: picked before, it goes without asking. |
 | `import` (`imp`) | Import a model file into the current one, or place an image as a picture, at its map position when it has a world file. |
 | `new` | Clear the scene and start a new document. |

@@ -344,6 +344,9 @@ class Scene:
         self.sheet_groups: list = []    # SheetGroups the sheets sit in
         self.units: str = "mm"          # document units (utils/units.py)
         self.block_defs: dict = {}      # id -> {"name", "shapes": [TopoDS]}
+        # attached files that were not found, kept as the file had them
+        # so a save writes them back: id -> {"def": ..., "objects": [...]}
+        self.unresolved_links: dict = {}
         from .blocks import DefinitionMeshes
         self.block_meshes = DefinitionMeshes()
         self.annot_styles: dict = {}    # name -> text/dim style overrides
@@ -1064,6 +1067,7 @@ class Scene:
         self.layouts = []
         self.sheet_groups = []
         self.block_defs = {}
+        self.unresolved_links = {}
         from .blocks import DefinitionMeshes
         self.block_meshes = DefinitionMeshes()
         self.annot_styles = {}

@@ -239,7 +239,7 @@ def test_a_rhino_file_dropped_on_an_empty_drawing_opens_in_its_units(
     pytest.importorskip("rhino3dm")
     from blackbyrd3d.ui import drop_prompt
     monkeypatch.setattr(drop_prompt, "ask_drop",
-                        lambda parent, p: drop_prompt.OPEN)
+                        lambda parent, p, *_: drop_prompt.OPEN)
     path = _metre_3dm(tmp_path / "site.3dm")
 
     _drag(window, _urls(path))

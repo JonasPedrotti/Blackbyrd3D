@@ -22,7 +22,7 @@ from ..core.layers import (DEFAULT_CUT_LINE_WIDTH, DEFAULT_LAYER_ID,
 
 # The newest version this reader understands. Anything newer is refused
 # with the version it asks for, never a traceback.
-FORMAT_VERSION = 15
+FORMAT_VERSION = 16
 # What a document with none of the version-3 kinds is written as.
 PLAIN_VERSION = 2
 # The Blackbyrd3D release a version-3 file asks its reader to be.
@@ -172,14 +172,25 @@ def _save_scene(scene, path, thumbnail, progress, display_meshes=True):
     if getattr(scene, "before_save", None) is not None:
         scene.before_save()
     from ..core.layout import layouts_to_json, sheet_groups_to_json, style_set
-    clouds = [o for o in scene.all() if o.kind == "pointcloud"]
+    from . import links
+    # An attached file's copies are written as where they stand, a scan
+    # among them, and its geometry stays in its own file.
+    linked = {}
+    for o in scene.all():
+        if o.block_id and o.block_member is not None:
+            matrix = links.placement(scene, o)
+            if matrix is not None:
+                linked[o.id] = matrix
+    clouds = [o for o in scene.all()
+              if o.kind == "pointcloud" and o.id not in linked]
     trajectories = list(getattr(scene, "trajectories", None) or [])
     session = getattr(scene, "session", None) or None
     blobs = {}
     packed = []
     # In their own list below, so a reader older than version 3 opens the
     # rest of the drawing with the scan simply absent.
-    drawn = [o for o in scene.all() if o.kind not in ("pointcloud", "picture")]
+    drawn = [o for o in scene.all()
+             if o.kind not in ("pointcloud", "picture") or o.id in linked]
     objects = []
     # Without Qt there are no fonts, and lettering meshes as boxes: kept,
     # those would be what the next window to open the file shows.
@@ -187,7 +198,7 @@ def _save_scene(scene, path, thumbnail, progress, display_meshes=True):
     keep_meshes = display_meshes and QGuiApplication.instance() is not None
     for n, obj in enumerate(drawn):
         progress(0.4 * n / len(drawn))
-        objects.append(_object_to_json(obj))
+        objects.append(_object_to_json(obj, linked.get(obj.id)))
         # What is on screen goes along, so opening the file shows it
         # without meshing everything again. Older readers never look.
         if (keep_meshes and obj.kind != "mesh" and obj.mesh_ready
@@ -195,6 +206,8 @@ def _save_scene(scene, path, thumbnail, progress, display_meshes=True):
                 and "instance" not in objects[-1]):
             objects[-1]["display"] = len(packed)
             packed.append(obj.mesh)
+    for kept in scene.unresolved_links.values():
+        objects.extend(kept["objects"])
     kept_layers = getattr(scene, "only_layer_ids", None)
     doc = {
         "format": "blackbyrd3d",
@@ -209,7 +222,7 @@ def _save_scene(scene, path, thumbnail, progress, display_meshes=True):
                  linetype=obj.linetype, draw_order=obj.draw_order,
                  annotation=obj.annotation, user_text=obj.user_text)
             for obj in scene.all() if obj.kind == "picture"], blobs),
-        "block_defs": _block_defs_to_json(scene, packed, keep_meshes),
+        "block_defs": _block_defs_to_json(scene, packed, keep_meshes, path),
         "layouts": layouts_to_json(scene.layouts),
         "sheet_groups": sheet_groups_to_json(scene.sheet_groups),
         "annot_styles": {k: dict(v) for k, v in scene.annot_styles.items()},
@@ -365,14 +378,31 @@ def _save_scene(scene, path, thumbnail, progress, display_meshes=True):
         doc["joints"] = saved_joints
         doc["version"] = 15
         doc["requires"] = "0.19.0"
+    # A release before attached files finds a block with no shapes.
+    if any(bd.get("link") for bd in doc["block_defs"].values()):
+        doc["version"] = 16
+        doc["requires"] = "0.21.0"
     _write_container(doc, path, thumbnail, blobs, progress.part(0.4, 1.0))
 
 
-def _block_defs_to_json(scene, packed: list, keep_meshes: bool) -> dict:
+def _block_defs_to_json(scene, packed: list, keep_meshes: bool,
+                        path: str | None = None) -> dict:
     """The block definitions, each with the meshes its instances are moved
-    from, so opening the file meshes none of them again."""
+    from, so opening the file meshes none of them again. An attached
+    file's is only where that file is."""
+    from . import links
     out = {}
     for bid, bd in scene.block_defs.items():
+        if bd.get("link"):
+            entry = {"name": bd["name"],
+                     "link": links.to_json(bd["link"], path),
+                     "count": len(bd["shapes"])}
+            for key in ("names", "colors"):
+                if bd.get(key):
+                    entry[key] = [list(v) if isinstance(v, tuple) else v
+                                  for v in bd[key]]
+            out[bid] = entry
+            continue
         entry = {"name": bd["name"],
                  "shapes": [base64.b64encode(
                      geometry.shape_to_bytes(s)).decode("ascii")
@@ -390,15 +420,20 @@ def _block_defs_to_json(scene, packed: list, keep_meshes: bool) -> dict:
         if meshes:
             entry["meshes"] = meshes
         out[bid] = entry
+    for bid, kept in scene.unresolved_links.items():
+        out.setdefault(bid, {**kept["def"],
+                             "link": links.to_json(kept["def"]["link"], path)})
     return out
 
 
-def _object_to_json(obj) -> dict:
+def _object_to_json(obj, linked=None) -> dict:
     # A block instance that still places its definition is written as where
     # it stands, not as the geometry over again.
     placed = (obj._scene.instance_base(obj)
               if obj._scene is not None and obj.block_member is not None
               else None)
+    if linked is not None:
+        placed = (None, linked)
     return {
         "id": obj.id,
         "name": obj.name,
@@ -426,7 +461,7 @@ def _object_to_json(obj) -> dict:
                  base64.b64encode(geometry.shape_to_bytes(
                      obj.shape)).decode("ascii")),
         "mesh": (_mesh_to_json(obj.shape)
-                 if obj.kind == "mesh" else None),
+                 if obj.kind == "mesh" and placed is None else None),
         **({"instance": {"member": obj.block_member,
                          "matrix": blocks.flat(placed[1])}}
            if placed is not None else {}),
@@ -566,7 +601,7 @@ def _cloud_to_json(obj, blobs: dict) -> dict:
     return entry
 
 
-def load_scene(scene, path: str, progress=None):
+def load_scene(scene, path: str, progress=None, notes: list | None = None):
     """Replace scene contents with the file's contents (v1 JSON, v2 zip
     container, or v3 container with point-cloud blobs). `progress` is a
     `Progress` or a callback as `import_file` takes one."""
@@ -579,14 +614,24 @@ def load_scene(scene, path: str, progress=None):
         with zipfile.ZipFile(path) as z:
             doc = json.loads(z.read("document.json"))
             _check_version(doc)
-            _load_doc(scene, doc, blobs=z, progress=report.part(0.1, 1.0))
+            _load_doc(scene, doc, blobs=z, progress=report.part(0.1, 1.0),
+                      project=path)
     else:                                 # v1: bare JSON
         with open(path, encoding="utf-8") as f:
             doc = json.load(f)
         _check_version(doc)
-        _load_doc(scene, doc, progress=report.part(0.1, 1.0))
+        _load_doc(scene, doc, progress=report.part(0.1, 1.0), project=path)
     from ..core.level import sync_units
     sync_units(scene)
+    if scene.unresolved_links and notes is not None:
+        notes.append(_not_found_note(scene.unresolved_links))
+
+
+def _not_found_note(unresolved: dict) -> str:
+    import os
+    names = ", ".join(os.path.basename(kept["def"]["link"].get("path", "?"))
+                      for kept in unresolved.values())
+    return f"attached file{'s' if len(unresolved) != 1 else ''} not found: {names}"
 
 
 _CARRIED_FIELDS = ("visible", "locked", "group_id", "block_id",
@@ -610,7 +655,7 @@ def merge_scene(scene, path: str, notes: list | None = None,
     """
     from ..core.scene import Scene
     incoming = Scene()
-    load_scene(incoming, path, progress)
+    load_scene(incoming, path, progress, notes)
     # Scaled on the way across rather than in `incoming`, where replacing a
     # shape rebuilds what its history built from it, which would then be
     # scaled a second time.
@@ -808,7 +853,8 @@ def _restore_widths(layers, layer_id: str, ld: dict):
         layers.follow_print(layer_id)
 
 
-def _load_doc(scene, doc: dict, blobs=None, progress=None):
+def _load_doc(scene, doc: dict, blobs=None, progress=None,
+              project: str | None = None):
     # Serpentine3D files (.serp, and its older "serpentine") stay readable
     if doc.get("format") not in ("blackbyrd3d", "serpentine3d", "serpentine"):
         raise ValueError("Not a Blackbyrd3D or Serpentine3D file")
@@ -877,6 +923,9 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None):
                   and tessellate.mesh_cache_fits(doc.get("display_meshes")))
     stored_mesh = _stored_meshes(blobs) if meshes_fit else None
     for bid, bd in doc.get("block_defs", {}).items():
+        if bd.get("link"):
+            _load_link(scene, bid, bd, project)
+            continue
         shapes = [geometry.shape_from_bytes(base64.b64decode(s))
                   for s in bd["shapes"]]
         scene.block_defs[bid] = {"name": bd["name"], "shapes": shapes}
@@ -918,6 +967,11 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None):
     for n, od in enumerate(objects):
         if progress is not None:
             progress(0.9 * n / len(objects))
+        if od.get("block") in scene.unresolved_links:
+            # kept as it was, on the layer it stood on, to be written back
+            scene.unresolved_links[od["block"]]["objects"].append(
+                {**od, "layer": id_map.get(od.get("layer"), "default")})
+            continue
         if od.get("mesh"):
             shape = _mesh_from_json(od["mesh"])
         elif od.get("instance"):
@@ -1055,11 +1109,33 @@ def _stored_meshes(blobs):
 def _placed_instance(scene, od: dict):
     """A shared block instance's shape: its definition's, moved into place."""
     inst = od["instance"]
-    shapes = (scene.block_defs.get(od.get("block")) or {}).get("shapes", ())
+    bd = scene.block_defs.get(od.get("block")) or {}
+    shapes = bd.get("shapes", ())
     member = int(inst.get("member", -1))
     if not 0 <= member < len(shapes):
         return None
-    return blocks.place(shapes[member], blocks.unflat(inst["matrix"]))
+    matrix = blocks.unflat(inst["matrix"])
+    if bd.get("link"):
+        from . import links
+        return links.placed(shapes[member], matrix)
+    return blocks.place(shapes[member], matrix)
+
+
+def _load_link(scene, bid: str, bd: dict, project: str | None):
+    """An attached file's definition, read from that file. One that is not
+    found, or not read, is kept as the drawing had it."""
+    from . import links
+    found = links.resolve(bd["link"], project)
+    if found is not None:
+        try:
+            read = links.read_definition(found, scene.units)
+        except Exception:                                  # noqa: BLE001
+            read = None
+        if read is not None:
+            # the drawing's name for it, which may have been changed
+            scene.block_defs[bid] = {**read, "name": bd["name"]}
+            return
+    scene.unresolved_links[bid] = {"def": dict(bd), "objects": []}
 
 
 def _drop_unsaved_default(scene, doc, id_map):

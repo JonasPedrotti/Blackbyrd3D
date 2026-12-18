@@ -369,8 +369,10 @@ class StructurePanel(QWidget):
             font = item.font(_NAME_COL)
             font.setBold(True)
             item.setFont(_NAME_COL, font)
-            item.setToolTip(_NAME_COL, "Block: "
-                            + self.scene.block_defs[node.block_id]["name"])
+            bd = self.scene.block_defs[node.block_id]
+            link = bd.get("link")
+            item.setToolTip(_NAME_COL, f"Attached file: {link['path']}"
+                            if link else "Block: " + bd["name"])
         else:
             item.setToolTip(_NAME_COL, "Group")
         for entry in node.entries:

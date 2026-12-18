@@ -1,5 +1,5 @@
-"""Asking what a drawing dropped on the window is for: opened as the
-document, or its objects added to the one open."""
+"""Asking what a file dropped on the window is for: opened as the
+document, its objects added to the one open, or attached by link."""
 
 from __future__ import annotations
 
@@ -11,11 +11,13 @@ from PySide6.QtWidgets import (
 
 from .card_dialog import CardDialog
 
-OPEN, IMPORT = "open", "import"
+OPEN, IMPORT, ATTACH = "open", "import", "attach"
+_LABELS = {OPEN: "Open file", IMPORT: "Import file", ATTACH: "Attach file"}
 
 
 class DropPrompt(CardDialog):
-    def __init__(self, parent, path: str):
+    def __init__(self, parent, path: str,
+                 choices=(OPEN, IMPORT, ATTACH), default=OPEN):
         super().__init__(parent, os.path.basename(path), title="Dropped file")
         card, col = self.card, self.column
         self.heading.setMinimumWidth(180)
@@ -23,12 +25,12 @@ class DropPrompt(CardDialog):
 
         self._group = QButtonGroup(self)
         self._choices = {}
-        for key, label in ((OPEN, "Open file"), (IMPORT, "Import file")):
-            button = QRadioButton(label, card)
+        for key in choices:
+            button = QRadioButton(_LABELS[key], card)
             self._group.addButton(button)
             self._choices[key] = button
             col.addWidget(button)
-        self._choices[OPEN].setChecked(True)
+        self._choices[default].setChecked(True)
         col.addSpacing(14)
 
         row = QHBoxLayout()
@@ -46,12 +48,13 @@ class DropPrompt(CardDialog):
         ok.setDefault(True)
 
     def choice(self) -> str:
-        return OPEN if self._choices[OPEN].isChecked() else IMPORT
+        return next(k for k, b in self._choices.items() if b.isChecked())
 
 
-def ask_drop(parent, path: str) -> str | None:
-    """OPEN or IMPORT; None when Cancel, the cross or Escape was chosen."""
-    prompt = DropPrompt(parent, path)
+def ask_drop(parent, path: str, choices=(OPEN, IMPORT, ATTACH),
+             default=OPEN) -> str | None:
+    """One of `choices`; None when Cancel, the cross or Escape was chosen."""
+    prompt = DropPrompt(parent, path, choices, default)
     if prompt.exec() != DropPrompt.DialogCode.Accepted:
         return None
     return prompt.choice()

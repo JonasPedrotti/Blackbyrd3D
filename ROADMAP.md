@@ -17,8 +17,6 @@ get fixed, a growing test suite keeps them fixed, and Windows, macOS and
 Linux work the same way. The rough edges in the interface, file handling and
 performance get smoothed out along the way.
 
-- Attach a file that is dropped on the window, next to opening or
-  importing it.
 - Sign the Windows installer, through SignPath Foundation's free programme
   for open source, so Windows stops warning about an unknown publisher.
 - Linux: let a torn-off Wyrm window be dragged by its title bar again after
