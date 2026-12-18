@@ -1968,9 +1968,9 @@ def clipping_plane(attrs, geo, meta: dict):
     """(name, face) for a Rhino clipping plane, its setting put in `meta`;
     None for anything else.
 
-    The face lies on the plane Rhino cuts with, which can sit apart from
-    the rectangle Rhino draws, and faces the side it cuts away, as a plane
-    drawn here does; Rhino's own normal points at the side it keeps.
+    The face lies on the plane Rhino cuts with and faces the side it cuts
+    away, as a plane drawn here does; Rhino's own normal points at the
+    side it keeps.
     """
     found = _CLIPPING.get(str(attrs.Id))
     if found is None or not isinstance(geo, r3.Surface):

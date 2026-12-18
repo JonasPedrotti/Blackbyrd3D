@@ -239,6 +239,29 @@ def test_a_clipping_plane_is_a_rhino_clipping_plane(tmp_path, setting, on_in):
     assert np.allclose(g.bbox(back), g.bbox(face), atol=1e-5)
 
 
+def test_a_clipping_plane_is_where_rhino_draws_it(tmp_path):
+    """Rhino can leave the ON_ClippingPlane inside a moved or flipped
+    copy as the original's; the plane surface it draws is the one."""
+    from blackbyrd3d.fileio.rhino_clipping import clipping_planes
+    scene = Scene()
+    face = g.planar_face(g.make_polyline(
+        [(0, 0, 5), (60, 0, 5), (60, 40, 5), (0, 40, 5)], closed=True))
+    scene.update(scene.add(face).id, clip_plane={"enabled": True})
+    path, _model = _written(tmp_path, scene)
+    data = open(path, "rb").read()
+    first = data.index(struct.pack("<3d", 0, 0, 5))
+    copy = data.index(struct.pack("<3d", 0, 0, 5), first + 1)
+    stale = struct.pack("<16d", 0, 0, -3, 1, 0, 0, 0, -1, 0, 0, 0, -1,
+                        0, 0, -1, -3)
+    with open(path, "wb") as f:
+        f.write(data[:copy] + stale + data[copy + 128:])
+
+    ((plane),) = clipping_planes(path).values()
+
+    assert np.allclose(plane["origin"], (0, 0, 5))
+    assert np.allclose(plane["normal"], -np.asarray(g.face_normal(face)))
+
+
 def test_a_level_mark_is_its_lines_fills_and_text_grouped(tmp_path):
     scene = Scene()
     scene.add(LevelShape((0.0, 0.0, 2800.0), (1.0, 0.0, 0.0),

@@ -6,6 +6,8 @@
   the AppImage appeared as "py" with a gear icon.
 - **Solids reach Rhino as polysurfaces.** Some trimmed solids were saved to
   .3dm as broken meshes because Rhino refused one of their trims.
+- **Copied clipping planes open where Rhino shows them.** Moved or flipped
+  copies of a clipping plane came in from .3dm as the original.
 
 ## 0.20.0
 
