@@ -3426,18 +3426,30 @@ class _Out:
 
     def _clipping(self, obj, shape) -> list:
         import uuid
-        face = geometry.faces_of(shape)
-        if len(face) != 1:
+        from ..core import clipping
+        if len(geometry.faces_of(shape)) != 1:
             return []
-        object_id = uuid.uuid4()
-        geo = rhino_write.clipping_object(face[0], obj.clip_plane,
-                                          self.view_ids, object_id)
-        if geo is None:
-            return []
+        faces = [shape]
+        # Rhino 7 has no depth: a slab is two planes facing away from it.
+        half = clipping.thickness(obj.clip_plane) / 2.0
+        if half:
+            n = np.asarray(geometry.face_normal(geometry.faces_of(shape)[0]))
+            faces = [geometry.translate(shape, tuple(n * half)),
+                     geometry.flip_surface(
+                         geometry.translate(shape, tuple(-n * half)))]
+        out = []
+        for part in faces:
+            object_id = uuid.uuid4()
+            geo = rhino_write.clipping_object(
+                geometry.faces_of(part)[0], obj.clip_plane, self.view_ids,
+                object_id)
+            if geo is None:
+                return []
 
-        def tweak(attrs):
-            attrs.Id = object_id
-        return [(geo, tweak)]
+            def tweak(attrs, object_id=object_id):
+                attrs.Id = object_id
+            out.append((geo, tweak))
+        return out
 
     def _picture(self, obj, shape) -> list:
         """A picture frame as Rhino's Picture makes one: a rectangle

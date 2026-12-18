@@ -1155,9 +1155,36 @@ def clip_plane_frames(objects, view: str | None = None):
 
 
 def _plane_frames(objects) -> list:
+    """`(clip_plane setting, origin, normal)` for each cut the clipping
+    planes make: one a plane, two for one with a thickness."""
+    return [(setting, *side) for setting, o, n in _plane_middles(objects)
+            for side in _clipping.sides(setting, o, n)]
+
+
+def _sided(middles) -> list:
+    """`(plane, origin, normal, shown)` for each cut, from the same for
+    each plane's middle."""
+    return [(p, *side, seen) for p, o, n, seen in middles
+            for side in _clipping.sides(p.clip_plane, o, n)]
+
+
+def _moved_frame(o, n, matrix):
+    """A plane's origin and normal where a live drag's 4x4 shows it."""
+    m = np.asarray(matrix, float)
+    linear = m[:3, :3]
+    origin = linear @ np.asarray(o, float) + m[:3, 3]
+    try:
+        normal = np.linalg.inv(linear).T @ np.asarray(n, float)
+    except np.linalg.LinAlgError:
+        return tuple(o), tuple(n)
+    normal /= np.linalg.norm(normal) or 1.0
+    return tuple(origin), tuple(normal)
+
+
+def _plane_middles(objects) -> list:
     """`(clip_plane setting, origin, normal)` for each clipping plane whose
-    geometry can be read: the part of a frame that costs a trip into
-    OpenCASCADE, and is the same whichever view asks."""
+    geometry can be read, on the plane itself: the part of a frame that
+    costs a trip into OpenCASCADE, and is the same whichever view asks."""
     from ..core import geometry as g
     frames = []
     for obj in objects:
@@ -5072,6 +5099,10 @@ class Viewport(QOpenGLWidget):
         width, height = target.width * target.ratio, target.height * target.ratio
         right = np.asarray(view, float)[0, :3]
         GL.glEnable(GL.GL_STENCIL_TEST)
+        # The clips the last object drawn asked for would replace this
+        # pass's own on every bind: a picked or dragged plane is drawn
+        # last, and far from home it took the cut lines with it.
+        wanted, self._clips_wanted = self._clips_wanted, None
         try:
             for i, plane in enumerate(planes):
                 through = _caps.straddling(lows, highs, plane.origin,
@@ -5088,7 +5119,9 @@ class Viewport(QOpenGLWidget):
                 edge = colors.get((tuple(plane.origin), tuple(plane.normal)),
                                   theme.CLIP_NORMAL)
                 self._draw_cut_lines(mvp, plane, others, crossed, edge)
+            self._draw_slab_middles(mvp, planes, faced, lows, highs)
         finally:
+            self._clips_wanted = wanted
             self._cut_lines.end_frame()
             GL.glDisable(GL.GL_STENCIL_TEST)
             GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
@@ -5212,6 +5245,42 @@ class Viewport(QOpenGLWidget):
             GL.glUniform1fv(self._uloc(prog, "uDash"), len(dashes), dashes)
         self._cap_quad.draw(extent)
         GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
+
+    def _draw_slab_middles(self, mvp, planes, faced, lows, highs):
+        """While a plane with a thickness is dragged, where its middle
+        meets the model, as a thin line in the plane's colour: the slab
+        shows what is kept, the line where the plane itself lies."""
+        middles = self._dragged_slab_middles()
+        if not middles:
+            return
+        others = [p.equation for p in planes]
+        GL.glDisable(GL.GL_STENCIL_TEST)
+        GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
+        GL.glPolygonOffset(0.0, -2.0)
+        try:
+            for plane, o, n in middles:
+                (middle,) = _caps.cap_planes([(o, n, True)])
+                through = _caps.straddling(lows, highs, o, n)
+                parts = [self._cut_lines.segments(obj.id, obj.mesh, middle)
+                         for obj, _gpu in (faced[k] for k in
+                                           np.flatnonzero(through))]
+                parts = [s for s in parts if len(s)]
+                if not parts:
+                    continue
+                origin = np.asarray(o, float)
+                for k in range(_caps.MAX_PLANES):
+                    (GL.glEnable if k < len(others) else GL.glDisable)(
+                        GL.GL_CLIP_DISTANCE0 + k)
+                self._set_clip_uniforms(self._thick_prog,
+                                        anchored_clips(others, origin))
+                color = (*(float(c) for c in
+                           self.scene.color_of(plane)[:3]), 1.0)
+                self._draw_thick_segments(
+                    (np.concatenate(parts) - origin).astype(np.float32),
+                    anchored(mvp, origin), color, 1.5)
+        finally:
+            GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
+            GL.glEnable(GL.GL_STENCIL_TEST)
 
     def _draw_cut_lines(self, mvp, plane, others, cut, color):
         """The edge one plane leaves on everything it cuts, where it meets
@@ -6568,6 +6637,21 @@ class Viewport(QOpenGLWidget):
         without a scene revision, as can a temporary pick offering hidden
         objects, so both are part of the key the arrows are kept under.
         """
+        owners, per_view = self._clip_owners()
+        view = self._view_drawn() if view is None else view
+        frames = per_view.get((view, shown))
+        if frames is None:
+            frames = [(o, n, _clipping.cuts(plane.clip_plane, view))
+                      for plane, o, n, seen in owners if seen or not shown]
+            per_view[(view, shown)] = frames
+        return frames
+
+    def _clip_owners(self):
+        """`[(plane, origin, normal, shown)]` for every cut, and the dict
+        its frames are kept in by view. A plane a drag is carrying cuts
+        where the drag shows it, so the cut follows the mouse; its
+        thickness is laid on after the drag's matrix, as it is after
+        the drag."""
         key = (self.scene.revision, self._visible_layers(),
                self.scene.showing_only)
         cache = getattr(self, "_clip_frames_cache", None)
@@ -6575,36 +6659,47 @@ class Viewport(QOpenGLWidget):
             planes = [o for o in self.scene.all() if o.clip_plane]
             visible = ({o.id for o in self.scene.visible_objects()}
                        if planes else set())
-            every, shown_frames, owners = [], [], []
-            for plane in planes:
-                frame = _plane_frames([plane])      # one read a plane
-                every.extend(frame)
-                owners.extend((plane, f[1], f[2]) for f in frame)
-                if plane.id in visible:
-                    shown_frames.extend(frame)
-            cache = (key, every, shown_frames, {}, owners)
+            middles = [(plane, o, n, plane.id in visible) for plane in planes
+                       for _s, o, n in _plane_middles([plane])]
+            cache = (key, middles, _sided(middles), {})
             self._clip_frames_cache = cache
+        live = self._live_preview()
+        if not live or not any(m[0].id in live for m in cache[1]):
+            return cache[2], cache[3]
+        held = getattr(self, "_clip_live", None)
+        if held is None or held[0] is not live or held[1] is not cache:
+            middles = [(p, *_moved_frame(o, n, live[p.id]), seen)
+                       if p.id in live else (p, o, n, seen)
+                       for p, o, n, seen in cache[1]]
+            held = (live, cache, _sided(middles), {}, middles)
+            self._clip_live = held
+        return held[2], held[3]
+
+    def _dragged_slab_middles(self, view: str | None = None) -> list:
+        """`(plane, origin, normal)` of each plane with a thickness a drag
+        is carrying that cuts `view`: where its middle meets the model is
+        drawn while it moves."""
+        live = self._live_preview()
+        held = getattr(self, "_clip_live", None)
+        if not live or held is None or held[0] is not live:
+            return []
         view = self._view_drawn() if view is None else view
-        frames = cache[3].get((view, shown))
-        if frames is None:
-            frames = [(o, n, _clipping.cuts(setting, view))
-                      for setting, o, n in cache[2 if shown else 1]]
-            cache[3][(view, shown)] = frames
-        return frames
+        return [(p, o, n) for p, o, n, _seen in held[4]
+                if p.id in live and _clipping.thickness(p.clip_plane)
+                and _clipping.cuts(p.clip_plane, view)]
 
     def _own_clips(self, plane) -> list:
         """The clip equations this clipping plane object makes."""
-        self._clip_frames()
+        owners, _ = self._clip_owners()
         return [clip_equation(o, n)
-                for owner, o, n in self._clip_frames_cache[4]
-                if owner.id == plane.id]
+                for owner, o, n, _seen in owners if owner.id == plane.id]
 
     def _clip_plane_colors(self) -> dict:
         """Each clipping plane's colour, by its (origin, normal): asked
         afresh, since a layer's colour changes without a revision."""
-        self._clip_frames()
+        owners, _ = self._clip_owners()
         return {(o, n): self.scene.color_of(plane)
-                for plane, o, n in self._clip_frames_cache[4]}
+                for plane, o, n, _seen in owners}
 
     def _clip_vectors(self, view: str | None = None) -> list:
         """vec4 clip equations from the planes that cut `view`, the one

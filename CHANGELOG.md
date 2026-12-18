@@ -8,6 +8,9 @@
   .3dm as broken meshes because Rhino refused one of their trims.
 - **Copied clipping planes open where Rhino shows them.** Moved or flipped
   copies of a clipping plane came in from .3dm as the original.
+- **Clipping planes with a thickness.** Thickness in Properties keeps a slab
+  around the plane; while a plane is moved its cut follows live, and a slab
+  shows where its middle meets the model.
 
 ## 0.20.0
 
