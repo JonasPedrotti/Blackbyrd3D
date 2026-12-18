@@ -106,21 +106,55 @@ def _slack(lo: float, hi: float) -> float:
     return (hi - lo) * 8 * eps ** 0.5 + (abs(lo) + abs(hi)) * eps
 
 
+def _straight(poles: np.ndarray, tol: float) -> bool:
+    """ON_NurbsCurve::IsLinear: the poles on the line from the first to the
+    last within tol, and never turning back along it."""
+    a, b = poles[0], poles[-1]
+    d = b - a
+    length2 = float(d @ d)
+    if not length2 > 0.0:
+        return False
+    d = d / length2
+    t0 = 0.0
+    for p in poles[1:-1]:
+        if (p - a) @ (p - a) <= (p - b) @ (p - b):
+            t = float((p - a) @ d)
+            if t < -0.01:
+                return False
+        else:
+            t = 1.0 + float((p - b) @ d)
+            if t > 1.01:
+                return False
+        q = (1 - t) * a + t * b
+        if np.linalg.norm(p - q) > tol:
+            return False
+        if t > t0 and t0 < 1.0:
+            t0 = min(t, 1.0)
+        if not t0 <= t <= 1.0 and \
+                np.linalg.norm(q - ((1 - t0) * a + t0 * b)) > tol:
+            return False
+    return True
+
+
 def _iso(bs2d, bounds) -> int:
     """Which side of the surface, or which line across it, a trim runs
     along, as ON_Surface::IsIsoparametric tells it: a brep whose trims say
-    otherwise is not valid."""
+    otherwise is not valid. Rhino counts only a straight trim, one whose
+    poles never turn back."""
     poles = _poles(bs2d)
     (u0, u1, v0, v1), (du, dv) = bounds, np.ptp(poles, axis=0)
     along_v = du * (v1 - v0) < dv * (u1 - u0)
     axis, lo, hi = (0, u0, u1) if along_v else (1, v0, v1)
     least, most = poles[:, axis].min(), poles[:, axis].max()
     slack = _slack(lo, hi)
+    width, length = (du, dv) if along_v else (dv, du)
+    zero = 2.3283064365386963e-10       # ON_ZERO_TOLERANCE
+    tol = zero if width < zero and 1024 * zero <= length else width
     for at, iso in ((lo, _W_ISO if along_v else _S_ISO),
                     (hi, _E_ISO if along_v else _N_ISO),
                     ((least + most) / 2, _X_ISO if along_v else _Y_ISO)):
         if at - slack < least and most < at + slack:
-            return iso
+            return iso if _straight(poles, tol) else _NOT_ISO
     return _NOT_ISO
 
 
