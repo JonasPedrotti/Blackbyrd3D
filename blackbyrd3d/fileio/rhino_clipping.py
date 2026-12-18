@@ -84,6 +84,19 @@ def _plane_of(record: bytes):
         return None
 
 
+def _surface_plane(b: bytes, at: int, size: int):
+    """The plane of the plane surface, or None. Rhino draws and cuts with
+    it; the ON_ClippingPlane copy after it can be left stale, so planes
+    copied and then moved or flipped would all read as the first one."""
+    if size < 1 + 128:
+        return None
+    plane = struct.unpack_from("<16d", b, at + 1)  # after its version byte
+    axes = [plane[k:k + 3] for k in (3, 6, 9)]
+    if not all(abs(sum(c * c for c in a) - 1.0) < 1e-6 for a in axes):
+        return None
+    return plane
+
+
 def _clipping_data(b: bytes, at: int):
     code, _size = struct.unpack_from("<IQ", b, at)
     if code != _ANONYMOUS:
@@ -92,6 +105,7 @@ def _clipping_data(b: bytes, at: int):
     code, size = struct.unpack_from("<IQ", b, at)  # the plane surface
     if code != _ANONYMOUS:
         return None
+    drawn = _surface_plane(b, at + 12, size)
     at += 12 + size
     code, size = struct.unpack_from("<IQ", b, at)  # ON_ClippingPlane
     if code != _ANONYMOUS:
@@ -114,6 +128,8 @@ def _clipping_data(b: bytes, at: int):
             viewports = [str(uuid.UUID(bytes_le=b[ids + 16 * k:
                                                   ids + 16 * k + 16]))
                          for k in range(count)]
+    if drawn is not None:
+        plane = drawn
     return {"id": str(object_id), "origin": plane[0:3],
             "normal": plane[9:12], "enabled": enabled,
             "viewports": viewports}
