@@ -4,6 +4,8 @@
 
 - **The Linux dock shows Blackbyrd3D.** On Wayland desktops such as COSMIC
   the AppImage appeared as "py" with a gear icon.
+- **Solids reach Rhino as polysurfaces.** Some trimmed solids were saved to
+  .3dm as broken meshes because Rhino refused one of their trims.
 
 ## 0.20.0
 
