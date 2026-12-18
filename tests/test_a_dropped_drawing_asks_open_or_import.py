@@ -1,6 +1,7 @@
-"""A drawing dropped on the window asks whether to open it or add its
-objects to the drawing that is open, and is opened at once when nothing
-is; other files are imported as before."""
+"""A drawing dropped on the window asks whether to open it, add its
+objects to the drawing that is open or attach it, and is opened at once
+when nothing is. A scan asks whether to import or attach it; other files
+are imported as before."""
 
 import pytest
 
@@ -28,11 +29,13 @@ def _drawing_in_metres(window, path):
     return str(path)
 
 
-def _drop(window, monkeypatch, path, answer):
+def _drop(window, monkeypatch, path, answer, offered=None):
     asked = []
 
-    def ask(parent, p):
+    def ask(parent, p, choices=None, default=None):
         asked.append(p)
+        if offered is not None:
+            offered.append((choices, default))
         return answer
     monkeypatch.setattr(drop_prompt, "ask_drop", ask)
     window._pending_import_paths = [(path, None)]
@@ -124,3 +127,57 @@ def test_the_prompt_starts_on_open(_qapp):
     prompt = drop_prompt.DropPrompt(None, "C:/somewhere/block.byrd")
     assert prompt.heading.text() == "block.byrd"
     assert prompt.choice() == drop_prompt.OPEN
+
+
+def _scan_ply(path):
+    import numpy as np
+    from blackbyrd3d.core.pointcloud import PointCloudShape
+    from blackbyrd3d.core.scene import Scene
+    from blackbyrd3d import fileio
+    scene = Scene()
+    scene.add(PointCloudShape(np.random.default_rng(3).random((500, 3))))
+    fileio.export_file(scene, str(path))
+    return str(path)
+
+
+def test_a_dropped_scan_asks_import_or_attach_even_with_nothing_open(
+        window, monkeypatch, tmp_path):
+    path = _scan_ply(tmp_path / "scan.ply")
+    window.start_new("mm")
+    offered = []
+
+    assert _drop(window, monkeypatch, path, drop_prompt.ATTACH,
+                 offered) == [path]
+
+    assert offered == [((drop_prompt.IMPORT, drop_prompt.ATTACH),
+                        drop_prompt.ATTACH)]
+    (obj,) = window.scene.all()
+    assert window.scene.block_defs[obj.block_id]["link"]["path"] == path
+
+
+def test_a_dropped_scan_can_still_be_imported(window, monkeypatch, tmp_path):
+    path = _scan_ply(tmp_path / "scan.ply")
+
+    _drop(window, monkeypatch, path, drop_prompt.IMPORT)
+
+    (obj,) = window.scene.all()
+    assert obj.block_id is None
+
+
+def test_a_drawing_can_be_attached_from_the_drop(window, monkeypatch,
+                                                 tmp_path):
+    path = _drawing_in_metres(window, tmp_path / "block.byrd")
+    window.scene.add(g.make_box((5, 5, 5), 1, 1, 1))
+
+    _drop(window, monkeypatch, path, drop_prompt.ATTACH)
+
+    linked = [o for o in window.scene.all() if o.block_id]
+    assert len(linked) == 1
+    assert window.scene.block_defs[linked[0].block_id]["link"]
+
+
+def test_the_prompt_for_a_scan_starts_on_attach(_qapp):
+    prompt = drop_prompt.DropPrompt(
+        None, "C:/somewhere/scan.e57",
+        (drop_prompt.IMPORT, drop_prompt.ATTACH), drop_prompt.ATTACH)
+    assert prompt.choice() == drop_prompt.ATTACH

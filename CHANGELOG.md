@@ -11,6 +11,9 @@
 - **Clipping planes with a thickness.** Thickness in Properties keeps a slab
   around the plane; while a plane is moved its cut follows live, and a slab
   shows where its middle meets the model.
+- **Attach files by link.** Attach, or a drop on the window, places a model
+  or point cloud whose geometry stays in its own file, so a scan keeps the
+  drawing small. Drawings with attached files need this version to open.
 
 ## 0.20.0
 

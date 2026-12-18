@@ -310,29 +310,40 @@ def cmd_insert(ctx):
     choice = yield OptionReq("Block to insert", options=names,
                              default=names[0])
     point = yield PointReq("Insertion point")
-    bid, bd = next((k, v) for k, v in defs.items()
-                   if v["name"] == choice)
-    gid = uuid.uuid4().hex[:8]
+    bid = next(k for k, v in defs.items() if v["name"] == choice)
     matrix = np.eye(4)
     matrix[:3, 3] = point
+    ctx.select_result(place_block(ctx.scene, bid, matrix))
+    ctx.echo(f"Inserted '{choice}' at {point}.")
+
+
+def place_block(scene, bid: str, matrix) -> list:
+    """A copy of block `bid` placed by `matrix`, its pieces held together
+    as a group, each named and coloured as it was in the definition."""
+    bd = scene.block_defs[bid]
+    gid = uuid.uuid4().hex[:8]
     names = bd.get("names") or []
     colors = bd.get("colors") or []
+    linked = bool(bd.get("link"))
+    if linked:
+        from ..fileio import links
     placed = []
-    with ctx.scene.batched():
+    with scene.batched():
         for index, base in enumerate(bd["shapes"]):
-            shape = blocks.place(base, matrix)
-            member = index if shape is not None else None
-            if shape is None:
-                shape = g.translate(base, point)
-            # each piece named and coloured as it was in the definition
-            name = names[index] if index < len(names) else choice
-            inst = ctx.scene.add(shape, name=name or choice)
-            ctx.scene.update(
+            if linked:
+                shape, member = links.placed(base, matrix), index
+            else:
+                shape = blocks.place(base, matrix)
+                member = index if shape is not None else None
+                if shape is None:
+                    shape = g.apply_matrix(base, matrix)
+            name = names[index] if index < len(names) else bd["name"]
+            inst = scene.add(shape, name=name or bd["name"])
+            scene.update(
                 inst.id, block_id=bid, block_member=member, group_id=gid,
                 color=colors[index] if index < len(colors) else None)
             placed.append(inst)
-    ctx.select_result(placed)
-    ctx.echo(f"Inserted '{choice}' at {point}.")
+    return placed
 
 
 def _instances(objs) -> dict:

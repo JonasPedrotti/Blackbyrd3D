@@ -5,6 +5,7 @@ request when run with ``--headless`` or through the API.
 """
 
 import os
+import uuid
 from contextlib import contextmanager
 
 from .. import fileio
@@ -127,6 +128,54 @@ def cmd_import(ctx):
              + "".join(f", {note}" for note in notes) + ".")
     # Fit the view for the person who asked; a script or an assistant
     # driving the command headless leaves the modeller's camera alone.
+    if ctx.viewport and has_text_editor(ctx):
+        ctx.viewport.zoom_extents()
+
+
+@command("attach", aliases=("xref",), mutates=True)
+def cmd_attach(ctx):
+    """Attach a model file or a point cloud by link: it shows where the file
+    places it, but its geometry stays in its own file and is read from there
+    whenever the drawing opens, so a large scan keeps the drawing small. It
+    is one block in Structure; attaching the same file again adds another
+    copy of it."""
+    path = yield FileReq("File to attach", title="Attach",
+                         filters=fileio.import_filter())
+    path = _expand(path)
+    if not os.path.isfile(path):
+        ctx.echo(f"File not found: {path}")
+        return
+    from ..fileio import links
+    from .organize import place_block
+    scene = ctx.scene
+    bid = next((k for k, bd in scene.block_defs.items()
+                if bd.get("link") and os.path.normcase(bd["link"]["path"])
+                == os.path.normcase(path)), None)
+    if bid is None:
+        window = ctx.window
+        read = None
+        if window is not None and hasattr(window, "_import_showing_progress"):
+            def read(into, file):
+                window._import_showing_progress(file, scene=into)
+        try:
+            bd = links.read_definition(path, scene.units, read)
+        except fileio.Cancelled:
+            ctx.echo("Attach cancelled.")
+            return
+        except Exception as exc:                           # noqa: BLE001
+            ctx.echo(f"Could not attach {os.path.basename(path)}: {exc}")
+            return
+        taken = {v["name"].lower() for v in scene.block_defs.values()}
+        name, n = bd["name"], 2
+        while name.lower() in taken:
+            name, n = f"{bd['name']} ({n})", n + 1
+        bid = uuid.uuid4().hex[:8]
+        scene.block_defs[bid] = {**bd, "name": name}
+    import numpy as np
+    placed = place_block(scene, bid, np.eye(4))
+    ctx.select_result(placed)
+    ctx.echo(f"Attached {os.path.basename(path)}: {len(placed)} object(s), "
+             "linked to the file.")
     if ctx.viewport and has_text_editor(ctx):
         ctx.viewport.zoom_extents()
 

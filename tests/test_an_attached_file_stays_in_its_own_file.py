@@ -1,0 +1,168 @@
+"""Attach: a model or scan linked by its path, not copied into the drawing.
+
+The drawing keeps where the file is and where each copy stands; the
+geometry is read from the file whenever the drawing opens. A scan of any
+size costs the drawing a few hundred bytes.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import zipfile
+
+import numpy as np
+import pytest
+
+from blackbyrd3d.core import geometry as g
+from blackbyrd3d.core.pointcloud import PointCloudShape
+from blackbyrd3d.core.scene import Scene
+from blackbyrd3d.fileio import native
+
+
+def _scan_file(folder, n=20000):
+    rng = np.random.default_rng(7)
+    pts = rng.random((n, 3)) * 50 + (2.5e6, 1.2e6, 300.0)
+    src = Scene()
+    src.add(PointCloudShape(pts, (rng.random((n, 3)) * 255).astype(np.uint8)),
+            name="Station 1")
+    path = os.path.join(folder, "scan.byrd")
+    native.save_scene(src, path)
+    return path, src.all()[0].shape
+
+
+def _attach(proc, path):
+    proc.run("attach --headless")
+    proc.provide_text(path)
+
+
+def _reopened(path):
+    scene = Scene()
+    notes = []
+    native.load_scene(scene, path, notes=notes)
+    return scene, notes
+
+
+def _world(cloud):
+    return cloud.to_world(cloud.local)
+
+
+def test_an_attached_scan_is_not_written_into_the_drawing(env, tmp_path):
+    scene, sel, _hist, _ctx, proc = env
+    scan, cloud = _scan_file(str(tmp_path))
+    _attach(proc, scan)
+    (obj,) = sel.objects()
+    assert obj.kind == "pointcloud"
+    assert scene.block_defs[obj.block_id]["link"]["path"] == scan
+
+    project = str(tmp_path / "project.byrd")
+    native.save_scene(scene, project)
+    with zipfile.ZipFile(project) as z:
+        assert not [n for n in z.namelist() if n.startswith("blobs/")]
+    assert os.path.getsize(project) < os.path.getsize(scan) / 20
+
+    back, notes = _reopened(project)
+    (again,) = back.all()
+    assert not notes
+    assert again.kind == "pointcloud" and again.block_id == obj.block_id
+    np.testing.assert_allclose(_world(again.shape), _world(cloud), atol=1e-3)
+
+
+def test_a_moved_and_turned_scan_opens_where_it_was_left(env, tmp_path):
+    scene, sel, _hist, _ctx, proc = env
+    scan, _cloud = _scan_file(str(tmp_path))
+    _attach(proc, scan)
+    (obj,) = sel.objects()
+    m = np.eye(4)
+    c, s = np.cos(0.4), np.sin(0.4)
+    m[:2, :2] = [[c, -s], [s, c]]
+    m[:3, 3] = (12.0, -3.0, 1.5)
+    scene.replace_shape(obj.id, obj.shape.transformed(m))
+    moved = scene.get(obj.id).shape
+
+    project = str(tmp_path / "project.byrd")
+    native.save_scene(scene, project)
+    back, _notes = _reopened(project)
+    (again,) = back.all()
+    np.testing.assert_allclose(_world(again.shape), _world(moved), atol=1e-3)
+
+
+def test_a_scan_with_points_taken_out_keeps_its_own_points(env, tmp_path):
+    scene, sel, _hist, _ctx, proc = env
+    scan, _cloud = _scan_file(str(tmp_path))
+    _attach(proc, scan)
+    (obj,) = sel.objects()
+    scene.replace_shape(obj.id, obj.shape.without(range(100)))
+
+    project = str(tmp_path / "project.byrd")
+    native.save_scene(scene, project)
+    back, _notes = _reopened(project)
+    (again,) = back.all()
+    assert again.shape.count == 20000 - 100
+
+
+def test_a_solid_from_a_step_file_is_linked_too(env, tmp_path):
+    scene, sel, _hist, _ctx, proc = env
+    from blackbyrd3d import fileio
+    src = Scene()
+    src.add(g.make_box((0, 0, 0), 10, 20, 30), name="Bracket")
+    step = str(tmp_path / "bracket.step")
+    fileio.export_file(src, step)
+    _attach(proc, step)
+    (obj,) = sel.objects()
+    scene.replace_shape(obj.id, g.translate(obj.shape, (100, 0, 0)))
+
+    project = str(tmp_path / "project.byrd")
+    native.save_scene(scene, project)
+    back, _notes = _reopened(project)
+    (again,) = back.all()
+    assert again.bbox()[0][0] == pytest.approx(100, abs=1e-4)
+
+
+def test_the_same_file_attached_twice_is_one_block(env, tmp_path):
+    scene, _sel, _hist, _ctx, proc = env
+    scan, _cloud = _scan_file(str(tmp_path))
+    _attach(proc, scan)
+    _attach(proc, scan)
+    assert len(scene.block_defs) == 1
+    assert len(scene.all()) == 2
+
+
+def test_undo_takes_the_attached_file_away(env, tmp_path):
+    scene, _sel, hist, _ctx, proc = env
+    scan, _cloud = _scan_file(str(tmp_path))
+    _attach(proc, scan)
+    hist.undo()
+    assert not scene.all() and not scene.block_defs
+
+
+def test_a_project_moved_with_its_files_still_finds_them(env, tmp_path):
+    scene, _sel, _hist, _ctx, proc = env
+    first = tmp_path / "first"
+    first.mkdir()
+    scan, _cloud = _scan_file(str(first))
+    _attach(proc, scan)
+    native.save_scene(scene, str(first / "project.byrd"))
+
+    moved = tmp_path / "moved"
+    shutil.move(str(first), str(moved))
+    back, notes = _reopened(str(moved / "project.byrd"))
+    assert not notes and len(back.all()) == 1
+
+
+def test_a_missing_file_is_named_and_not_lost_on_save(env, tmp_path):
+    scene, _sel, _hist, _ctx, proc = env
+    scan, _cloud = _scan_file(str(tmp_path))
+    _attach(proc, scan)
+    project = str(tmp_path / "project.byrd")
+    native.save_scene(scene, project)
+
+    os.rename(scan, scan + ".away")
+    missing, notes = _reopened(project)
+    assert notes == ["attached file not found: scan.byrd"]
+    assert not missing.all()
+    native.save_scene(missing, project)
+
+    os.rename(scan + ".away", scan)
+    back, notes = _reopened(project)
+    assert not notes and len(back.all()) == 1

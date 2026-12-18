@@ -3486,24 +3486,41 @@ class MainWindow(QMainWindow):
         while (self._pending_import_paths and not self.processor.busy
                and not self._importing_file):
             path, paper_drop = self._pending_import_paths[0]
-            if paper_drop is None and _is_document(path):
+            if paper_drop is None and (_is_document(path) or _is_scan(path)):
                 if self._in_drop:
                     # asked after the drop, so the window it came from is
                     # not held up while the question waits
                     QTimer.singleShot(0, self, self._continue_dropped_imports)
                     return
                 self._pending_import_paths.pop(0)
-                from .ui.drop_prompt import OPEN, ask_drop
-                choice = (OPEN if self._nothing_open()
-                          else ask_drop(self, path))
+                from .ui.drop_prompt import ATTACH, IMPORT, OPEN, ask_drop
+                if _is_scan(path):
+                    choice = ask_drop(self, path, (IMPORT, ATTACH), ATTACH)
+                elif self._nothing_open():
+                    choice = OPEN
+                else:
+                    choice = ask_drop(self, path)
                 if choice == OPEN:
                     if self._save_changes_first():
                         self._open_path(path)
+                elif choice == ATTACH:
+                    self._attach_path(path)
+                    return
                 elif choice is not None:
                     self._import_path(path)
                 continue
             self._pending_import_paths.pop(0)
             self._import_path(path, paper_drop=paper_drop)
+
+    def _attach_path(self, path):
+        """Attach runs as a command, which owns its undo and progress; the
+        drops after it wait for it to finish."""
+        if self.processor.busy:
+            self.processor.cancel()
+        self.processor.run("attach --headless")
+        self.processor.provide(path)
+        self.command_line.focus()
+        self._resume_dropped_imports()
 
     def _import_path(self, path, paper_drop=None):
         """Share Import's undo, progress and error handling with file drops."""
@@ -5249,6 +5266,11 @@ def run_app(app, splash=None):
 def _is_document(path: str) -> bool:
     """A drawing that can be opened as the document, not only added to it."""
     return path.lower().endswith((".byrd", ".serp", ".3dm"))
+
+
+def _is_scan(path: str) -> bool:
+    """A point cloud, which a drop asks whether to import or attach."""
+    return path.lower().endswith((".e57", ".ply"))
 
 
 def _opens_as_new(path: str) -> bool:
