@@ -615,12 +615,13 @@ def load_scene(scene, path: str, progress=None, notes: list | None = None):
             doc = json.loads(z.read("document.json"))
             _check_version(doc)
             _load_doc(scene, doc, blobs=z, progress=report.part(0.1, 1.0),
-                      project=path)
+                      project=path, notes=notes)
     else:                                 # v1: bare JSON
         with open(path, encoding="utf-8") as f:
             doc = json.load(f)
         _check_version(doc)
-        _load_doc(scene, doc, progress=report.part(0.1, 1.0), project=path)
+        _load_doc(scene, doc, progress=report.part(0.1, 1.0), project=path,
+                  notes=notes)
     from ..core.level import sync_units
     sync_units(scene)
     if scene.unresolved_links and notes is not None:
@@ -854,7 +855,7 @@ def _restore_widths(layers, layer_id: str, ld: dict):
 
 
 def _load_doc(scene, doc: dict, blobs=None, progress=None,
-              project: str | None = None):
+              project: str | None = None, notes: list | None = None):
     # Serpentine3D files (.serp, and its older "serpentine") stay readable
     if doc.get("format") not in ("blackbyrd3d", "serpentine3d", "serpentine"):
         raise ValueError("Not a Blackbyrd3D or Serpentine3D file")
@@ -924,7 +925,7 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None,
     stored_mesh = _stored_meshes(blobs) if meshes_fit else None
     for bid, bd in doc.get("block_defs", {}).items():
         if bd.get("link"):
-            _load_link(scene, bid, bd, project)
+            _load_link(scene, bid, bd, project, notes)
             continue
         shapes = [geometry.shape_from_bytes(base64.b64decode(s))
                   for s in bd["shapes"]]
@@ -967,7 +968,7 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None,
     for n, od in enumerate(objects):
         if progress is not None:
             progress(0.9 * n / len(objects))
-        if od.get("block") in scene.unresolved_links:
+        if od.get("block") in scene.unresolved_links and od.get("instance"):
             # kept as it was, on the layer it stood on, to be written back
             scene.unresolved_links[od["block"]]["objects"].append(
                 {**od, "layer": id_map.get(od.get("layer"), "default")})
@@ -1121,11 +1122,17 @@ def _placed_instance(scene, od: dict):
     return blocks.place(shapes[member], matrix)
 
 
-def _load_link(scene, bid: str, bd: dict, project: str | None):
+def _load_link(scene, bid: str, bd: dict, project: str | None,
+               notes: list | None = None):
     """An attached file's definition, read from that file. One that is not
     found, or not read, is kept as the drawing had it."""
+    import os
     from . import links
     found = links.resolve(bd["link"], project)
+    if found is not None and notes is not None and links.changed(bd["link"],
+                                                                 found):
+        notes.append(f"{os.path.basename(found)} changed since the drawing "
+                     "was saved and was read afresh")
     if found is not None:
         try:
             read = links.read_definition(found, scene.units)

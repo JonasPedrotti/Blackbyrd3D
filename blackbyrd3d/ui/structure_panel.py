@@ -9,6 +9,8 @@ selects what the row stands for, the way a click in a pane would.
 
 from __future__ import annotations
 
+import os
+
 from PySide6.QtCore import QRect, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter
 from PySide6.QtWidgets import (
@@ -281,6 +283,7 @@ class StructurePanel(QWidget):
         return (tuple((o.id, o.name, o.kind, o.group_id, o.block_id,
                        o.visible, o.locked, o.layer_id) for o in scene.all()),
                 tuple((k, v["name"]) for k, v in scene.block_defs.items()),
+                tuple(scene.unresolved_links),
                 tuple((la.id, la.visible, la.locked, la.parent)
                       for la in scene.layers.all()))
 
@@ -294,6 +297,7 @@ class StructurePanel(QWidget):
         return (SceneObject.structure_epoch, id(order),
                 len(order) if order is not None else None,
                 tuple((k, v["name"]) for k, v in scene.block_defs.items()),
+                tuple(scene.unresolved_links),
                 tuple((la.id, la.visible, la.locked, la.parent)
                       for la in scene.layers.all()))
 
@@ -322,6 +326,8 @@ class StructurePanel(QWidget):
             self._top_rows = None
             for entry in build_tree(self.scene):
                 self._add_entry(entry, None)
+            for bid, kept in self.scene.unresolved_links.items():
+                self._add_missing(bid, kept)
             for item in self._all_items():
                 item.setExpanded(self._key(item) in self._expanded)
             self._show_selection()
@@ -377,6 +383,20 @@ class StructurePanel(QWidget):
             item.setToolTip(_NAME_COL, "Group")
         for entry in node.entries:
             self._add_entry(entry, item)
+        return item
+
+    def _add_missing(self, bid, kept):
+        """An attached file that was not found: nothing of it to show or
+        pick, only the row to relink it from."""
+        item = QTreeWidgetItem([f"{kept['def']['name']} (not found)", "", ""])
+        item.setData(_NAME_COL, _KEY_ROLE, "m:" + bid)
+        item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+        item.setIcon(_NAME_COL, icons.kind_icon("block"))
+        item.setForeground(_NAME_COL, QColor(theme.TEXT_MUTED))
+        item.setToolTip(_NAME_COL, "Attached file not found: "
+                        f"{kept['def']['link'].get('path')}. Right-click "
+                        "to relink it.")
+        self.tree.addTopLevelItem(item)
         return item
 
     def _add_entry(self, entry, parent):
@@ -629,6 +649,11 @@ class StructurePanel(QWidget):
         change group and drawing order, in one step to undo."""
         if parent is not None and self._key(parent).startswith("o:"):
             parent = parent.parent()
+        # a file not found has nothing in the drawing to move
+        if any(it is not None and self._key(it).startswith("m:")
+               for it in (parent, before, after)):
+            return
+        items = [it for it in items if not self._key(it).startswith("m:")]
         items = [it for it in items if not _inside_any(it, items)]
         if not items or _inside_any(parent, items, itself=True):
             return
@@ -694,6 +719,14 @@ class StructurePanel(QWidget):
             self.tree.clearSelection()
             item.setSelected(True)
         menu = QMenu(self)
+        key = self._key(item)
+        if key.startswith("m:"):
+            if self.run_command is not None:
+                name = self.scene.unresolved_links[key[2:]]["def"]["name"]
+                menu.addAction("Relink…",
+                               lambda: self.run_command("relink", name))
+                menu.exec(self.tree.viewport().mapToGlobal(point))
+            return
         node = self._nodes.get(self._key(item))
         if self._key(item).startswith("o:") or self._block_of(item):
             menu.addAction("Rename", lambda: self.edit_name(item))
@@ -704,12 +737,23 @@ class StructurePanel(QWidget):
             if node is not None and node.block_id is not None:
                 menu.addAction("Explode block",
                                lambda: self.run_command("explodeblock"))
+                bd = self.scene.block_defs[node.block_id]
+                if bd.get("link"):
+                    self._link_actions(menu, bd)
         if node is not None and node.block_id is not None:
             name = self.scene.block_defs[node.block_id]["name"]
             menu.addAction(f"Select all '{name}'",
                            lambda: self.select_instances(node.block_id))
         if not menu.isEmpty():
             menu.exec(self.tree.viewport().mapToGlobal(point))
+
+    def _link_actions(self, menu, bd):
+        from ..fileio import links
+        path = bd["link"]["path"]
+        if os.path.isfile(path) and links.changed(bd["link"], path):
+            menu.addAction("Reload", lambda: self.run_command("reload"))
+        menu.addAction("Relink…",
+                       lambda: self.run_command("relink", bd["name"]))
 
     def select_instances(self, block_id):
         """Pick every placed copy of a block definition."""

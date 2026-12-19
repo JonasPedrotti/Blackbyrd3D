@@ -275,3 +275,50 @@ def placement(scene, obj) -> np.ndarray | None:
     if found is not None:
         return found[1]
     return matrix_between(shapes[obj.block_member], obj.shape)
+
+
+def changed(link: dict, path: str) -> bool:
+    """Whether the file at `path` is no longer the one the link read."""
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return False
+    return (stat.st_size != link.get("size")
+            or stat.st_mtime != link.get("mtime"))
+
+
+def relink(scene, bid: str, path: str, read=None) -> int:
+    """Attached block `bid` read from `path` instead, a file that went
+    missing or one that changed: every copy keeps where it stands, its
+    layer and its group. A copy that has geometry of its own by now, as a
+    scan with points taken out, stays as it is. Returns the copies placed."""
+    from ..commands.organize import place_block
+    from ..core import blocks
+    definition = read_definition(path, scene.units, read)
+    copies = {}
+    kept = scene.unresolved_links.get(bid)
+    if kept is not None:
+        name = kept["def"]["name"]
+        for od in kept["objects"]:
+            key = od.get("group") or od.get("id")
+            copies.setdefault(key, (blocks.unflat(od["instance"]["matrix"]),
+                                    od.get("layer"), od.get("group")))
+    else:
+        name = scene.block_defs[bid]["name"]
+        for obj in [o for o in scene.all() if o.block_id == bid]:
+            matrix = placement(scene, obj)
+            if matrix is None:
+                scene.update(obj.id, block_member=None)
+                continue
+            copies.setdefault(obj.group_id or obj.id,
+                              (matrix, obj.layer_id, obj.group_id))
+            scene.remove(obj.id)
+    scene.unresolved_links.pop(bid, None)
+    scene.block_defs[bid] = {**definition, "name": name}
+    layers = {la.id for la in scene.layers.all()}
+    for matrix, layer, group in copies.values():
+        if layer not in layers:
+            layer = None
+        place_block(scene, bid, matrix, layer_id=layer, group_id=group)
+    scene.notify("objects")
+    return len(copies)

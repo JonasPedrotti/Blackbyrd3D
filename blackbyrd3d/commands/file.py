@@ -152,13 +152,8 @@ def cmd_attach(ctx):
                 if bd.get("link") and os.path.normcase(bd["link"]["path"])
                 == os.path.normcase(path)), None)
     if bid is None:
-        window = ctx.window
-        read = None
-        if window is not None and hasattr(window, "_import_showing_progress"):
-            def read(into, file):
-                window._import_showing_progress(file, scene=into)
         try:
-            bd = links.read_definition(path, scene.units, read)
+            bd = links.read_definition(path, scene.units, _reader(ctx))
         except fileio.Cancelled:
             ctx.echo("Attach cancelled.")
             return
@@ -178,6 +173,95 @@ def cmd_attach(ctx):
              "linked to the file.")
     if ctx.viewport and has_text_editor(ctx):
         ctx.viewport.zoom_extents()
+
+
+def _reader(ctx):
+    """What reads an attached file into a scene behind the window's progress
+    card, or None without a window."""
+    window = ctx.window
+    if window is None or not hasattr(window, "_import_showing_progress"):
+        return None
+
+    def read(into, file):
+        window._import_showing_progress(file, scene=into)
+    return read
+
+
+def _attached(scene) -> dict:
+    """{name: block id} of every attached file, found or not."""
+    out = {bd["name"]: bid for bid, bd in scene.block_defs.items()
+           if bd.get("link")}
+    for bid, kept in scene.unresolved_links.items():
+        out[kept["def"]["name"]] = bid
+    return out
+
+
+@command("relink", mutates=True)
+def cmd_relink(ctx):
+    """Point an attached file at another file: one that went missing, was
+    moved or renamed, or a newer version of it. Every copy keeps where it
+    stands. Asks which attached file, the one picked first when an object
+    of it is selected, then for the file to read it from."""
+    scene = ctx.scene
+    attached = _attached(scene)
+    if not attached:
+        ctx.echo("Nothing is attached. Attach a file with 'attach'.")
+        return
+        yield  # pragma: no cover
+    names = list(attached)
+    picked = [name for o in ctx.selection.objects()
+              for name, bid in attached.items() if o.block_id == bid]
+    missing = [kept["def"]["name"] for kept in scene.unresolved_links.values()]
+    default = (picked or missing or names)[0]
+    choice = yield OptionReq("Attached file to relink", options=names,
+                             default=default)
+    path = yield FileReq("File to read it from", title="Relink",
+                         filters=fileio.import_filter())
+    path = _expand(path)
+    if not os.path.isfile(path):
+        ctx.echo(f"File not found: {path}")
+        return
+    from ..fileio import links
+    try:
+        n = links.relink(scene, attached[choice], path, _reader(ctx))
+    except fileio.Cancelled:
+        ctx.echo("Relink cancelled.")
+        return
+    except Exception as exc:                               # noqa: BLE001
+        ctx.echo(f"Could not read {os.path.basename(path)}: {exc}")
+        return
+    ctx.echo(f"'{choice}' now reads {os.path.basename(path)}: "
+             f"{n} cop{'y' if n == 1 else 'ies'} updated.")
+
+
+@command("reload", aliases=("reloadattached",), mutates=True)
+def cmd_reload(ctx):
+    """Read again every attached file that changed on disk since it was
+    read, keeping each copy where it stands. Files that cannot be found
+    are named; Relink points them at the right file."""
+    from ..fileio import links
+    scene = ctx.scene
+    project = getattr(ctx, "current_path", None)
+    done = []
+    for bid, bd in list(scene.block_defs.items()):
+        link = bd.get("link")
+        found = links.resolve(link, project) if link else None
+        if found is None or not links.changed(link, found):
+            continue
+        try:
+            links.relink(scene, bid, found, _reader(ctx))
+        except fileio.Cancelled:
+            ctx.echo("Reload cancelled.")
+            return
+        except Exception as exc:                           # noqa: BLE001
+            ctx.echo(f"Could not read {os.path.basename(found)}: {exc}")
+            continue
+        done.append(os.path.basename(found))
+    for kept in scene.unresolved_links.values():
+        ctx.echo(f"Not found: {kept['def']['link'].get('path')}")
+    ctx.echo(f"Reloaded {', '.join(done)}." if done
+             else "No attached file has changed.")
+    yield from ()
 
 
 def _beside_project(ctx, name: str) -> str:

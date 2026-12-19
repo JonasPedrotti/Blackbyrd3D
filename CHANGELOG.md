@@ -16,6 +16,9 @@
   drawing small. Drawings with attached files need this version to open.
 - **Point clouds open faster.** Attached files are cached after their first
   read, and a scan of millions of points opens in about a third of the time.
+- **Relink and reload attached files.** A drawing tells which attached files
+  are missing and lets you point them at their new place; Relink and Reload
+  swap or refresh a file while every copy stays where it stands.
 
 ## 0.20.0
 
