@@ -2,7 +2,6 @@
 
 import math
 import time
-import uuid
 
 import numpy as np
 
@@ -205,23 +204,14 @@ def _copies(scene, parts) -> list:
     """The ids of copies of `parts` where they are, grouped alike but in a
     group of their own; of a block instance, another instance."""
     fresh = {}
-
-    def renamed(group_id):
-        return "\x1f".join(fresh.setdefault(step, uuid.uuid4().hex[:12])
-                            for step in group_id.split("\x1f"))
-
     made = []
     for o in parts:
         instance = scene.instance_base(o) is not None
         copy = scene.add_from(o.shape if instance
-                              else g.copy_shape(o.shape), o)
-        fields = {}
-        if o.group_id:
-            fields["group_id"] = renamed(o.group_id)
+                              else g.copy_shape(o.shape), o, fresh)
         if instance:
-            fields.update(block_id=o.block_id, block_member=o.block_member)
-        if fields:
-            scene.update(copy.id, **fields)
+            scene.update(copy.id, block_id=o.block_id,
+                         block_member=o.block_member)
         made.append(copy.id)
     return made
 

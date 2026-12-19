@@ -319,8 +319,11 @@ def test_repeated_copies_keep_original_sources_metadata_and_undo_redo(env, verti
         assert _geometry(g.make_compound([obj.shape for obj in made])) == _geometry(ghost)
         for copy, source in zip(made, sources):
             _assert_translated(copy.shape, originals[source.id], offset)
-            for field in ("layer_id", "color", "material", "annotation", "group_id"):
+            for field in ("layer_id", "color", "material", "annotation"):
                 assert getattr(copy, field) == getattr(source, field)
+            # a copy of a group is a group of its own
+            assert bool(copy.group_id) == bool(source.group_id)
+            assert copy.group_id is None or copy.group_id != source.group_id
         for obj_id, geometry in original_geometry.items():
             assert scene.get(obj_id).shape is originals[obj_id]
             assert _geometry(scene.get(obj_id).shape) == geometry

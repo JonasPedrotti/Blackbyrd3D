@@ -2693,22 +2693,24 @@ class MainWindow(QMainWindow):
             if not lv.selected:
                 return
             self._clipboard = ("sheet", [(k, _copy.deepcopy(o))
-                                         for k, o in lv.selected])
+                                         for k, o in lv.selected], None)
             self._claim_clipboard(len(lv.selected), "sheet item")
             self.ctx.echo(f"Copied {len(lv.selected)} sheet item(s).")
             return
         objs = self.selection.objects()
         items = [(o.name, o.shape, o.layer_id) for o in objs]
+        groups = [o.group_id for o in objs]
         parts = 0
         if getattr(self.selection, "subobjects", None):
             # a held part copies as an object of its own
             from .commands.transform import _detached_parts
             pieces = _detached_parts(self.ctx, self.ctx.held_parts())
             items += [(src.name, shape, src.layer_id) for shape, src in pieces]
+            groups += [None] * len(pieces)
             parts = len(pieces)
         if not items:
             return
-        self._clipboard = ("model", items)
+        self._clipboard = ("model", items, groups)
         self._claim_clipboard(len(items), "object")
         if parts:
             self.ctx.echo(f"Copied {len(objs)} object(s) and {parts} part(s) "
@@ -2815,7 +2817,7 @@ class MainWindow(QMainWindow):
         clip = getattr(self, "_clipboard", None)
         if not clip:
             return
-        kind, items = clip
+        kind, items, groups = clip
         if kind == "sheet":
             self._paste_on_sheet(items)
             return
@@ -2826,7 +2828,7 @@ class MainWindow(QMainWindow):
         try:
             with self._paste_card("Pasting",
                                   _many_faces_in(items)) as progress:
-                self._paste_in_model(items, progress)
+                self._paste_in_model(items, progress, groups=groups)
         except Cancelled:
             pass
 
@@ -2895,15 +2897,20 @@ class MainWindow(QMainWindow):
                 # read just now, so nothing else holds them: no copy needed
                 self._paste_in_model(items, progress.part(0.6, 1.0),
                                      layer_for=shared_clipboard.layer_for,
-                                     fresh=True)
+                                     fresh=True,
+                                     groups=shared_clipboard.model_groups(
+                                         record))
         except Cancelled:
             self.ctx.echo("Paste cancelled.")
         except Exception as exc:                              # noqa: BLE001
             self.ctx.echo(f"Could not paste from the other window: {exc}")
 
     def _paste_in_model(self, items, progress=None, layer_for=None,
-                        fresh=False):
+                        fresh=False, groups=None):
+        """`groups`, one per item, keep copied groups together, each paste
+        in groups of its own."""
         from .core import geometry as g
+        from .core.scene import copied_group
         self.history.checkpoint("paste", "model")
         if layer_for is not None:
             had = len(self.scene.layers.all())
@@ -2911,7 +2918,7 @@ class MainWindow(QMainWindow):
                      for name, shape, where in items]
             if len(self.scene.layers.all()) != had:
                 self.scene.notify("layers")
-        pasted = []
+        pasted, regroup = [], {}
         live = {la.id for la in self.scene.layers.all()}
         # One notification for the paste, not one per object — see
         # Scene.batched. The clipboard holds whatever was selected, which on
@@ -2922,8 +2929,12 @@ class MainWindow(QMainWindow):
                     progress.tick(i / len(items),
                                   f"Pasting object {i + 1} of {len(items)}")
                 lid = layer_id if layer_id in live else None
-                pasted.append(self.scene.add(
-                    shape if fresh else g.copy_shape(shape), layer_id=lid))
+                obj = self.scene.add(
+                    shape if fresh else g.copy_shape(shape), layer_id=lid)
+                group = copied_group(groups[i], regroup) if groups else None
+                if group:
+                    obj = self.scene.update(obj.id, group_id=group)
+                pasted.append(obj)
         self.selection.set([o.id for o in pasted])
         where = "" if self.viewport.space == "model" else " into the model"
         self.ctx.echo(f"Pasted {len(pasted)} object(s){where}.")

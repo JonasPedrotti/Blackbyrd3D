@@ -16,7 +16,6 @@ move, rotate or scale handle works on a copy. Escape cancels.
 from __future__ import annotations
 
 import math
-import uuid
 
 import numpy as np
 from OpenGL import GL
@@ -3126,20 +3125,14 @@ class Gumball:
         instance of the block, sharing its geometry, as in Rhino: copying
         the geometry itself took seconds on a detailed block and meshed it
         all again. Its pieces are held together in a group of their own,
-        which is how an instance is told from its neighbours."""
+        which is how an instance is told from its neighbours. A copy of a
+        group is a group of its own too."""
         scene = self.vp.scene
         if scene.instance_base(obj) is None:
-            return scene.add(g.copy_shape(obj.shape), layer_id=obj.layer_id)
-        copy = scene.add(obj.shape, layer_id=obj.layer_id)
-        fields = {"block_id": obj.block_id, "block_member": obj.block_member}
-        if obj.group_id:
-            if obj.group_id not in regroup:
-                outer, _sep, _inner = obj.group_id.rpartition("\x1f")
-                fresh = uuid.uuid4().hex[:12]
-                regroup[obj.group_id] = (f"{outer}\x1f{fresh}" if outer
-                                         else fresh)
-            fields["group_id"] = regroup[obj.group_id]
-        return scene.update(copy.id, **fields)
+            return scene.add_from(g.copy_shape(obj.shape), obj, regroup)
+        copy = scene.add_from(obj.shape, obj, regroup)
+        return scene.update(copy.id, block_id=obj.block_id,
+                            block_member=obj.block_member)
 
     def _drop_copies(self, d):
         """Take an Alt-drag's copies away again and hold the originals."""
