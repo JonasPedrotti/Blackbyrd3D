@@ -22,6 +22,8 @@
 - **Insert a file as a block.** Insert offers FromFile, which places a model
   or scan at a point, embedded or linked; Embed keeps an attached file in the
   drawing.
+- **View keys keep the command running.** F1 to F4 turn the view in the
+  middle of a command without ending it, like the display keys already did.
 
 ## 0.20.0
 
