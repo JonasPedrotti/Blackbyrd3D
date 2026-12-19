@@ -299,16 +299,29 @@ def cmd_offset(ctx):
                            max_count=1)
     from . import dragging
     shape = objs[0].shape
+    normal = tuple(float(c) for c in ctx.cplane.normal)
     mid = dragging.curve_middle(shape)
-    out = dragging.offset_direction(shape, tuple(ctx.cplane.normal))
+    out = dragging.offset_direction(shape, normal)
+    plane = g.offset_plane(shape, normal)
     lo, hi = g.bbox(shape)
     eps = max(math.dist(lo, hi) * 1e-4, 1e-6)
     try:
-        plus, minus = g.offset_curve(shape, eps), g.offset_curve(shape, -eps)
+        plus = g.offset_curve(shape, eps, normal)
+        minus = g.offset_curve(shape, -eps, normal)
     except g.GeometryError:
         plus = minus = None
     # a point a typed number became -> (its foot on the curve, signed distance)
     typed = {}
+
+    def _flat(p):
+        """The cursor dropped into the curve's plane: a curve high above
+        the CPlane is offset by how far the cursor is beside it, not by
+        how far below it."""
+        if plane is None:
+            return tuple(p)
+        o, n = plane
+        h = sum((a - b) * c for a, b, c in zip(p, o, n))
+        return tuple(a - h * c for a, c in zip(p, n))
 
     def _foot(p):
         try:
@@ -336,6 +349,7 @@ def cmd_offset(ctx):
         hit = typed.get(tuple(p))
         if hit is not None:
             return hit[1]
+        p = _flat(p)
         d = (math.dist(p, _foot(p)) if _through()
              else _OFFSET_STICKY["Distance"])
         return _side(p) * d
@@ -344,6 +358,7 @@ def cmd_offset(ctx):
         cur = ctx.cursor_point()
         foot, unit, sign = mid, out, 1.0
         if cur is not None:
+            cur = _flat(cur)
             near = _foot(cur)
             away = tuple(a - b for a, b in zip(cur, near))
             n = math.dist(away, (0.0, 0.0, 0.0))
@@ -359,13 +374,16 @@ def cmd_offset(ctx):
         if abs(v) < 1e-9:
             return None
         try:
-            return g.offset_curve(shape, v)
+            return g.offset_curve(shape, v, normal)
         except g.GeometryError:
             return None
 
     def _guide(p):
         hit = typed.get(tuple(p))
-        return [[hit[0] if hit is not None else _foot(p), p]]
+        if hit is not None:
+            return [[hit[0], p]]
+        p = _flat(p)
+        return [[_foot(p), p]]
 
     dist = _OFFSET_STICKY["Distance"]
     choices = None
@@ -375,7 +393,8 @@ def cmd_offset(ctx):
                    "ThroughPoint": [cur, "No" if cur == "Yes" else "Yes"]}
     dp = yield PointReq("Side to offset (click a side, or type a distance)",
                         number_from=_typed_point, choices=choices,
-                        preview_fn=_offset_to, guide_fn=_guide)
+                        preview_fn=_offset_to, guide_fn=_guide,
+                        pick_plane=plane)
     if dist is not None:
         _OFFSET_STICKY["ThroughPoint"] = ctx.opt(
             "ThroughPoint", _OFFSET_STICKY["ThroughPoint"])
@@ -386,7 +405,7 @@ def cmd_offset(ctx):
     if abs(value) < 1e-9:
         ctx.echo("Zero offset, nothing created.")
         return
-    new_shape = g.offset_curve(shape, value)
+    new_shape = g.offset_curve(shape, value, normal)
     obj = ctx.scene.add(new_shape, layer_id=objs[0].layer_id)
     ctx.echo(f"Offset -> {obj.name}.")
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Offset works on lines and curves above the CPlane.** A single line
+  offsets in the CPlane, the pick lands under the cursor on the curve's own
+  height, small circles no longer crash, and polyline corners stay sharp
+  past a short leg.
 - **The Linux dock shows Blackbyrd3D.** On Wayland desktops such as COSMIC
   the AppImage appeared as "py" with a gear icon.
 - **Solids reach Rhino as polysurfaces.** Some trimmed solids were saved to

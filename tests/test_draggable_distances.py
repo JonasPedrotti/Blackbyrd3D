@@ -232,6 +232,54 @@ def test_offset_shrinks_when_you_drag_into_the_curve(env):
     assert _width(made[0].shape) == pytest.approx(6, rel=1e-3)
 
 
+def test_a_single_line_offsets_in_the_cplane(env):
+    """A line lies in no plane of its own, so the CPlane says which."""
+    scene, sel, _hist, _ctx, proc = env
+    line = scene.add(g.make_line((0, 0, 0), (10, 0, 0)))
+    sel.set([line.id])
+    proc.run("offset")
+    proc.provide((5.0, -3.0, 0.0))
+    assert not proc.busy
+    made = [o for o in scene.all() if o.id != line.id]
+    a, b = g.curve_endpoints(made[0].shape)
+    assert a[1] == pytest.approx(-3) and b[1] == pytest.approx(-3)
+    assert a[2] == pytest.approx(0) and b[2] == pytest.approx(0)
+
+
+def test_a_line_high_above_the_cplane_offsets_by_the_cursors_sideways_gap(env):
+    """The cursor sits on the CPlane, far below the line: only how far it is
+    beside the line counts."""
+    scene, sel, _hist, _ctx, proc = env
+    line = scene.add(g.make_line((0, 0, 1400), (10, 0, 1400)))
+    sel.set([line.id])
+    proc.run("offset")
+    assert proc.preview_for((5.0, 3.0, 0.0)) is not None
+    proc.provide((5.0, 3.0, 0.0))
+    made = [o for o in scene.all() if o.id != line.id]
+    a, b = g.curve_endpoints(made[0].shape)
+    assert a[1] == pytest.approx(3) and a[2] == pytest.approx(1400)
+
+
+def test_a_circle_high_above_the_cplane_offsets_through_the_cursor(env):
+    scene, sel, _hist, _ctx, proc = env
+    circ = scene.add(g.make_circle((0, 0, 500), 5))
+    sel.set([circ.id])
+    proc.run("offset")
+    ghost = proc.preview_for((0.0, 8.0, 0.0))
+    assert _width(ghost) == pytest.approx(16, rel=1e-3)
+
+
+def test_a_small_circle_offsets_inward_without_bringing_the_program_down(env):
+    """The kernel crashed offsetting a lone circle to a radius under 1."""
+    scene, sel, _hist, _ctx, proc = env
+    circ = scene.add(g.make_circle((0, 0, 0), 0.5))
+    sel.set([circ.id])
+    proc.run("offset")
+    proc.provide((0.0, 0.2, 0.0))
+    made = [o for o in scene.all() if o.id != circ.id]
+    assert _width(made[0].shape) == pytest.approx(0.4, rel=1e-3)
+
+
 def test_offset_still_takes_typed_numbers(env):
     scene, sel, _hist, _ctx, proc = env
     circ = scene.add(g.make_circle((0, 0, 0), 5))

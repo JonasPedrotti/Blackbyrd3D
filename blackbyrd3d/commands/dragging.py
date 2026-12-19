@@ -140,7 +140,7 @@ def offset_direction(shape, normal) -> Point:
     shape = _shape(shape)
     mid = curve_middle(shape)
     try:
-        moved = curve_middle(g.offset_curve(shape, 1e-3))
+        moved = curve_middle(g.offset_curve(shape, 1e-3, normal))
     except (g.GeometryError, IndexError):
         return sideways(shape, normal)
     v = tuple(a - b for a, b in zip(moved, mid))
