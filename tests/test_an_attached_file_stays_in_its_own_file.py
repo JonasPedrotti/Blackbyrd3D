@@ -217,3 +217,142 @@ def test_the_cache_clears_what_was_used_longest_ago(tmp_path, monkeypatch):
     links._prune(keep=str(cache / "new.byrd"), limit=250)
     assert sorted(p.name for p in cache.iterdir()) == [
         "mid.byrd", "mid.json", "new.byrd", "new.json"]
+
+
+def _relink(proc, name, path):
+    proc.run("relink --headless")
+    proc.provide_text(name)
+    proc.provide_text(path)
+
+
+def _turned(scene, obj):
+    m = np.eye(4)
+    m[:2, :2] = [[0, -1], [1, 0]]
+    m[:3, 3] = (5.0, 6.0, 7.0)
+    scene.replace_shape(obj.id, obj.shape.transformed(m))
+    return m
+
+
+def test_a_missing_file_is_relinked_and_its_copies_come_back_in_place(
+        env, tmp_path):
+    scene, sel, hist, _ctx, proc = env
+    scan, cloud = _scan_file(str(tmp_path))
+    _attach(proc, scan)
+    (obj,) = sel.objects()
+    m = _turned(scene, obj)
+    project = str(tmp_path / "project.byrd")
+    native.save_scene(scene, project)
+
+    moved = str(tmp_path / "elsewhere.byrd")
+    os.rename(scan, moved)
+    native.load_scene(scene, project)
+    assert not scene.all() and list(scene.unresolved_links)
+
+    _relink(proc, "scan", moved)
+    (again,) = scene.all()
+    assert not scene.unresolved_links
+    np.testing.assert_allclose(_world(again.shape),
+                               _world(cloud.transformed(m)), atol=1e-3)
+    bd = scene.block_defs[again.block_id]
+    assert bd["link"]["path"] == moved and bd["name"] == "scan"
+
+    hist.undo()
+    assert not scene.all() and list(scene.unresolved_links)
+
+
+def test_reload_reads_a_changed_file_and_keeps_its_copies_in_place(
+        env, tmp_path):
+    scene, sel, _hist, _ctx, proc = env
+    path = _ply(str(tmp_path), n=2000)
+    _attach(proc, path)
+    (obj,) = sel.objects()
+    layer = scene.layers.create("Scans", (0.5, 0.5, 0.5)).id
+    scene.update(obj.id, layer_id=layer)
+    m = _turned(scene, scene.get(obj.id))
+
+    proc.run("reload")
+    assert len(scene.all()) == 1 and scene.all()[0].shape.count == 2000
+
+    os.remove(path)
+    _ply(str(tmp_path), n=3000, seed=12)
+    proc.run("reload")
+    (again,) = scene.all()
+    assert again.shape.count == 3000 and again.layer_id == layer
+    fresh = links_read(path)
+    np.testing.assert_allclose(_world(again.shape),
+                               _world(fresh.transformed(m)), atol=1e-3)
+
+
+def links_read(path):
+    from blackbyrd3d.fileio import links
+    return links.read_definition(path, "mm")["shapes"][0]
+
+
+def test_structure_shows_a_missing_file_to_relink(env, tmp_path):
+    from blackbyrd3d.ui.structure_panel import StructurePanel
+    scene, sel, hist, _ctx, proc = env
+    scan, _cloud = _scan_file(str(tmp_path))
+    _attach(proc, scan)
+    project = str(tmp_path / "project.byrd")
+    native.save_scene(scene, project)
+    os.rename(scan, scan + ".away")
+    native.load_scene(scene, project)
+
+    panel = StructurePanel(scene, hist, sel)
+    rows = [panel.tree.topLevelItem(i).text(0)
+            for i in range(panel.tree.topLevelItemCount())]
+    assert rows == ["scan (not found)"]
+
+
+def _missing_project(env, tmp_path):
+    scene, _sel, _hist, _ctx, proc = env
+    scan, _cloud = _scan_file(str(tmp_path))
+    _attach(proc, scan)
+    project = str(tmp_path / "project.byrd")
+    native.save_scene(scene, project)
+    moved = os.path.join(os.path.dirname(scan), "moved.byrd")
+    os.rename(scan, moved)
+    return project, moved
+
+
+def test_the_card_relinks_each_missing_file_and_closes_when_all_are(
+        env, tmp_path):
+    from blackbyrd3d.ui.missing_links import MissingLinks
+    scene, *_ = env
+    project, _away = _missing_project(env, tmp_path)
+    native.load_scene(scene, project)
+    asked = []
+
+    def find(bid):
+        asked.append(bid)
+        return len(asked) > 1               # the first chooser is cancelled
+    card = MissingLinks(None, dict(scene.unresolved_links), find)
+    assert card.heading.text() == "Attached file not found"
+    (bid,) = scene.unresolved_links
+    card._find(bid)
+    assert card.result() == 0
+    card._find(bid)
+    assert card.result() == card.DialogCode.Accepted
+
+
+def test_opening_a_drawing_with_a_missing_file_asks_to_relink(
+        env, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from blackbyrd3d.app import MainWindow
+    from blackbyrd3d.ui import missing_links
+    project, away = _missing_project(env, tmp_path)
+    w = MainWindow()
+    try:
+        def ask(window):
+            assert list(window.scene.all()) == []
+            (bid,) = window.scene.unresolved_links
+            window.run_command("relink --headless",
+                               window.scene.unresolved_links[bid]["def"]
+                               ["name"], away)
+        monkeypatch.setattr(missing_links, "ask", ask)
+        w._open_path(project)
+        QApplication.processEvents()
+        assert len(w.scene.all()) == 1 and not w.scene.unresolved_links
+    finally:
+        w.mark_saved()
+        w.close()

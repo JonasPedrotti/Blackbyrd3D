@@ -221,6 +221,8 @@ Commands that need a file open a filtered chooser by default. Append
 | `import` (`imp`) | Import a model file into the current one, or place an image as a picture, at its map position when it has a world file. |
 | `new` | Clear the scene and start a new document. |
 | `open` | Open a model, replacing the current one. |
+| `relink` | Point an attached file at another file: one that went missing, was moved or renamed, or a newer version of it. Every copy keeps where it stands. Asks which attached file, the one picked first when an object of it is selected, then for the file to read it from. |
+| `reload` (`reloadattached`) | Read again every attached file that changed on disk since it was read, keeping each copy where it stands. Files that cannot be found are named; Relink points them at the right file. |
 | `save` | Save the model as .byrd, or to another format by its extension (e.g. .3dm). |
 | `setdefaultapp` | Make Blackbyrd3D the default application for .byrd files. |
 

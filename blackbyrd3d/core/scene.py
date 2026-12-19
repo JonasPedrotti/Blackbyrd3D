@@ -1128,6 +1128,9 @@ class Scene:
             "layouts": [lay.clone() for lay in self.layouts],
             "sheet_groups": copy.deepcopy(self.sheet_groups),
             "block_defs": {k: dict(v) for k, v in self.block_defs.items()},
+            "unresolved_links": {k: {"def": v["def"],
+                                     "objects": list(v["objects"])}
+                                 for k, v in self.unresolved_links.items()},
             "annot_styles": {k: dict(v) for k, v in self.annot_styles.items()},
             "annot_style_set": self.annot_style_set,
             "text_height_measures": self.text_height_measures,
@@ -1166,6 +1169,9 @@ class Scene:
             self.sheet_groups = copy.deepcopy(snap.get("sheet_groups", []))
         self.block_defs = {k: dict(v) for k, v in
                            snap.get("block_defs", {}).items()}
+        self.unresolved_links = {
+            k: {"def": v["def"], "objects": list(v["objects"])}
+            for k, v in snap.get("unresolved_links", {}).items()}
         self.annot_styles = {k: dict(v) for k, v in
                              snap.get("annot_styles", {}).items()}
         self.annot_style_set = snap.get("annot_style_set")

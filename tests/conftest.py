@@ -44,6 +44,14 @@ def _wyrm_closes_without_asking(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_card_for_missing_attached_files(monkeypatch):
+    """The card naming attached files not found would wait for a click;
+    tests of it call it themselves."""
+    from blackbyrd3d.ui import missing_links
+    monkeypatch.setattr(missing_links, "ask", lambda window: None)
+
+
+@pytest.fixture(autouse=True)
 def _drops_import_without_asking(monkeypatch):
     """A dropped drawing is imported without the open-or-import prompt,
     which would wait for a click; tests of the prompt set their own

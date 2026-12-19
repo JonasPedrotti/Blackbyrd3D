@@ -317,11 +317,12 @@ def cmd_insert(ctx):
     ctx.echo(f"Inserted '{choice}' at {point}.")
 
 
-def place_block(scene, bid: str, matrix) -> list:
+def place_block(scene, bid: str, matrix, layer_id: str | None = None,
+                group_id: str | None = None) -> list:
     """A copy of block `bid` placed by `matrix`, its pieces held together
     as a group, each named and coloured as it was in the definition."""
     bd = scene.block_defs[bid]
-    gid = uuid.uuid4().hex[:8]
+    gid = group_id or uuid.uuid4().hex[:8]
     names = bd.get("names") or []
     colors = bd.get("colors") or []
     linked = bool(bd.get("link"))
@@ -338,7 +339,8 @@ def place_block(scene, bid: str, matrix) -> list:
                 if shape is None:
                     shape = g.apply_matrix(base, matrix)
             name = names[index] if index < len(names) else bd["name"]
-            inst = scene.add(shape, name=name or bd["name"])
+            inst = scene.add(shape, name=name or bd["name"],
+                             layer_id=layer_id)
             scene.update(
                 inst.id, block_id=bid, block_member=member, group_id=gid,
                 color=colors[index] if index < len(colors) else None)

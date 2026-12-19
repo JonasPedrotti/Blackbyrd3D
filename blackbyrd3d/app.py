@@ -10,7 +10,8 @@ import time
 
 import numpy as np
 from PySide6.QtCore import (
-    QEvent, QEventLoop, QObject, QPoint, QProcess, Qt, QTimer, Signal,
+    QEvent, QEventLoop, QFileSystemWatcher, QObject, QPoint, QProcess, Qt,
+    QTimer, Signal,
 )
 from PySide6.QtGui import QAction, QCursor, QIcon, QKeySequence
 from PySide6.QtWidgets import (
@@ -263,7 +264,12 @@ class MainWindow(QMainWindow):
         self.sheets_panel.printRequested.connect(self.print_sheets)
         self.structure_panel = StructurePanel(
             self.scene, ScopedHistory(self.history, "model"), self.selection,
-            run_command=lambda name: self.run_command(name))
+            run_command=self.run_command)
+        # attached files changing on disk while the drawing is open
+        self._link_watcher = QFileSystemWatcher(self)
+        self._link_watcher.fileChanged.connect(self._attached_file_changed)
+        self._told_changed: dict = {}
+        self.scene.add_listener(self._watch_attached, kinds=("objects",))
         self._lists = QStackedWidget()
         self._lists.addWidget(self.layers_panel)
         self._lists.addWidget(self.structure_panel)
@@ -1688,7 +1694,42 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------- commanding
 
-    def run_command(self, name: str):
+    def _watch_attached(self):
+        paths = {bd["link"]["path"] for bd in self.scene.block_defs.values()
+                 if bd.get("link")}
+        have = set(self._link_watcher.files())
+        if paths == have:
+            return
+        if have - paths:
+            self._link_watcher.removePaths(list(have - paths))
+        new = [p for p in paths - have if os.path.isfile(p)]
+        if new:
+            self._link_watcher.addPaths(new)
+
+    def _attached_file_changed(self, path):
+        # a program saving a scan writes for a while; asked once it is done
+        QTimer.singleShot(800, self, lambda: self._say_attached_changed(path))
+
+    def _say_attached_changed(self, path):
+        from .fileio import links
+        if not os.path.isfile(path):
+            return
+        if path not in self._link_watcher.files():
+            # saved by replacing the file, which a watcher loses track of
+            self._link_watcher.addPath(path)
+        link = next((bd["link"] for bd in self.scene.block_defs.values()
+                     if bd.get("link") and os.path.normcase(bd["link"]["path"])
+                     == os.path.normcase(path)), None)
+        if link is None or not links.changed(link, path):
+            return
+        stamp = os.stat(path).st_mtime
+        if self._told_changed.get(path) == stamp:
+            return
+        self._told_changed[path] = stamp
+        self.command_line.echo(f"{os.path.basename(path)} changed on disk. "
+                               "Type Reload to read it again.")
+
+    def run_command(self, name: str, *answers: str):
         # These controls have no input requests and can change during a
         # pick. Running them through the processor would cancel that pick
         # and replace its repeat target with the toggle.
@@ -1704,6 +1745,9 @@ class MainWindow(QMainWindow):
             return
         self._pending_import_paths.clear()
         self.processor.run(name)
+        for answer in answers:
+            if self.processor.busy:
+                self.processor.provide_text(answer)
         self.command_line.focus()
 
     def _on_submit(self, text: str):
@@ -3181,6 +3225,9 @@ class MainWindow(QMainWindow):
                 if not example:
                     self.add_recent(path)
             memory.settle()
+            if self.scene.unresolved_links:
+                # once the drawing is on screen, so it is clear what is missing
+                QTimer.singleShot(0, self, self._ask_missing_links)
         except fileio.Cancelled:
             # the user's own decision, not a failure — no alert. Cancel
             # leaves the scene as it was: untouched, or put back.
@@ -3189,6 +3236,10 @@ class MainWindow(QMainWindow):
         except Exception as exc:                              # noqa: BLE001
             self._abandon_open(cleared)
             QMessageBox.warning(self, "Open failed", str(exc))
+
+    def _ask_missing_links(self):
+        from .ui import missing_links
+        missing_links.ask(self)
 
     def _warm_snaps_in_card(self):
         """What the first snaps would stop for, worked out while the card
