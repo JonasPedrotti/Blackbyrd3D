@@ -300,6 +300,23 @@ def _swapped(old: SceneObject, moved: bool = False,
     return new
 
 
+DEFINITION_BOX = ("definition bbox",)
+
+
+def _box_turned_square(scene, base, turn):
+    """The box of `base` turned by `turn`, worked out from the definition's
+    own when the turn keeps axes on axes: a heavy solid measured once and
+    not again for every quarter turn it stands in."""
+    if not np.array_equal(np.count_nonzero(np.round(turn, 12), axis=1),
+                          np.ones(3)):
+        return None
+    lo, hi = scene.block_meshes.derived(
+        base, DEFINITION_BOX, lambda: geometry.bbox(base))
+    corners = np.array([lo, hi], float) @ np.asarray(turn).T
+    return (tuple(float(c) for c in corners.min(axis=0)),
+            tuple(float(c) for c in corners.max(axis=0)))
+
+
 class Scene:
     def __init__(self):
         self.objects: dict[str, SceneObject] = {}
@@ -517,8 +534,14 @@ class Scene:
         base, matrix = found
         shape = obj.shape
         turn = tuple(np.round(matrix[:3, :3], 9).ravel())
-        value, at = self.block_meshes.derived(
-            base, (name, turn), lambda: (make(shape), matrix[:3, 3].copy()))
+
+        def made():
+            if name == "bbox":
+                box = _box_turned_square(self, base, matrix[:3, :3])
+                if box is not None:
+                    return box, np.zeros(3)
+            return make(shape), matrix[:3, 3].copy()
+        value, at = self.block_meshes.derived(base, (name, turn), made)
         return value, matrix[:3, 3] - at
 
     def instance_mesh(self, obj, shape):

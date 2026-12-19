@@ -430,14 +430,21 @@ def _take_premeshed(obj, shape):
     """The mesh and bbox the import workers made of `shape`, given to the
     object that holds it, so neither is worked out again here. An instance
     is drawn from its definition's mesh, which they made too."""
-    from .rhino_parallel import definition_mesh, premeshed
+    from ..core.scene import DEFINITION_BOX
+    from .rhino_parallel import definition_box, definition_mesh, premeshed
     if obj.block_member is not None:
         found = obj._scene.instance_base(obj) if obj._scene else None
         if found is not None and obj._scene.block_meshes.get(
                 found[0]) is None:
-            mesh = definition_mesh(found[0])
+            base = found[0]
+            mesh = definition_mesh(base)
             if mesh is not None:
-                obj._scene.block_meshes.put(found[0], mesh)
+                obj._scene.block_meshes.put(base, mesh)
+            box = definition_box(base)
+            if box is not None:
+                lo, hi = box
+                obj._scene.block_meshes.derived(
+                    base, DEFINITION_BOX, lambda: (tuple(lo), tuple(hi)))
         return
     found = premeshed(shape)
     if found is None or obj._shape is not shape:

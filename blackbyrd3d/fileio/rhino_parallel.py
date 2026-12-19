@@ -90,8 +90,13 @@ DEFERRED = "deferred"
 BLOCKREF = "blockref"
 
 # Without fork every worker holds its own copy of the model, so the ceiling
-# is memory rather than cores.
+# is memory rather than cores: this many when the free memory is not known.
 MAX_WORKERS_WITHOUT_FORK = 4
+# What one such worker holds: a 85 MB drawing took 580 MB.
+WORKER_BASE_BYTES = 150 * 1024 ** 2
+WORKER_BYTES_PER_FILE_BYTE = 5
+# The share of the free memory the workers may take between them.
+WORKER_MEMORY_SHARE = 0.6
 
 # Vertices past which one mesh is read by several workers instead of one.
 # Objects are shared out, so a drawing converts as fast as its dearest single
@@ -121,8 +126,102 @@ def _available_cores() -> int:
         return os.cpu_count() or 1
 
 
-def worker_count(requested: int | None = None) -> int:
-    """How many converters to run. BYRD3D_IMPORT_WORKERS=1 forces serial."""
+def _physical_cores() -> int | None:
+    """Real cores, without their hyperthreads, or None if unknown."""
+    try:
+        if os.name == "nt":
+            return _physical_cores_windows()
+        if os.path.isdir("/sys/devices/system/cpu"):
+            import glob
+            cores = set()
+            for topo in glob.glob("/sys/devices/system/cpu/cpu[0-9]*/topology"):
+                with open(os.path.join(topo, "physical_package_id")) as f:
+                    package = f.read().strip()
+                with open(os.path.join(topo, "core_id")) as f:
+                    cores.add((package, f.read().strip()))
+            return len(cores) or None
+        import subprocess
+        out = subprocess.run(["sysctl", "-n", "hw.physicalcpu"],
+                             capture_output=True, text=True, timeout=2)
+        return int(out.stdout.strip()) or None
+    except Exception:                                           # noqa: BLE001
+        return None
+
+
+def _physical_cores_windows() -> int | None:
+    import ctypes
+    from ctypes import wintypes
+
+    class _Info(ctypes.Structure):
+        _fields_ = [("mask", ctypes.c_size_t),
+                    ("relationship", wintypes.DWORD),
+                    ("rest", ctypes.c_ulonglong * 2)]
+    size = wintypes.DWORD(0)
+    get = ctypes.windll.kernel32.GetLogicalProcessorInformation
+    get(None, ctypes.byref(size))
+    count = size.value // ctypes.sizeof(_Info)
+    if not count:
+        return None
+    table = (_Info * count)()
+    if not get(table, ctypes.byref(size)):
+        return None
+    return sum(1 for info in table if info.relationship == 0) or None
+
+
+def _usable_cores() -> int:
+    """The cores the converters may take: one real core is left for the
+    rest of the machine. A worker per hyperthread kept a PC at 100% for a
+    minute and a half, and was hardly faster."""
+    available = _available_cores()
+    physical = _physical_cores()
+    if physical is None:
+        return available
+    return max(1, min(available, physical - 1))
+
+
+def _free_memory() -> int | None:
+    """Bytes of physical memory free now, where the system says."""
+    if os.name != "nt":
+        try:
+            return os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+        except (AttributeError, ValueError, OSError):
+            return None
+    import ctypes
+
+    class _Status(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong),
+                    ("total", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong),
+                    ("page_total", ctypes.c_ulonglong),
+                    ("page_free", ctypes.c_ulonglong),
+                    ("virtual_total", ctypes.c_ulonglong),
+                    ("virtual_free", ctypes.c_ulonglong),
+                    ("extended", ctypes.c_ulonglong)]
+    status = _Status()
+    status.length = ctypes.sizeof(status)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        return None
+    return int(status.free)
+
+
+def _workers_memory_allows(path: str | None) -> int:
+    """How many workers that each read the whole file fit in free memory.
+    On Windows that decides it: four were a quarter of a 16 core machine
+    with memory to spare, and a big drawing converted four times slower."""
+    free = _free_memory()
+    try:
+        size = os.path.getsize(path) if path else 0
+    except OSError:
+        size = 0
+    if not free:
+        return MAX_WORKERS_WITHOUT_FORK
+    each = WORKER_BASE_BYTES + WORKER_BYTES_PER_FILE_BYTE * size
+    return max(1, int(free * WORKER_MEMORY_SHARE // each))
+
+
+def worker_count(requested: int | None = None,
+                 path: str | None = None) -> int:
+    """How many converters to run for the file at `path`.
+    BYRD3D_IMPORT_WORKERS=1 forces serial."""
     if requested is None:
         requested = os.environ.get("BYRD3D_IMPORT_WORKERS")
     if requested:
@@ -130,8 +229,9 @@ def worker_count(requested: int | None = None) -> int:
             return max(1, int(requested))
         except (TypeError, ValueError):
             pass
-    cap = MAX_WORKERS if hasattr(os, "fork") else MAX_WORKERS_WITHOUT_FORK
-    return max(1, min(cap, _available_cores()))
+    cap = (MAX_WORKERS if hasattr(os, "fork")
+           else min(MAX_WORKERS, _workers_memory_allows(path)))
+    return max(1, min(cap, _usable_cores()))
 
 
 def split_vertices(requested: int | None = None) -> int:
@@ -255,6 +355,12 @@ def definition_mesh(base):
     return None if found is None else found[0]
 
 
+def definition_box(base):
+    """The worker's bbox of a block definition's shape, or None."""
+    found = _held_mesh(base)
+    return None if found is None or found[1] is None else found[1]
+
+
 def premeshed(shape):
     """(mesh, bbox or None) a worker made of `shape`, taken out of the
     keep, or None."""
@@ -288,7 +394,7 @@ def _encode(shape, premesh: bool = False):
                 (shape.normals, shape.faceted))
     if isinstance(shape, HatchShape):
         # its pattern and frame, which BinTools knows nothing of
-        return ("hatch", shape.to_bytes(),
+        return ("hatch", shape.to_transport(),
                 _premesh(shape, plain=False) if premesh else None, None)
     from ..core.dimension import DimensionShape
     from ..core.level import LevelShape
@@ -313,7 +419,7 @@ def _decode(payload):
         return PictureShape.from_bytes(first)
     if kind == "hatch":
         from ..core.hatch import HatchShape
-        return _kept(HatchShape.from_bytes(first), second)
+        return _kept(HatchShape.from_transport(first), second)
     if kind == "tagged":
         from ..core.geometry import shape_from_bytes
         return _kept(shape_from_bytes(first), second)
@@ -908,7 +1014,8 @@ def import_3dm_parallel(path: str, progress=None,
     # job is to fork some. The `finally` below stops it instead, and if the
     # app dies outright the pipe breaks under the reader's next send.
     proc = ctx.Process(target=_read_file,
-                       args=(path, worker_count(workers), sender, cancel,
+                       args=(path, worker_count(workers, path), sender,
+                             cancel,
                              None if pages is None
                              else f"adopt:{units}" if adopt is not None
                              else units,
