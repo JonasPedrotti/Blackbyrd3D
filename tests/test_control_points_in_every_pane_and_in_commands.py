@@ -191,6 +191,7 @@ def test_mirror_flips_the_points_it_is_holding(env):
     scene, sel, ctx, proc = env
     obj = _hold(scene, sel, [1])
     proc.run("mirror")
+    proc.provide_text("copy=no")
     proc.provide_text("0,0,0")
     proc.provide_text("0,10,0")      # mirror line up the Y axis
     assert not proc.busy

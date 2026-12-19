@@ -385,7 +385,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `arraypath` (`arraycrv`) | Copies along a curve; Freeform, Roadlike or no rotation. |
 | `arraypolar` | Copies in a ring around a center, over a set angle. |
 | `copy` (`co`, `cp`) | Copy objects or held parts from one point to others; Vertical copies along the CPlane normal only. |
-| `mirror` (`mi`) | Mirror objects across a line picked in the CPlane; Copy keeps the original. |
+| `mirror` (`mi`) | Mirror objects across a line picked in the CPlane; Copy keeps the original and is on until you turn it off for the session. |
 | `move` (`m`) | Move objects or held parts from one point to another; Vertical moves along the CPlane normal only. |
 | `orient` (`o2`) | Remap objects from two reference points to two target points (rotation + translation, Scale=Yes matches the point spacing). |
 | `orient3pt` (`o3`) | Remap objects from three reference points to three target points (full 3D reorientation). |

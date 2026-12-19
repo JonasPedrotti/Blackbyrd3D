@@ -1011,10 +1011,11 @@ def cmd_scale_nu(ctx):
 _COPY = {"Copy": ["No", "Yes"]}
 
 
-@command("mirror", aliases=("mi",), space="any")
+@command("mirror", aliases=("mi",), space="any",
+         session_options={"Copy": "Yes"})
 def cmd_mirror(ctx):
     """Mirror objects across a line picked in the CPlane; Copy keeps the
-    original."""
+    original and is on until you turn it off for the session."""
     import math
     held, objs = yield from _what_to_transform(ctx, "Select objects to mirror")
     if objs is None:
@@ -1035,7 +1036,7 @@ def cmd_mirror(ctx):
 
     def _preview(p):
         n = _mirror_normal(p)
-        if held and ctx.opt("Copy", "No") == "Yes":
+        if held and ctx.opt("Copy", "Yes") == "Yes":
             return _ghost_of([_transform_piece(shape, lambda s: g.mirror(
                 s, p1, n)) for shape, _src in pieces])
         return _preview_of(ctx, held, objs, lambda s: g.mirror(s, p1, n))
@@ -1051,10 +1052,10 @@ def cmd_mirror(ctx):
     normal = _mirror_normal(p2)
     if isinstance(objs, _Sheet):
         _do_on_sheet(ctx, objs, lambda s: g.mirror(s, p1, normal), "Mirrored",
-                     copy=ctx.opt("Copy", "No") == "Yes")
+                     copy=ctx.opt("Copy", "Yes") == "Yes")
         return
     if held:
-        if ctx.opt("Copy", "No") == "Yes":
+        if ctx.opt("Copy", "Yes") == "Yes":
             # a copy of part of an object is an object of its own
             _add_pieces(ctx, pieces, lambda s: g.mirror(s, p1, normal))
             ctx.result_subobjects = (list(ctx.result_subobjects)
@@ -1066,7 +1067,7 @@ def cmd_mirror(ctx):
         return
     for o in objs:
         mirrored = g.mirror(o.shape, p1, normal)
-        if ctx.opt("Copy", "No") == "Yes":
+        if ctx.opt("Copy", "Yes") == "Yes":
             ctx.scene.add_from(mirrored, o)
         else:
             ctx.scene.replace_shape(o.id, mirrored)

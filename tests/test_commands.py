@@ -206,6 +206,7 @@ def test_rotate_scale_mirror(env):
     proc.run("mirror")
     proc.click_object(obj.id)
     proc.finish_selection()
+    proc.provide_text("copy=no")
     proc.provide_text("0,0,0")
     proc.provide_text("0,10,0")     # mirror across YZ-ish plane (x -> -x)
     assert len(scene.all()) == 1, "Copy is off, so the box itself is mirrored"

@@ -304,7 +304,6 @@ def test_mirror_copy_preserves_attributes(env):
     proc.run("mirror")
     proc.click_object(obj.id)
     proc.finish_selection()
-    proc.provide_text("copy")
     proc.provide_text("0,0,0")
     proc.provide_text("0,1,0")
     copies = [o for o in scene.all() if o.id != obj.id]
