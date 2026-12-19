@@ -32,6 +32,8 @@
 - **A held move snaps onto faces.** Move along a held line or Vertical
   offers Int where that line passes through a face, so a part lands on a
   slab's top.
+- **A clipping plane's cut snaps.** The outline it cuts through a solid or
+  surface offers Mid, Center, Quad and Near like any curve.
 
 ## 0.20.0
 
