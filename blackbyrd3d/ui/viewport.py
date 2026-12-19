@@ -3495,13 +3495,14 @@ class Viewport(QOpenGLWidget):
         move asks for a frame and nothing but the rubber band and the snap
         marker has changed. Anything the model's own drawing reads is in
         the key, so a changed scene, view, selection or look draws afresh;
-        an object still lighting up, a mesh still on its way or a picture
-        being placed draws every frame as before.
+        an object still lighting up, a mesh still on its way, a picture
+        being placed or objects a Move or Rotate carries draws every frame
+        as before.
         """
         if (not self.point_mode or not self._scene_cache_ok
                 or self._flashes or self._tess_pending
                 or self._ghost_picture is not None
-                or self._target is not None):
+                or self._target is not None or self._live_preview()):
             return None
         sel = self.selection
         return (w, h, self.devicePixelRatioF(),
