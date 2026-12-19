@@ -433,6 +433,10 @@ class CommandDef:
     # the default is the safe one — a command that never said is not let
     # loose on paper it cannot mean anything about.
     space: str = "model"
+    # Options a command opens on that differ from their first choice. A
+    # change to one is kept for the rest of the session, so the next run
+    # opens on what was last chosen, and a new session on these again.
+    session_options: dict = field(default_factory=dict)
 
 
 _REGISTRY: dict[str, CommandDef] = {}
@@ -441,11 +445,12 @@ _ALIASES: dict[str, str] = {}
 
 def command(name: str, aliases: tuple = (), label: str = "",
             mutates: bool = True, space: str = "model",
-            repeatable: bool = True):
+            repeatable: bool = True, session_options: dict | None = None):
     def wrap(fn):
         cd = CommandDef(name=name.lower(), fn=fn, aliases=aliases,
                         label=label or name.capitalize(), mutates=mutates,
-                        space=space, repeatable=repeatable)
+                        space=space, repeatable=repeatable,
+                        session_options=dict(session_options or {}))
         _REGISTRY[cd.name] = cd
         for a in aliases:
             _ALIASES[a.lower()] = cd.name
@@ -1131,6 +1136,8 @@ class CommandProcessor:
         self.request: Req | None = None
         self.last_command: str | None = None
         self.command_options: dict = {}
+        # the session_options each command was last left on, by command
+        self._session_options: dict[str, dict] = {}
         self.headless = False            # keep FileReq as typed input
         # The form being asked field by field, if any, with the answers
         # given so far. A window shows it as one popup; see FormReq.
@@ -1218,8 +1225,13 @@ class CommandProcessor:
         self.ctx.result_ids = []
         self.ctx.result_subobjects = []
         self._select_buffer = []
-        self.command_options = {}
+        self.command_options = dict(cd.session_options)
+        self.command_options.update(self._session_options.get(cd.name, {}))
         self.ctx.options = self.command_options
+        if self.journal is not None:
+            # replay starts a new session, so it is told what this one held
+            for opt_name, value in self.command_options.items():
+                self.journal.option(opt_name, value)
         self._journal_priming = True
         self._advance(None)
         for arg in args:
@@ -1543,6 +1555,10 @@ class CommandProcessor:
                         return False
                     value = matches[0]
                 self.command_options[opt_name] = value
+                if (self.active is not None
+                        and opt_name in self.active.session_options):
+                    self._session_options.setdefault(
+                        self.active.name, {})[opt_name] = value
                 changed = getattr(req, "option_changed", None)
                 if changed is not None:
                     changed()

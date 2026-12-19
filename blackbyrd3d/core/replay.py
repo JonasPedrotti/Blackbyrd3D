@@ -176,7 +176,9 @@ class Replayer:
             self.proc._advance(v["data"])
 
     def _ev_opt(self, e, i):
-        self.proc.set_option(e["name"], e.get("value"))
+        if not self.proc.set_option(e["name"], e.get("value")):
+            # what a command opened on, written before it asked anything
+            self.proc.command_options[e["name"]] = e.get("value")
 
     def _ev_cancel(self, e, i):
         self.proc.cancel()
