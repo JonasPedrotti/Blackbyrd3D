@@ -26,6 +26,9 @@
   middle of a command without ending it, like the display keys already did.
 - **Mirror keeps the original.** Copy is on when Mirror starts; turned off,
   it stays off until the program is closed.
+- **Copied groups stay groups.** Copy, paste, Alt with the gumball and the
+  arrays make a group of its own instead of loose objects, and the list of
+  stacked objects names a group as one row.
 
 ## 0.20.0
 
