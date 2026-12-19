@@ -69,15 +69,25 @@ def chooser_rows(scene, ids) -> list[ChoiceRow]:
     """Rows for these object ids, in the order given.
 
     Anything that has left the scene since the pick is dropped rather than
-    offered as a row that would pick nothing.
+    offered as a row that would pick nothing. A group is one row, at its
+    nearest member.
     """
-    rows = []
+    from ..core.scene import outer_group
+    rows, groups = [], set()
     for obj_id in ids:
         obj = scene.get(obj_id)
         if obj is None:
             continue
-        rows.append(ChoiceRow(obj_id=obj.id,
-                              name=kind_label(obj.kind, obj.shape),
+        group = outer_group(obj.group_id)
+        if group is not None:
+            # a click takes the whole group, so it is one row
+            if group in groups:
+                continue
+            groups.add(group)
+            name = "Block" if obj.block_id else "Group"
+        else:
+            name = kind_label(obj.kind, obj.shape)
+        rows.append(ChoiceRow(obj_id=obj.id, name=name,
                               kind=layer_name(scene, obj),
                               color=scene.color_of(obj)))
     return rows

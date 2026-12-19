@@ -762,8 +762,9 @@ def cmd_copy(ctx):
             made += _add_pieces(ctx, pieces,
                                 lambda s, d=offset: g.translate(s, d))
         else:
+            regroup = {}
             for o in objs:
-                ctx.scene.add_from(g.translate(o.shape, offset), o)
+                ctx.scene.add_from(g.translate(o.shape, offset), o, regroup)
         count += 1
     if sheet is not None:
         ctx.echo(f"Copied {len(sheet.picks)} sheet item(s) {count} time(s).")
@@ -1065,10 +1066,11 @@ def cmd_mirror(ctx):
             return
         _do(ctx, held, objs, lambda s: g.mirror(s, p1, normal), "Mirrored")
         return
+    regroup = {}
     for o in objs:
         mirrored = g.mirror(o.shape, p1, normal)
         if ctx.opt("Copy", "Yes") == "Yes":
-            ctx.scene.add_from(mirrored, o)
+            ctx.scene.add_from(mirrored, o, regroup)
         else:
             ctx.scene.replace_shape(o.id, mirrored)
     ctx.select_result(objs)
@@ -1149,9 +1151,10 @@ def cmd_array_polar(ctx):
     n = 0
     with ctx.scene.batched():           # one notification, not one a copy
         for i in range(1, count):
+            regroup = {}
             for o in objs:
                 ctx.scene.add_from(
-                    g.rotate(o.shape, center, axis, step * i), o)
+                    g.rotate(o.shape, center, axis, step * i), o, regroup)
                 n += 1
     ctx.echo(f"Created {n} arrayed object(s) around {center}.")
 
@@ -1178,8 +1181,10 @@ def cmd_array_path(ctx):
             placement = _path_placement(frames[0], frame, base, how, up)
             if placement is None:       # the copy that lands on the original
                 continue
+            regroup = {}
             for o in objs:
-                ctx.scene.add_from(g.apply_matrix(o.shape, placement), o)
+                ctx.scene.add_from(g.apply_matrix(o.shape, placement), o,
+                                   regroup)
                 n += 1
     ctx.echo(f"Placed {n} object(s) along {paths[0].name}.")
 
@@ -1286,9 +1291,10 @@ def cmd_array(ctx):
             for j in range(ny):
                 if i == 0 and j == 0:
                     continue
+                regroup = {}
                 for o in objs:
                     ctx.scene.add_from(
-                        g.translate(o.shape, (i * dx, j * dy, 0)), o)
+                        g.translate(o.shape, (i * dx, j * dy, 0)), o, regroup)
                     n += 1
     ctx.echo(f"Created {n} arrayed object(s).")
 
@@ -1349,11 +1355,11 @@ def _similarity(rot3, scale, src_origin, dst_origin):
 
 
 def _place(ctx, objs, matrix, copy: bool):
-    made = []
+    made, regroup = [], {}
     for o in objs:
         shape = g.apply_matrix(o.shape, matrix)
         if copy:
-            made.append(ctx.scene.add_from(shape, o))
+            made.append(ctx.scene.add_from(shape, o, regroup))
         else:
             ctx.scene.replace_shape(o.id, shape)
             made.append(o)
@@ -1616,10 +1622,11 @@ def cmd_rotate3d(ctx):
         _do(ctx, held, objs, lambda s: g.rotate(s, p1, axis, angle),
             "Rotated", f" by {angle:g} degrees around the picked axis")
         return
+    regroup = {}
     for o in objs:
         rotated = g.rotate(o.shape, p1, axis, angle)
         if copy:
-            ctx.scene.add_from(rotated, o)
+            ctx.scene.add_from(rotated, o, regroup)
         else:
             ctx.scene.replace_shape(o.id, rotated)
     verb = "Rotated a copy of" if copy else "Rotated"

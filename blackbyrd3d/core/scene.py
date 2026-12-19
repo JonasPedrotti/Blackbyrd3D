@@ -108,6 +108,15 @@ def ungrouped_once(group_id: str | None) -> str | None:
     return GROUP_SEP.join(chain[1:]) or None
 
 
+def copied_group(group_id: str | None, fresh: dict) -> str | None:
+    """A copy's groups: shaped like the original's but groups of their own,
+    shared by everything copied in one go through the same `fresh`."""
+    if not group_id:
+        return None
+    return GROUP_SEP.join(fresh.setdefault(step, uuid.uuid4().hex[:12])
+                          for step in group_chain(group_id))
+
+
 @dataclass
 class SceneObject:
     id: str
@@ -537,9 +546,12 @@ class Scene:
             lambda: (blocks.placed_mesh(mesh, matrix), matrix[:3, 3].copy()))
         return placed.shifted(matrix[:3, 3] - at)
 
-    def add_from(self, shape, like: SceneObject) -> SceneObject:
+    def add_from(self, shape, like: SceneObject,
+                 regroup: dict | None = None) -> SceneObject:
         """Add a shape carrying over another object's display attributes
-        (layer, colour, material, annotation, group) and its user text."""
+        (layer, colour, material, annotation, group) and its user text.
+        A copy passes `regroup` (see copied_group) to sit in groups of its
+        own rather than join the original's."""
         obj = self.add(shape, layer_id=like.layer_id)
         fields = {}
         if like.color is not None:
@@ -549,7 +561,8 @@ class Scene:
         if like.annotation:
             fields["annotation"] = dict(like.annotation)
         if like.group_id:
-            fields["group_id"] = like.group_id
+            fields["group_id"] = (like.group_id if regroup is None
+                                  else copied_group(like.group_id, regroup))
         if like.print_width is not None:
             fields["print_width"] = like.print_width
         if like.section_fill:

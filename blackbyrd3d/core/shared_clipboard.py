@@ -48,12 +48,12 @@ def announce(words: str, stamp: float):
 def publish(words: str, stamp: float, clip, layers):
     """Write the copy out in full."""
     from . import geometry as g
-    kind, items = clip
+    kind, items, groups = clip
     record = {"pid": os.getpid(), "stamp": stamp, "words": words,
               "kind": kind}
     if kind == "model":
         out = []
-        for name, shape, layer_id in items:
+        for i, (name, shape, layer_id) in enumerate(items):
             try:
                 layer = layers.get(layer_id)
                 where = {"path": layers.full_path(layer_id),
@@ -61,6 +61,7 @@ def publish(words: str, stamp: float, clip, layers):
             except KeyError:
                 where = None
             out.append({"name": name, "layer": where,
+                        "group": groups[i] if groups else None,
                         "shape": base64.b64encode(
                             g.shape_to_bytes(shape)).decode("ascii")})
         record["items"] = out
@@ -109,6 +110,11 @@ def model_items(record: dict, progress=None) -> list:
         shape = g.shape_from_bytes(base64.b64decode(it["shape"]))
         out.append((it.get("name", ""), shape, it.get("layer")))
     return out
+
+
+def model_groups(record: dict) -> list:
+    """The group each copied object sat in, in the order of model_items."""
+    return [it.get("group") for it in record.get("items", [])]
 
 
 def sheet_items(record: dict) -> list:

@@ -73,7 +73,7 @@ def test_copying_geometry_still_works_with_nothing_picked_in_the_history(win):
     win.scene.add(g.make_box((0, 0, 0), 1, 1, 1))
     win.selection.select_all()
     win._copy_selected()
-    kind, items = win._clipboard
+    kind, items, _groups = win._clipboard
     assert kind == "model" and len(items) == 1
     # the clipboard now says objects were copied (#37), not history text
     assert QApplication.clipboard().text() == "1 object copied in Blackbyrd3D"
