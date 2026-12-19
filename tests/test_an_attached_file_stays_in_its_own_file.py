@@ -356,3 +356,74 @@ def test_opening_a_drawing_with_a_missing_file_asks_to_relink(
     finally:
         w.mark_saved()
         w.close()
+
+
+def _step(folder):
+    from blackbyrd3d import fileio
+    src = Scene()
+    src.add(g.make_box((0, 0, 0), 10, 20, 30), name="Bracket")
+    path = os.path.join(folder, "bracket.step")
+    fileio.export_file(src, path)
+    return path
+
+
+def test_insert_embeds_a_file_as_a_block_at_the_point(env, tmp_path):
+    scene, sel, _hist, _ctx, proc = env
+    step = _step(str(tmp_path))
+    proc.run("insert --headless")          # no blocks yet: straight to a file
+    proc.provide_text(step)
+    proc.provide_text("")                  # a model is offered embedded
+    proc.provide_text("100,0,0")
+    (obj,) = sel.objects()
+    bd = scene.block_defs[obj.block_id]
+    assert bd["name"] == "bracket" and "link" not in bd
+    assert obj.bbox()[0][0] == pytest.approx(100, abs=1e-4)
+
+
+def test_insert_links_a_scan_and_offers_the_blocks_there_are(env, tmp_path):
+    scene, sel, _hist, _ctx, proc = env
+    scan = _ply(str(tmp_path))
+    step = _step(str(tmp_path))
+    proc.run("insert --headless")
+    proc.provide_text(step)
+    proc.provide_text("Linked")
+    proc.provide_text("0,0,0")
+
+    proc.run("insert --headless")
+    assert "FromFile" in proc.request.options
+    proc.provide_text("FromFile")
+    proc.provide_text(scan)
+    assert proc.request.default == "Linked"
+    proc.provide_text("")
+    proc.provide_text("0,0,5")
+    (cloud,) = sel.objects()
+    assert scene.block_defs[cloud.block_id]["link"]["path"] == scan
+    lowest = links_read(scan).bbox()[0][2]
+    assert cloud.bbox()[0][2] == pytest.approx(lowest + 5, abs=1e-4)
+    assert all(bd.get("link") for bd in scene.block_defs.values())
+
+
+def test_an_embedded_file_is_saved_with_the_drawing(env, tmp_path):
+    scene, sel, hist, _ctx, proc = env
+    step = _step(str(tmp_path))
+    scan = _ply(str(tmp_path))
+    _attach(proc, step)
+    _attach(proc, scan)
+    proc.run("embed")
+    proc.provide_text("bracket")
+    bids = {bd["name"]: bid for bid, bd in scene.block_defs.items()}
+    assert "link" not in scene.block_defs[bids["bracket"]]
+    assert scene.block_defs[bids["scan"]]["link"]
+
+    proc.run("embed")
+    proc.provide_text("scan")
+    project = str(tmp_path / "project.byrd")
+    native.save_scene(scene, project)
+    os.remove(step)
+    os.remove(scan)
+    back, notes = _reopened(project)
+    assert not notes and len(back.all()) == 2
+    assert not any(bd.get("link") for bd in back.block_defs.values())
+
+    hist.undo()
+    assert scene.block_defs[bids["scan"]]["link"]

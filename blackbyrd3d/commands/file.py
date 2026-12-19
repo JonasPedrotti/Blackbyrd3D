@@ -142,37 +142,51 @@ def cmd_attach(ctx):
     path = yield FileReq("File to attach", title="Attach",
                          filters=fileio.import_filter())
     path = _expand(path)
-    if not os.path.isfile(path):
-        ctx.echo(f"File not found: {path}")
-        return
-    from ..fileio import links
-    from .organize import place_block
-    scene = ctx.scene
-    bid = next((k for k, bd in scene.block_defs.items()
-                if bd.get("link") and os.path.normcase(bd["link"]["path"])
-                == os.path.normcase(path)), None)
+    bid = file_block(ctx, path, linked=True)
     if bid is None:
-        try:
-            bd = links.read_definition(path, scene.units, _reader(ctx))
-        except fileio.Cancelled:
-            ctx.echo("Attach cancelled.")
-            return
-        except Exception as exc:                           # noqa: BLE001
-            ctx.echo(f"Could not attach {os.path.basename(path)}: {exc}")
-            return
-        taken = {v["name"].lower() for v in scene.block_defs.values()}
-        name, n = bd["name"], 2
-        while name.lower() in taken:
-            name, n = f"{bd['name']} ({n})", n + 1
-        bid = uuid.uuid4().hex[:8]
-        scene.block_defs[bid] = {**bd, "name": name}
+        return
     import numpy as np
-    placed = place_block(scene, bid, np.eye(4))
+    from .organize import place_block
+    placed = place_block(ctx.scene, bid, np.eye(4))
     ctx.select_result(placed)
     ctx.echo(f"Attached {os.path.basename(path)}: {len(placed)} object(s), "
              "linked to the file.")
     if ctx.viewport and has_text_editor(ctx):
         ctx.viewport.zoom_extents()
+
+
+def file_block(ctx, path: str, linked: bool) -> str | None:
+    """The block a file makes, read into a new definition: linked to the
+    file, the one already linked to it if there is one, or embedded in the
+    drawing. None, said why, when it could not be read."""
+    if not os.path.isfile(path):
+        ctx.echo(f"File not found: {path}")
+        return None
+    from ..fileio import links
+    scene = ctx.scene
+    if linked:
+        bid = next((k for k, bd in scene.block_defs.items()
+                    if bd.get("link") and os.path.normcase(bd["link"]["path"])
+                    == os.path.normcase(path)), None)
+        if bid is not None:
+            return bid
+    try:
+        bd = links.read_definition(path, scene.units, _reader(ctx))
+    except fileio.Cancelled:
+        ctx.echo("Cancelled.")
+        return None
+    except Exception as exc:                               # noqa: BLE001
+        ctx.echo(f"Could not read {os.path.basename(path)}: {exc}")
+        return None
+    if not linked:
+        bd.pop("link")
+    taken = {v["name"].lower() for v in scene.block_defs.values()}
+    name, n = bd["name"], 2
+    while name.lower() in taken:
+        name, n = f"{bd['name']} ({n})", n + 1
+    bid = uuid.uuid4().hex[:8]
+    scene.block_defs[bid] = {**bd, "name": name}
+    return bid
 
 
 def _reader(ctx):
@@ -232,6 +246,31 @@ def cmd_relink(ctx):
         return
     ctx.echo(f"'{choice}' now reads {os.path.basename(path)}: "
              f"{n} cop{'y' if n == 1 else 'ies'} updated.")
+
+
+@command("embed", aliases=("bindattached",), mutates=True)
+def cmd_embed(ctx):
+    """Keep an attached file in the drawing: it becomes an ordinary block,
+    saved with the drawing, and its file is no longer read. Every copy
+    stays where it stands. Asks which attached file, the one picked first
+    when an object of it is selected. A large scan makes the drawing as
+    large as the scan."""
+    scene = ctx.scene
+    attached = {bd["name"]: bid for bid, bd in scene.block_defs.items()
+                if bd.get("link")}
+    if not attached:
+        ctx.echo("No attached file is open to embed."
+                 if scene.unresolved_links else "Nothing is attached.")
+        return
+        yield  # pragma: no cover
+    names = list(attached)
+    picked = [name for o in ctx.selection.objects()
+              for name, bid in attached.items() if o.block_id == bid]
+    choice = yield OptionReq("Attached file to embed", options=names,
+                             default=(picked or names)[0])
+    from ..fileio import links
+    links.embed(scene, attached[choice])
+    ctx.echo(f"'{choice}' is embedded in the drawing now.")
 
 
 @command("reload", aliases=("reloadattached",), mutates=True)

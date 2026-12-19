@@ -322,3 +322,18 @@ def relink(scene, bid: str, path: str, read=None) -> int:
         place_block(scene, bid, matrix, layer_id=layer, group_id=group)
     scene.notify("objects")
     return len(copies)
+
+
+def embed(scene, bid: str):
+    """Attached block `bid` kept in the drawing from now on, as any other
+    block: its geometry is saved with the drawing and its file no longer
+    read. The copies stay as they are; those of a scan or a mesh are
+    copies of their own, as such copies of any block are."""
+    from ..core import blocks
+    bd = scene.block_defs[bid]
+    scene.block_defs[bid] = {k: v for k, v in bd.items() if k != "link"}
+    for obj in scene.all():
+        if (obj.block_id == bid and obj.block_member is not None
+                and not blocks.shareable(obj.shape)):
+            scene.update(obj.id, block_member=None)
+    scene.notify("objects")
