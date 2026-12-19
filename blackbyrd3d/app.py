@@ -56,7 +56,8 @@ _SETTLE_MS = 200             # how long a window resize keeps rearranging
 # what a button may run in the middle of another command's pick
 _TRANSPARENT = ("ortho", "gridsnap", "gumball", "undoview", "redoview", "zoomextents",
                 "zoomselected", "wireframe", "ghosted", "shaded", "plaster",
-                "plastercolor")
+                "plastercolor", "top", "front", "right", "back", "left",
+                "bottom", "perspective", "isometric")
 
 
 def clamp_panel_width(width, window_width):
