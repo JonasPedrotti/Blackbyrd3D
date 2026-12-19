@@ -643,6 +643,39 @@ def _plane_cuts_near(objects, camera, px, py, width, height, radius_px,
     return out
 
 
+def _line_pierces(obj, base, unit) -> list[tuple]:
+    """Where the line through `base` along `unit` passes through the faces
+    of a solid, a surface or a mesh, both ways along it."""
+    if obj.kind in ("solid", "surface"):
+        from OCP.BRepIntCurveSurface import BRepIntCurveSurface_Inter
+        from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
+        out = []
+        try:
+            inter = BRepIntCurveSurface_Inter()
+            inter.Init(obj.shape, gp_Lin(gp_Pnt(*map(float, base)),
+                                         gp_Dir(*map(float, unit))), 1e-7)
+            while inter.More():
+                p = inter.Pnt()
+                out.append((p.X(), p.Y(), p.Z()))
+                inter.Next()
+        except Exception:
+            return []
+        return out
+    mesh = getattr(obj, "mesh", None)
+    if obj.kind != "mesh" or mesh is None or not mesh.has_faces:
+        return []
+    from ..utils.math3d import ray_triangle_hits
+    tris = mesh.triangles
+    v0, v1, v2 = (mesh.local[tris[:, k]].astype(float) for k in range(3))
+    start = np.asarray(base, float) - mesh.origin
+    out = []
+    for sign in (1.0, -1.0):
+        t = ray_triangle_hits(start, sign * unit, v0, v1, v2)
+        out.extend(tuple(base + sign * unit * float(x))
+                   for x in t[np.isfinite(t)])
+    return out
+
+
 def _crossings_on_screen(segs, camera, touching: bool) -> list[tuple]:
     """Where segments of different objects cross on screen: those that
     meet in depth as well when `touching`, those that pass apart if not."""
@@ -721,6 +754,7 @@ class SnapIndex:
         self._on_cache: tuple | None = None
         self._cloud_cache = {}
         self._cut_cache = {}
+        self._pierce_cache: dict = {}
         self._edge_parts: dict[str, tuple] = {}
         self._warm_queue = None
         self.enabled = True
@@ -947,6 +981,29 @@ class SnapIndex:
             self._on_cache = cached = (curve, rev, _crossings_of(curve, objects))
         return cached[2]
 
+    def _pierce_points(self, along, objects) -> list:
+        """Where a held line passes through the faces near the cursor, kept
+        per object while the line and the object stay as they are."""
+        base, axis = (np.asarray(v, float) for v in along)
+        n = np.linalg.norm(axis)
+        if n < 1e-12:
+            return []
+        unit = axis / n
+        line = tuple(np.round(np.concatenate([base, unit]), 9))
+        if self._pierce_cache.get("line") != line:
+            self._pierce_cache = {"line": line}
+        pts = []
+        for obj in objects:
+            if obj.clip_plane or isinstance(obj.shape, PointCloudShape) \
+                    or obj.kind not in ("solid", "surface", "mesh"):
+                continue
+            entry = self._pierce_cache.get(obj.id)
+            if entry is None or entry[0] != obj.mesh.uid:
+                entry = (obj.mesh.uid, _line_pierces(obj, base, unit))
+                self._pierce_cache[obj.id] = entry
+            pts.extend(entry[1])
+        return pts
+
     def _cut_points(self, objects, clip) -> list:
         """Where the clipping planes cut through the objects, kept per
         object and plane until the object changes."""
@@ -1127,6 +1184,11 @@ class SnapIndex:
             if along is not None:
                 for p in _crossings_along(along, close, camera, px, py, width,
                                           height, radius_px, clip):
+                    pts.append(p)
+                    kinds.append("int")
+                # and where it passes through a face, as a part moved
+                # through a slab meets its top
+                for p in self._pierce_points(along, close):
                     pts.append(p)
                     kinds.append("int")
             # a clipping plane is a surface too, and where it cuts through
