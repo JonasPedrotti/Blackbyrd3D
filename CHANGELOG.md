@@ -24,6 +24,8 @@
   drawing.
 - **View keys keep the command running.** F1 to F4 turn the view in the
   middle of a command without ending it, like the display keys already did.
+- **Mirror keeps the original.** Copy is on when Mirror starts; turned off,
+  it stays off until the program is closed.
 
 ## 0.20.0
 
