@@ -269,6 +269,17 @@ def test_a_circle_high_above_the_cplane_offsets_through_the_cursor(env):
     assert _width(ghost) == pytest.approx(16, rel=1e-3)
 
 
+def test_a_small_circle_offsets_inward_without_bringing_the_program_down(env):
+    """The kernel crashed offsetting a lone circle to a radius under 1."""
+    scene, sel, _hist, _ctx, proc = env
+    circ = scene.add(g.make_circle((0, 0, 0), 0.5))
+    sel.set([circ.id])
+    proc.run("offset")
+    proc.provide((0.0, 0.2, 0.0))
+    made = [o for o in scene.all() if o.id != circ.id]
+    assert _width(made[0].shape) == pytest.approx(0.4, rel=1e-3)
+
+
 def test_offset_still_takes_typed_numbers(env):
     scene, sel, _hist, _ctx, proc = env
     circ = scene.add(g.make_circle((0, 0, 0), 5))

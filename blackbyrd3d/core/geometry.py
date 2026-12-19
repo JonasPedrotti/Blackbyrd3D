@@ -1623,6 +1623,9 @@ def offset_curve(shape, distance: float, normal=None) -> TopoDS_Shape:
     line = _offset_straight(shape, distance, normal)
     if line is not None:
         return line
+    ring = _offset_circle(shape, distance)
+    if ring is not None:
+        return ring
     from .occ import GeomAbs_JoinType
     wire = occ.to_wire(to_wire(shape))
     closed = is_closed_curve(shape)
@@ -1671,6 +1674,25 @@ def _offset_straight(shape, distance: float, normal):
         raise GeometryError(
             "Offset failed (the line is perpendicular to the CPlane)")
     return translate(shape, tuple(distance * c for c in side))
+
+
+def _offset_circle(shape, distance: float):
+    """A whole circle grown outward by `distance`, or None for any other
+    curve. Drawn here, as the kernel brings the program down offsetting a
+    lone circle to a radius under 1."""
+    edges = edges_of(shape)
+    if len(edges) != 1 or not is_closed_curve(shape):
+        return None
+    from OCP.GeomAbs import GeomAbs_CurveType
+    ad = occ.edge_adaptor(edges[0])
+    if ad.GetType() != GeomAbs_CurveType.GeomAbs_Circle:
+        return None
+    circ = ad.Circle()
+    radius = circ.Radius() + distance
+    if radius < tight():
+        raise GeometryError(
+            "Offset leaves nothing of the curve at that distance")
+    return BRepBuilderAPI_MakeEdge(gp_Circ(circ.Position(), radius)).Edge()
 
 
 def offset_plane(shape, normal) -> tuple[Point, Point] | None:
