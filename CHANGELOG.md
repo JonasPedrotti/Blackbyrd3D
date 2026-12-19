@@ -29,6 +29,9 @@
 - **Copied groups stay groups.** Copy, paste, Alt with the gumball and the
   arrays make a group of its own instead of loose objects, and the list of
   stacked objects names a group as one row.
+- **A held move snaps onto faces.** Move along a held line or Vertical
+  offers Int where that line passes through a face, so a part lands on a
+  slab's top.
 
 ## 0.20.0
 
