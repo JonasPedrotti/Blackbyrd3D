@@ -19,6 +19,9 @@
 - **Relink and reload attached files.** A drawing tells which attached files
   are missing and lets you point them at their new place; Relink and Reload
   swap or refresh a file while every copy stays where it stands.
+- **Insert a file as a block.** Insert offers FromFile, which places a model
+  or scan at a point, embedded or linked; Embed keeps an attached file in the
+  drawing.
 
 ## 0.20.0
 

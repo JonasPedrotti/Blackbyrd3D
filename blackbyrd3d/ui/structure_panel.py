@@ -754,6 +754,8 @@ class StructurePanel(QWidget):
             menu.addAction("Reload", lambda: self.run_command("reload"))
         menu.addAction("Relink…",
                        lambda: self.run_command("relink", bd["name"]))
+        menu.addAction("Embed",
+                       lambda: self.run_command("embed", bd["name"]))
 
     def select_instances(self, block_id):
         """Pick every placed copy of a block definition."""

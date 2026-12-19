@@ -298,17 +298,37 @@ def _at_origin(scene, obj, origin):
     return moved, True
 
 
+FROM_FILE = "FromFile"
+
+
 @command("insert")
 def cmd_insert(ctx):
-    """Insert an instance of a block definition at a point."""
+    """Insert a copy of a block at a point: one of the drawing's blocks, or
+    FromFile, which makes a block of a model or point cloud file. That file
+    is either embedded, a copy kept in the drawing, or linked, read from
+    its own file whenever the drawing opens as Attach does; a scan is
+    offered linked, anything else embedded. The file's origin goes to the
+    insertion point."""
     defs = ctx.scene.block_defs
-    if not defs:
-        ctx.echo("No block definitions yet — create one with 'block'.")
-        return
-        yield  # pragma: no cover
     names = [bd["name"] for bd in defs.values()]
-    choice = yield OptionReq("Block to insert", options=names,
-                             default=names[0])
+    choice = FROM_FILE
+    if names:
+        choice = yield OptionReq("Block to insert",
+                                 options=names + [FROM_FILE],
+                                 default=names[0])
+    if choice == FROM_FILE:
+        from .. import fileio
+        from .base import FileReq
+        from .file import _expand, file_block
+        path = _expand((yield FileReq("File to insert", title="Insert",
+                                      filters=fileio.import_filter())))
+        scan = path.lower().endswith((".e57", ".ply"))
+        how = yield OptionReq("Keep the file", options=["Embedded", "Linked"],
+                              default="Linked" if scan else "Embedded")
+        bid = file_block(ctx, path, linked=how == "Linked")
+        if bid is None:
+            return
+        choice = defs[bid]["name"]
     point = yield PointReq("Insertion point")
     bid = next(k for k, v in defs.items() if v["name"] == choice)
     matrix = np.eye(4)

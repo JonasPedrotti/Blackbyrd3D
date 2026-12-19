@@ -217,6 +217,7 @@ Commands that need a file open a filtered chooser by default. Append
 | Command | Does |
 |---|---|
 | `attach` (`xref`) | Attach a model file or a point cloud by link: it shows where the file places it, but its geometry stays in its own file and is read from there whenever the drawing opens, so a large scan keeps the drawing small. It is one block in Structure; attaching the same file again adds another copy of it. |
+| `embed` (`bindattached`) | Keep an attached file in the drawing: it becomes an ordinary block, saved with the drawing, and its file is no longer read. Every copy stays where it stands. Asks which attached file, the one picked first when an object of it is selected. A large scan makes the drawing as large as the scan. |
 | `export` (`exp`) | Export what is picked: picked before, it goes without asking. |
 | `import` (`imp`) | Import a model file into the current one, or place an image as a picture, at its map position when it has a world file. |
 | `new` | Clear the scene and start a new document. |
@@ -262,7 +263,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `explodeblock` | Open the selected blocks one level: their own parts become loose objects, their sub-assemblies blocks of their own. Groups that are not blocks are left as they are. |
 | `getusertext` | Report the user text on the selected objects, as Rhino's GetUserText does: one key's value, or with Enter every key. |
 | `group` | Group objects so clicking one selects them all. |
-| `insert` | Insert an instance of a block definition at a point. |
+| `insert` | Insert a copy of a block at a point: one of the drawing's blocks, or FromFile, which makes a block of a model or point cloud file. That file is either embedded, a copy kept in the drawing, or linked, read from its own file whenever the drawing opens as Attach does; a scan is offered linked, anything else embedded. The file's origin goes to the insertion point. |
 | `linetype` (`lt`, `setlinetype`) | Set the dash style of selected objects (Continuous/Dashed/…/ByLayer). |
 | `lock` | Lock what is picked: still drawn and snapped to, but not pickable. |
 | `lockother` | Lock everything except what you picked, as Rhino's LockOther does. |
