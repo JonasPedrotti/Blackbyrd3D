@@ -1626,6 +1626,9 @@ def offset_curve(shape, distance: float, normal=None) -> TopoDS_Shape:
     ring = _offset_circle(shape, distance)
     if ring is not None:
         return ring
+    poly = _offset_polyline(shape, distance, normal)
+    if poly is not None:
+        return poly
     from .occ import GeomAbs_JoinType
     wire = occ.to_wire(to_wire(shape))
     closed = is_closed_curve(shape)
@@ -1693,6 +1696,169 @@ def _offset_circle(shape, distance: float):
         raise GeometryError(
             "Offset leaves nothing of the curve at that distance")
     return BRepBuilderAPI_MakeEdge(gp_Circ(circ.Position(), radius)).Edge()
+
+
+def _polyline_corners(shape):
+    """A curve of straight pieces as its corners in walking order, or None
+    for a curve with anything bent in it."""
+    from OCP.GeomAbs import GeomAbs_CurveType
+    from OCP.TopAbs import TopAbs_Orientation
+    try:
+        edges = _ordered_edges(shape)
+    except GeometryError:
+        return None
+    pts = []
+    for edge in edges:
+        ad = occ.edge_adaptor(edge)
+        first, last = ad.FirstParameter(), ad.LastParameter()
+        kind = ad.GetType()
+        if kind == GeomAbs_CurveType.GeomAbs_Line:
+            params = [first, last]
+        elif (kind == GeomAbs_CurveType.GeomAbs_BSplineCurve
+              and ad.BSpline().Degree() == 1):
+            bs = ad.BSpline()
+            params = [first] + [bs.Knot(k) for k in range(1, bs.NbKnots() + 1)
+                                if first < bs.Knot(k) < last] + [last]
+        else:
+            return None
+        piece = [pnt_tuple(ad.Value(u)) for u in params]
+        if edge.Orientation() == TopAbs_Orientation.TopAbs_REVERSED:
+            piece.reverse()
+        if pts and math.dist(pts[-1], piece[0]) > tight():
+            if math.dist(pts[-1], piece[-1]) > tight():
+                return None
+            piece.reverse()
+        for q in piece:
+            if not pts or math.dist(pts[-1], q) > tight():
+                pts.append(q)
+    return pts
+
+
+def _offset_polyline(shape, distance: float, normal):
+    """A curve of straight pieces offset with its corners kept sharp, or
+    None to leave it to the kernel.
+
+    Each piece moves out on its own line and meets its neighbours where
+    the lines cross. A piece shorter than the distance on the inside of
+    its corners turns round on the way out: it is dropped and its
+    neighbours meet instead, as Rhino does. The kernel instead lost the
+    rest of the curve there, sharp or rounded."""
+    import numpy as np
+    pts = _polyline_corners(shape)
+    if pts is None or len(pts) < 2:
+        return None
+    closed = is_closed_curve(shape)
+    if closed and math.dist(pts[0], pts[-1]) <= tight():
+        pts = pts[:-1]
+    plane = offset_plane(shape, normal if normal is not None else (0, 0, 1))
+    if plane is None:
+        return None
+    o, n = (np.asarray(v, float) for v in plane)
+    if normal is not None and float(np.dot(n, normal)) < 0:
+        n = -n
+    P3 = np.asarray(pts, float)
+    if np.abs((P3 - o) @ n).max() > tight() * 10:
+        return None
+    u = np.cross(n, (1.0, 0.0, 0.0))
+    if np.linalg.norm(u) < 0.5:
+        u = np.cross(n, (0.0, 1.0, 0.0))
+    u /= np.linalg.norm(u)
+    v = np.cross(n, u)
+    P = np.stack([(P3 - o) @ u, (P3 - o) @ v], axis=1)
+    keep = [0]
+    for i in range(1, len(P)):
+        nxt = P[(i + 1) % len(P)] if (closed or i + 1 < len(P)) else None
+        if nxt is not None:
+            a, b = P[i] - P[keep[-1]], nxt - P[i]
+            if (abs(a[0] * b[1] - a[1] * b[0])
+                    <= 1e-12 * np.linalg.norm(a) * np.linalg.norm(b)
+                    and float(a @ b) > 0):
+                continue
+        keep.append(i)
+    P = P[keep]
+    count = len(P) if closed else len(P) - 1
+    if count < (3 if closed else 1) or len(P) > 2000:
+        return None
+    ends = np.roll(P, -1, axis=0)[:count]
+    T = ends - P[:count]
+    T /= np.linalg.norm(T, axis=1)[:, None]
+    R = np.stack([T[:, 1], -T[:, 0]], axis=1)
+    side = distance
+    if closed:
+        x, y = P[:, 0], P[:, 1]
+        area = float(np.dot(x, np.roll(y, -1)) - np.dot(np.roll(x, -1), y))
+        if area < 0:
+            side = -distance
+    A = P[:count] + side * R
+    nothing = "Offset leaves nothing of the curve at that distance"
+
+    def meet(a, b):
+        cross = T[a, 0] * T[b, 1] - T[a, 1] * T[b, 0]
+        if abs(cross) < 1e-12:
+            return None
+        w = A[b] - A[a]
+        return A[a] + T[a] * ((w[0] * T[b, 1] - w[1] * T[b, 0]) / cross)
+
+    active = list(range(count))
+    # where an open curve begins and ends once its end piece is dropped:
+    # on the line that piece had, as its neighbour last met it
+    head = tail = None
+    while True:
+        k = len(active)
+        if k < (3 if closed else 1):
+            raise GeometryError(nothing)
+        corners = []
+        for j in range(k if closed else k - 1):
+            c = meet(active[j], active[(j + 1) % k])
+            if c is None:
+                return None
+            corners.append(c)
+        if closed:
+            starts, stops = [corners[-1]] + corners[:-1], corners
+        else:
+            first, last = active[0], active[-1]
+            starts = [A[first] if head is None else head] + corners
+            stops = corners + [A[last] + T[last] * float(
+                (P[last + 1] - P[last]) @ T[last]) if tail is None else tail]
+        runs = [float((b - a) @ T[i]) for a, b, i in zip(starts, stops, active)]
+        worst = min(range(k), key=runs.__getitem__)
+        if runs[worst] > tight():
+            break
+        if not closed and k > 1 and worst == 0:
+            head = corners[0]
+        elif not closed and k > 1 and worst == k - 1:
+            tail = corners[-1]
+        del active[worst]
+    out = np.array(starts + ([] if closed else [stops[-1]]))
+    if _crosses_itself(out, closed):
+        return None
+    back = o + np.outer(out[:, 0], u) + np.outer(out[:, 1], v)
+    return make_polyline([tuple(map(float, q)) for q in back], closed=closed)
+
+
+def _crosses_itself(pts, closed: bool) -> bool:
+    """Do two pieces of this 2D polyline that are not neighbours cross?"""
+    import numpy as np
+    a = pts if not closed else np.vstack([pts, pts[:1]])
+    s0, s1 = a[:-1], a[1:]
+    m = len(s0)
+    if m < 3:
+        return False
+    d = s1 - s0
+
+    def orient(p, q, r):
+        return ((q[..., 0] - p[..., 0]) * (r[..., 1] - p[..., 1])
+                - (q[..., 1] - p[..., 1]) * (r[..., 0] - p[..., 0]))
+
+    i, j = np.triu_indices(m, 2)
+    if closed:
+        apart = ~((i == 0) & (j == m - 1))
+        i, j = i[apart], j[apart]
+    p, q, r, t = s0[i], s1[i], s0[j], s1[j]
+    o1, o2 = orient(p, q, r), orient(p, q, t)
+    o3, o4 = orient(r, t, p), orient(r, t, q)
+    eps = tight() * (np.linalg.norm(d[i], axis=1) + np.linalg.norm(d[j], axis=1))
+    return bool(np.any((o1 * o2 < -eps ** 2) & (o3 * o4 < -eps ** 2)))
 
 
 def offset_plane(shape, normal) -> tuple[Point, Point] | None:

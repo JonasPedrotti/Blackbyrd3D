@@ -120,3 +120,37 @@ def test_offset_adds_nothing_when_the_curve_closes_up(env):
     assert not proc.busy
     assert [o.id for o in scene.all()] == [sliver.id]
     assert any("nothing" in line for line in said)
+
+
+def _corners(shape):
+    return sorted(tuple(round(c, 3) for c in p) for p in g.curve_points(shape))
+
+
+def test_a_corner_stays_sharp_past_a_short_leg():
+    """The kernel lost the rest of the curve once the offset outgrew a
+    short leg inside the corners, sharp or rounded. The leg drops out and
+    its neighbour ends on the line the leg was offset to."""
+    hook = g.make_polyline([(0, 0, 0), (0.05, 0.6, 0), (2.6, 0.6, 0),
+                            (2.65, 2.1, 0)])
+    made = g.offset_curve(hook, 0.8, (0, 0, 1))
+    assert len(g.edges_of(made)) == 2
+    assert _corners(made) == [(0.786, -0.2, 0.0), (3.374, -0.2, 0.0),
+                              (3.45, 2.073, 0.0)]
+
+
+def test_a_rectangle_offsets_out_whichever_way_it_runs():
+    ccw = g.make_polyline([(0, 0, 0), (2, 0, 0), (2, 1, 0), (0, 1, 0)],
+                          closed=True)
+    cw = g.make_polyline([(0, 0, 0), (0, 1, 0), (2, 1, 0), (2, 0, 0)],
+                         closed=True)
+    out = [(-0.1, -0.1, 0.0), (-0.1, 1.1, 0.0), (2.1, -0.1, 0.0),
+           (2.1, 1.1, 0.0)]
+    assert _corners(g.offset_curve(ccw, 0.1)) == out
+    assert _corners(g.offset_curve(cw, 0.1)) == out
+
+
+def test_a_rectangle_offset_past_its_middle_leaves_nothing():
+    rect = g.make_polyline([(0, 0, 0), (2, 0, 0), (2, 1, 0), (0, 1, 0)],
+                           closed=True)
+    with pytest.raises(g.GeometryError, match="nothing"):
+        g.offset_curve(rect, -0.6)
