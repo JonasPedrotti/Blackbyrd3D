@@ -393,7 +393,8 @@ def cmd_offset(ctx):
                    "ThroughPoint": [cur, "No" if cur == "Yes" else "Yes"]}
     dp = yield PointReq("Side to offset (click a side, or type a distance)",
                         number_from=_typed_point, choices=choices,
-                        preview_fn=_offset_to, guide_fn=_guide)
+                        preview_fn=_offset_to, guide_fn=_guide,
+                        pick_plane=plane)
     if dist is not None:
         _OFFSET_STICKY["ThroughPoint"] = ctx.opt(
             "ThroughPoint", _OFFSET_STICKY["ThroughPoint"])
