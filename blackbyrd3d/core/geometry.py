@@ -1603,8 +1603,11 @@ def corner_surface(points) -> TopoDS_Shape:
     return mk.Face()
 
 
-def offset_curve(shape, distance: float) -> TopoDS_Shape:
+def offset_curve(shape, distance: float, normal=None) -> TopoDS_Shape:
     """Offset a planar curve by a distance (sign picks the side).
+
+    A straight line lies in no plane of its own, so it is offset in the
+    plane with `normal`, the active CPlane's, when one is given.
 
     Corners stay sharp: the segments are extended until they meet rather
     than joined by an arc, so a rectangle offsets to a rectangle. Rounding
@@ -1625,6 +1628,9 @@ def offset_curve(shape, distance: float) -> TopoDS_Shape:
     rounded = _offset_wire(wire, distance, GeomAbs_JoinType.GeomAbs_Arc,
                            closed)
     if sharp is None and rounded is None:
+        line = _offset_straight(shape, distance, normal)
+        if line is not None:
+            return line
         raise GeometryError("Offset failed (curve must be planar)")
     nothing = "Offset leaves nothing of the curve at that distance"
     # Offset in past its middle, a curve is gone, though a sharp join can
@@ -1637,6 +1643,26 @@ def offset_curve(shape, distance: float) -> TopoDS_Shape:
     if len(usable) == 2 and sharp[1] < rounded[1] * (1 - 1e-6):
         return rounded[0]
     return usable[0][0]
+
+
+def _offset_straight(shape, distance: float, normal):
+    """A straight curve moved sideways in the plane with `normal`, or None
+    when it isn't straight or no plane was given."""
+    if normal is None:
+        return None
+    a, b = curve_endpoints(shape)
+    span = math.dist(a, b)
+    if span < tight() or abs(curve_length(shape) - span) > tight():
+        return None
+    d = [(q - p) / span for p, q in zip(a, b)]
+    n = normal
+    side = (n[1] * d[2] - n[2] * d[1], n[2] * d[0] - n[0] * d[2],
+            n[0] * d[1] - n[1] * d[0])
+    m = math.sqrt(sum(c * c for c in side))
+    if m < 1e-9:
+        raise GeometryError(
+            "Offset failed (the line is perpendicular to the CPlane)")
+    return translate(shape, tuple(distance * c / m for c in side))
 
 
 def _offset_wire(wire, distance: float, join, closed: bool):

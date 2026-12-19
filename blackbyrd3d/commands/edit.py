@@ -301,10 +301,12 @@ def cmd_offset(ctx):
     shape = objs[0].shape
     mid = dragging.curve_middle(shape)
     out = dragging.offset_direction(shape, tuple(ctx.cplane.normal))
+    normal = tuple(ctx.cplane.normal)
     lo, hi = g.bbox(shape)
     eps = max(math.dist(lo, hi) * 1e-4, 1e-6)
     try:
-        plus, minus = g.offset_curve(shape, eps), g.offset_curve(shape, -eps)
+        plus = g.offset_curve(shape, eps, normal)
+        minus = g.offset_curve(shape, -eps, normal)
     except g.GeometryError:
         plus = minus = None
     # a point a typed number became -> (its foot on the curve, signed distance)
@@ -359,7 +361,7 @@ def cmd_offset(ctx):
         if abs(v) < 1e-9:
             return None
         try:
-            return g.offset_curve(shape, v)
+            return g.offset_curve(shape, v, normal)
         except g.GeometryError:
             return None
 
@@ -386,7 +388,7 @@ def cmd_offset(ctx):
     if abs(value) < 1e-9:
         ctx.echo("Zero offset, nothing created.")
         return
-    new_shape = g.offset_curve(shape, value)
+    new_shape = g.offset_curve(shape, value, normal)
     obj = ctx.scene.add(new_shape, layer_id=objs[0].layer_id)
     ctx.echo(f"Offset -> {obj.name}.")
 

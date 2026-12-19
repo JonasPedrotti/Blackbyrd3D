@@ -232,6 +232,20 @@ def test_offset_shrinks_when_you_drag_into_the_curve(env):
     assert _width(made[0].shape) == pytest.approx(6, rel=1e-3)
 
 
+def test_a_single_line_offsets_in_the_cplane(env):
+    """A line lies in no plane of its own, so the CPlane says which."""
+    scene, sel, _hist, _ctx, proc = env
+    line = scene.add(g.make_line((0, 0, 0), (10, 0, 0)))
+    sel.set([line.id])
+    proc.run("offset")
+    proc.provide((5.0, -3.0, 0.0))
+    assert not proc.busy
+    made = [o for o in scene.all() if o.id != line.id]
+    a, b = g.curve_endpoints(made[0].shape)
+    assert a[1] == pytest.approx(-3) and b[1] == pytest.approx(-3)
+    assert a[2] == pytest.approx(0) and b[2] == pytest.approx(0)
+
+
 def test_offset_still_takes_typed_numbers(env):
     scene, sel, _hist, _ctx, proc = env
     circ = scene.add(g.make_circle((0, 0, 0), 5))
