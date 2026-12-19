@@ -33,6 +33,9 @@ def window():
 def test_a_cheap_ghost_follows_every_move(window):
     w, asked = window
     for x in (1.0, 2.0, 3.0):
+        # cheap whatever the machine: on a slow runner the first ghost
+        # alone took over the 4 ms that count as cheap
+        w._ghost_cost_ms = 0.0
         w._on_mouse_world((x, 0.0, 0.0))
     assert asked == [(1.0, 0.0, 0.0), (2.0, 0.0, 0.0), (3.0, 0.0, 0.0)]
 
