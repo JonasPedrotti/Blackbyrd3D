@@ -1620,6 +1620,9 @@ def offset_curve(shape, distance: float, normal=None) -> TopoDS_Shape:
     corner, so the offset with arcs is the yardstick, and the one used when
     the sharp one comes back short.
     """
+    line = _offset_straight(shape, distance, normal)
+    if line is not None:
+        return line
     from .occ import GeomAbs_JoinType
     wire = occ.to_wire(to_wire(shape))
     closed = is_closed_curve(shape)
@@ -1628,9 +1631,6 @@ def offset_curve(shape, distance: float, normal=None) -> TopoDS_Shape:
     rounded = _offset_wire(wire, distance, GeomAbs_JoinType.GeomAbs_Arc,
                            closed)
     if sharp is None and rounded is None:
-        line = _offset_straight(shape, distance, normal)
-        if line is not None:
-            return line
         raise GeometryError("Offset failed (curve must be planar)")
     nothing = "Offset leaves nothing of the curve at that distance"
     # Offset in past its middle, a curve is gone, though a sharp join can
@@ -1645,24 +1645,50 @@ def offset_curve(shape, distance: float, normal=None) -> TopoDS_Shape:
     return usable[0][0]
 
 
+def _straight_run(shape):
+    """A curve's two ends and its direction when it runs straight from one
+    to the other, else None."""
+    a, b = curve_endpoints(shape)
+    span = math.dist(a, b)
+    if span < tight() or abs(curve_length(shape) - span) > tight():
+        return None
+    return a, b, tuple((q - p) / span for p, q in zip(a, b))
+
+
 def _offset_straight(shape, distance: float, normal):
     """A straight curve moved sideways in the plane with `normal`, or None
     when it isn't straight or no plane was given."""
     if normal is None:
         return None
-    a, b = curve_endpoints(shape)
-    span = math.dist(a, b)
-    if span < tight() or abs(curve_length(shape) - span) > tight():
+    straight = _straight_run(shape)
+    if straight is None:
         return None
-    d = [(q - p) / span for p, q in zip(a, b)]
-    n = normal
-    side = (n[1] * d[2] - n[2] * d[1], n[2] * d[0] - n[0] * d[2],
-            n[0] * d[1] - n[1] * d[0])
-    m = math.sqrt(sum(c * c for c in side))
-    if m < 1e-9:
+    d, n = straight[2], normal
+    side = _unit_or_none((n[1] * d[2] - n[2] * d[1],
+                          n[2] * d[0] - n[0] * d[2],
+                          n[0] * d[1] - n[1] * d[0]))
+    if side is None:
         raise GeometryError(
             "Offset failed (the line is perpendicular to the CPlane)")
-    return translate(shape, tuple(distance * c / m for c in side))
+    return translate(shape, tuple(distance * c for c in side))
+
+
+def offset_plane(shape, normal) -> tuple[Point, Point] | None:
+    """(origin, normal) of the plane offset_curve works in: the curve's
+    own, or for a straight one the plane through it that is nearest the
+    one with `normal`. None when there is none."""
+    straight = _straight_run(shape)
+    if straight is not None:
+        d = straight[2]
+        dot = sum(a * b for a, b in zip(normal, d))
+        n = _unit_or_none(tuple(a - dot * b for a, b in zip(normal, d)))
+        return (straight[0], n) if n is not None else None
+    found = occ.BRepLib_FindSurface(occ.to_wire(to_wire(shape)), -1.0,
+                                    True, False)
+    if not found.Found():
+        return None
+    pln = found.Surface().Pln()
+    return pnt_tuple(pln.Location()), pnt_tuple(pln.Axis().Direction())
 
 
 def _offset_wire(wire, distance: float, join, closed: bool):
