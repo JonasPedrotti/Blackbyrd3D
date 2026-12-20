@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Twisted flat surfaces are drawn true.** A large surface bent a few
+  centimetres out of flat is shown within the tolerance, so what meets it
+  no longer seems to pass through or stop short.
 - **Trim with faces, crossing windows and intersection curves.** Held faces
   cut, a right to left window trims every part it crosses, curves lying on
   an object cut it there, and a polysurface comes apart only where it was

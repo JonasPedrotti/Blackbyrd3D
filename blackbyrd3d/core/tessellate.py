@@ -292,7 +292,7 @@ class DisplayMesh:
 # Raise whenever a shape is meshed differently, here or in a text, hatch,
 # dimension or level of its own, so meshes a file carries from before are
 # made afresh rather than shown as they were. A new release alone keeps them.
-MESH_CACHE_VERSION = 3
+MESH_CACHE_VERSION = 4
 
 _STORED = ("local", "normals", "triangles", "local_edges", "local_isos",
            "edge_of_segment", "face_of_triangle", "local_points")
@@ -1181,6 +1181,31 @@ def _triangle_faces_mesh(shape) -> DisplayMesh | None:
     return mesh
 
 
+#: A face meshed in no more triangles than this bends too little to be
+#: dear to mesh finely, however far its few triangles stray.
+NEAR_FLAT_TRIANGLES = 8
+
+
+def _refine_near_flat(shape, deflection: float, angle: float):
+    """Faces that are nearly flat meshed again close to the tolerance.
+
+    The deflection grows with the whole shape, so a large twisted patch
+    comes out as two triangles that stray centimetres from it, and what
+    meets it seems to pass through or stop short. Such a face takes few
+    triangles even meshed finely; a curved one is left as it was.
+    """
+    from .tolerance import tol
+    fine = max(tol(), deflection / 50)
+    if fine >= deflection:
+        return
+    loc = TopLoc_Location()
+    for face in geometry.faces_of(shape):
+        tri = occ.triangulation(face, loc)
+        if (tri is not None and tri.NbTriangles() <= NEAR_FLAT_TRIANGLES
+                and tri.Deflection() > fine):
+            BRepMesh_IncrementalMesh(face, fine, False, angle, True)
+
+
 def tessellate(shape, deflection: float | None = None,
                angle: float = FACE_ANGLE) -> DisplayMesh:
     from .mesh import MeshShape, mesh_to_display
@@ -1217,6 +1242,7 @@ def tessellate(shape, deflection: float | None = None,
             return quick
     if geometry.shape_kind(shape) != "curve":
         BRepMesh_IncrementalMesh(shape, deflection, False, angle, True)
+        _refine_near_flat(shape, deflection, angle)
 
     all_verts, all_norms, all_tris, all_curv, isos = [], [], [], [], []
     tri_face_ids = []
