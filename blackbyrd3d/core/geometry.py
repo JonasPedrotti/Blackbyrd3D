@@ -4896,7 +4896,59 @@ def intersect_shapes(a, b) -> list:
     edges = edges_of(sec.Shape())
     if not edges:
         raise GeometryError("The objects do not intersect")
-    return _curve_pieces(edges, [])
+    return _curve_pieces([_lean_edge(e) for e in edges], [])
+
+
+#: A walked intersection with no more control points than this is kept.
+_LEAN_POLES = 8
+
+
+def _lean_edge(edge):
+    """A walked intersection, a polyline of every step OCCT took, redrawn
+    as a line or a smooth curve of few control points within the
+    tolerance; anything exact, or that no lean curve fits, as it was."""
+    from OCP.GeomAbs import GeomAbs_CurveType, GeomAbs_Shape
+    ad = occ.edge_adaptor(edge)
+    if ad.GetType() != GeomAbs_CurveType.GeomAbs_BSplineCurve:
+        return edge
+    poles = ad.BSpline().NbPoles()
+    if poles <= _LEAN_POLES:
+        return edge
+    t0, t1 = ad.FirstParameter(), ad.LastParameter()
+    n = max(4 * poles, 64)
+    params = [t0 + (t1 - t0) * i / (n - 1) for i in range(n)]
+    pts = [ad.Value(t) for t in params]
+    limit = tol()
+    try:
+        first, last = pts[0], pts[-1]
+        if first.Distance(last) > limit and all(
+                _off_segment(p, first, last) <= limit for p in pts):
+            return BRepBuilderAPI_MakeEdge(first, last).Edge()
+        arr = TColgp_Array1OfPnt(1, n)
+        for i, p in enumerate(pts, start=1):
+            arr.SetValue(i, p)
+        fit = GeomAPI_PointsToBSpline(arr, 3, 8, GeomAbs_Shape.GeomAbs_C2,
+                                      limit / 2)
+        if not fit.IsDone() or fit.Curve().NbPoles() >= poles:
+            return edge
+        lean = BRepBuilderAPI_MakeEdge(fit.Curve()).Edge()
+        between = [ad.Value((a + b) / 2) for a, b in zip(params, params[1:])]
+        from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+        for p in between[::max(1, len(between) // 32)]:
+            v = BRepBuilderAPI_MakeVertex(p).Vertex()
+            if BRepExtrema_DistShapeShape(v, lean).Value() > limit:
+                return edge
+        return lean
+    except Exception:                                       # noqa: BLE001
+        return edge
+
+
+def _off_segment(p, a, b) -> float:
+    """How far `p` lies from the segment a-b."""
+    ab = gp_Vec(a, b)
+    ap = gp_Vec(a, p)
+    t = max(0.0, min(1.0, ap.Dot(ab) / ab.SquareMagnitude()))
+    return p.Distance(a.Translated(ab.Multiplied(t)))
 
 
 def _plane_extent(shape, point: Point) -> float:
