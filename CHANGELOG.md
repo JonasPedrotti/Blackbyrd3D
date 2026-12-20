@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Crashes are easy to report.** After a crash, the next start shows
+  what went wrong, with a button to copy it and open a GitHub issue.
 - **The gumball sets a clipping plane's slab.** Its scale box along the
   plane's normal scales the slab thickness, or drags out a new slab.
 - **Black cuts get a white hatch background.** A cut whose hatch lines
