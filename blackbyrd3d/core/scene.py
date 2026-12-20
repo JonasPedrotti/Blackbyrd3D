@@ -993,6 +993,9 @@ class Scene:
         pattern, its angle and spacing on the paper, and its colour, then
         the width and colour of the line round it. A style of its own is
         all of a piece, cut line and all, the way Rhino's is."""
+        return _readable(self._section_fill_of(obj))
+
+    def _section_fill_of(self, obj: SceneObject):
         layer = self.layers.get(obj.layer_id)
         own = obj.section_fill
         if own:
@@ -1199,3 +1202,17 @@ class Scene:
         self.trajectories = snap.get("trajectories", [])
         self.session = snap.get("session")
         self.notify()
+
+
+_BLACK_BELOW = 0.1
+
+
+def _readable(fill):
+    """A black background under black lines is a black cut: white instead,
+    which is what a black layer's background of its own colour means."""
+    def black(rgb):
+        return rgb is None or max(float(c) for c in rgb[:3]) < _BLACK_BELOW
+    if fill.background is None or not black(fill.background) \
+            or not black(fill.color):
+        return fill
+    return replace(fill, background=(1.0, 1.0, 1.0))

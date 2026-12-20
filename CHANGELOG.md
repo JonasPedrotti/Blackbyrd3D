@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Black cuts get a white hatch background.** A cut whose hatch lines
+  and background would both be black, as on a black layer, lies on white.
 - **Snap guides stay true far from home.** With Project on, the line down
   from a snap no longer leans sideways at survey coordinates, nor do the
   tracking guides.

@@ -47,6 +47,7 @@ CUT_SHADE = 0.55              # a cap is a darker shade of its object...
 POCHE_SHADE = 0.30            # ...and darker still poched in ink
 INK_ON_SCREEN = (0.07, 0.07, 0.08)   # ink, as hatch lines on screen
 LINE_ALPHA = 0.9
+BLACK_BELOW = 0.1             # a colour this dark is black: its hatch on white
 # A hatch spaced 2.5 mm on paper falls about 7.5 px apart on screen, so a
 # layer's tighter or looser hatch keeps its character in the model too.
 CAP_PX_PER_MM = 3.0
@@ -136,7 +137,9 @@ def cap_style(fill, display_rgb) -> CapStyle:
 
     A background of its own (#91) takes the place of the shade under the
     lines, so a cut can read in the colour its drawing
-    gives it rather than in whatever colour the object happens to be."""
+    gives it rather than in whatever colour the object happens to be.
+    A black object has no shade to darken, so its dark hatch goes on
+    white."""
     definition = getattr(fill, "definition", None)
     pattern = _PATTERN_CODES.get(fill.pattern, LINES)
     if definition is not None and fill.pattern.lower() not in _PATTERN_CODES:
@@ -154,6 +157,8 @@ def cap_style(fill, display_rgb) -> CapStyle:
     background = getattr(fill, "background", None)
     if background:
         shade = tuple(float(c) for c in background[:3])
+    elif max(*display_rgb[:3], *ink) < BLACK_BELOW:
+        shade = (1.0, 1.0, 1.0)
     families = (pattern_families(definition, fill.angle)
                 if pattern == FAMILIES else ())
     return CapStyle(pattern, shade, (*ink, LINE_ALPHA),

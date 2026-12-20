@@ -79,6 +79,39 @@ def test_the_cap_lies_on_the_background_rather_than_the_object():
     assert white.line == shade.line, "the lines are drawn as they were"
 
 
+def test_a_black_object_s_hatch_lies_on_white():
+    """A black layer's cut darkened stays black, and the ink lines on it
+    with it; its hatch goes on white instead, unless it has a background."""
+    black = caps.cap_style(SectionFill("lines"), (0.0, 0.0, 0.0))
+    given = caps.cap_style(SectionFill("lines", background=(0.0, 1.0, 0.0)),
+                           (0.0, 0.0, 0.0))
+    solid = caps.cap_style(SectionFill("solid"), (0.0, 0.0, 0.0))
+
+    assert black.fill == pytest.approx((1.0, 1.0, 1.0))
+    assert given.fill == pytest.approx((0.0, 1.0, 0.0))
+    assert solid.fill != pytest.approx((1.0, 1.0, 1.0))
+
+
+def test_a_black_layer_s_own_colour_as_background_reads_white():
+    """Background "layer" on a black layer, the hatch in ink: white, on
+    screen and on paper alike."""
+    scene, walls, box = _scene()
+    scene.layers.set_color(walls.id, (0.0, 0.0, 0.0))
+    scene.layers.set_hatch_background(walls.id, "layer")
+
+    assert scene.section_fill_of(scene.get(box.id)).background == \
+        pytest.approx((1.0, 1.0, 1.0))
+
+
+def test_a_black_background_under_light_lines_stays_black():
+    scene, walls, box = _scene()
+    scene.layers.set_color(walls.id, (0.0, 0.0, 0.0))
+    box = scene.update(box.id, section_fill=section_fill_dict(
+        "lines", color="#ffffff", background="#000000"))
+
+    assert scene.section_fill_of(box).background == pytest.approx((0, 0, 0))
+
+
 def test_a_solid_or_empty_cut_is_not_changed_by_a_background():
     """Solid floods the cut in its own colour, and None leaves the model's
     solid looking solid; neither has a hatch to lie on anything."""
