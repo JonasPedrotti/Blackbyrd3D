@@ -497,7 +497,7 @@ def _welded_closed_volume(mesh: MeshShape, tolerance: float = 1e-6):
                            np.cross(p[:, 1], p[:, 2])).sum() / 6.0)
 
 
-def _with_exact_round_faces(shell, volume: float):
+def _with_exact_round_faces(shell, volume: float, progress=None):
     """The closed shell as a solid with its faceted cylinders, cones,
     spheres and tori made exact, or None when there are none or the result
     strays from the mesh."""
@@ -505,8 +505,9 @@ def _with_exact_round_faces(shell, volume: float):
     from .round_faces import rebuild_round_faces
     from .occ import BRepBuilderAPI_MakeSolid, BRepLib
     from .tolerance import tol
+    from ..fileio.progress import Cancelled
     try:
-        rebuilt = rebuild_round_faces(shell, tol())
+        rebuilt = rebuild_round_faces(shell, tol(), progress)
         if rebuilt is None:
             return None
         made = BRepBuilderAPI_MakeSolid(rebuilt)
@@ -520,6 +521,8 @@ def _with_exact_round_faces(shell, volume: float):
         if abs(geometry.volume(solid) - volume) > 0.03 * volume:
             return None
         return solid
+    except Cancelled:
+        raise
     except Exception:                                     # noqa: BLE001
         return None
 
@@ -536,14 +539,14 @@ def solid_from_mesh(mesh: MeshShape, progress=None, merge: bool = True):
     from . import coplanar, geometry, occ
     from .occ import BRepBuilderAPI_MakeSolid
     progress = progress or Progress()
-    shape, display = brep_from_mesh(mesh, progress.part(0.0, 0.6),
+    shape, display = brep_from_mesh(mesh, progress.part(0.0, 0.1),
                                     display=True)
     area = geometry.known_area(shape)
     if merge:
         # Only truly coplanar triangles: by angle, or at the drawing's
         # tolerance, a tiny facet where a fillet runs tangent into a corner
         # joins the strip beside it, and the two then fit neither round face.
-        merged = coplanar.merge_flat(shape, progress.part(0.6, 0.95),
+        merged = coplanar.merge_flat(shape, progress.part(0.1, 0.2),
                                      tolerance=MERGE_TOLERANCE, angle=0.0)
         if merged is not None and merged.faces_after < merged.faces_before:
             display = coplanar.merged_display(display, merged)
@@ -551,7 +554,8 @@ def solid_from_mesh(mesh: MeshShape, progress=None, merge: bool = True):
     volume = _welded_closed_volume(mesh)
     closed = volume is not None and abs(volume) > 1e-12 \
         and shape.ShapeType() == occ.SHELL
-    exact = _with_exact_round_faces(shape, abs(volume)) \
+    exact = _with_exact_round_faces(shape, abs(volume),
+                                    progress.part(0.2, 0.98)) \
         if merge and closed else None
     if exact is not None:
         # the exact faces have their own area, measured when asked

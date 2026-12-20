@@ -101,3 +101,77 @@ def test_a_rounded_plate_with_its_top_edge_filleted():
     shape = _rebuilt(g.fillet_edges(plate, 2.0,
                                     edges=_flat_edges_at(plate, 8)))
     assert _kinds(shape) == {"Plane": 6, "Cylinder": 8, "Torus": 4}
+
+
+def _from_stl(exact):
+    """As _rebuilt, from corners rounded to the floats an STL stores."""
+    mesh = _cad_mesh(exact)
+    stl = MeshShape(np.asarray(mesh.vertices, np.float32).astype(float),
+                    mesh.triangles)
+    shape, _display = solid_from_mesh(stl)
+    assert g.is_valid(shape)
+    assert g.volume(shape) == pytest.approx(g.volume(exact), rel=1e-6)
+    return shape
+
+
+def test_corners_rounded_twice_the_edge_fillet():
+    """A corner of radius 2 under an edge fillet of 1 is a torus whose
+    tube reaches its axis; only its outer side is used, and that is kept."""
+    plate = union(box((0, 2, 0), 19, 16, 5), box((2, 0, 0), 15, 20, 5))
+    for x in (2, 17):
+        for y in (2, 18):
+            plate = union(plate, cylinder((x, y, 0), 2, 5))
+    plate = g.unify_same_domain(plate)
+    shape = _from_stl(g.fillet_edges(plate, 1.0,
+                                     edges=_flat_edges_at(plate, 5)))
+    assert _kinds(shape) == {"Plane": 6, "Cylinder": 8, "Torus": 4}
+
+
+def test_a_fillet_running_tangent_into_a_wall():
+    """The fillet ends on a block's face where it is tangent to the side
+    below it, and that face comes to a point with no angle at all."""
+    rounding = g.boolean_difference(box((18, 6.5, 4), 2, 56, 2),
+                                    cylinder((18, 6.5, 4), 1, 56, (0, 1, 0)))
+    plate = g.boolean_difference(box((0, 0, 0), 19, 62, 5), rounding)
+    part = union(plate, box((0, 0, 0), 19, 6.5, 13))
+    assert _kinds(_from_stl(part))["Cylinder"] == 1
+
+
+def _ends(edge):
+    curve = BRepAdaptor_Curve(edge)
+    return [curve.Value(curve.FirstParameter()),
+            curve.Value(curve.LastParameter())]
+
+
+def test_a_fillet_cut_off_by_a_slanted_face():
+    """The fillet ends on a plane at a slant to its axis: the edge there
+    is the ellipse where the two meet, shared by both faces."""
+    from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    block = box((0, 0, 0), 30, 20, 10)
+    back = [e for e in _flat_edges_at(block, 10)
+            if all(abs(p.Y() - 20) < 1e-6 for p in _ends(e))]
+    block = g.fillet_edges(block, 3.0, edges=back)
+    turn = gp_Trsf()
+    turn.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 1, 0)), 0.5)
+    tilt = gp_Trsf()
+    tilt.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 0.3)
+    shift = gp_Trsf()
+    shift.SetTranslation(gp_Vec(6, 0, 0))
+    cutter = BRepBuilderAPI_Transform(box((-20, -5, -5), 20, 40, 40),
+                                      shift.Multiplied(tilt).Multiplied(turn),
+                                      True).Shape()
+    shape = _from_stl(g.boolean_difference(block, cutter))
+    assert _kinds(shape) == {"Plane": 7, "Cylinder": 1}
+
+
+def test_an_opening_with_its_fillets_meeting_in_mitres():
+    """Four fillets round the inside of an opening meet at its corners
+    along a mitre, each cut off by the next."""
+    plate = g.boolean_difference(box((0, 0, 0), 30, 40, 5),
+                                 box((8, 8, -1), 14, 24, 7))
+    inner = [e for e in _flat_edges_at(plate, 5)
+             if all(7.9 < c < 32.1 for p in _ends(e)[:1]
+                    for c in (p.X(), p.Y()))]
+    shape = _from_stl(g.fillet_edges(plate, 1.0, edges=inner))
+    assert _kinds(shape) == {"Plane": 10, "Cylinder": 4}
