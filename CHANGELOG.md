@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **SetPt keeps the selection.** Picked objects stay picked, held faces,
+  edges and points stay held where they went.
 - **Show selected picks whole groups.** A click brings back the whole
   hidden group, Ctrl+Shift+click one object of it.
 - **MeshToBrep finds more round faces.** Fillets cut by slanted faces,
