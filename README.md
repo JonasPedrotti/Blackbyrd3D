@@ -27,7 +27,7 @@ https://github.com/user-attachments/assets/a65425a0-7c4d-4b4c-b75c-a25835626488
 ## What it does
 
 <table>
-  <tr><td><b>Model</b></td><td>Exact NURBS curves, surfaces and solids, not meshes</td></tr>
+  <tr><td><b>Model</b></td><td>Exact NURBS curves, surfaces and solids</td></tr>
   <tr><td><b>Draw</b></td><td><a href="docs/howto/drawings.md">Sheets</a> from A4 to A0 with live details, dimensions and hatching, printed to vector PDF</td></tr>
   <tr><td><b>Work as in Rhino</b></td><td>More than 200 <a href="docs/reference/commands.md">commands</a> with the names, aliases, snaps and gumball you know</td></tr>
   <tr><td><b>Exchange</b></td><td><code>.3dm</code>, STEP, DXF, SVG, OBJ, FBX and STL in and out, <a href="docs/reference/file-formats.md">and more</a></td></tr>

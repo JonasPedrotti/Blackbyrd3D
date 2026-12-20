@@ -82,7 +82,7 @@ def test_it_still_asks_for_what_the_shaders_need(restore_default_format):
 def test_the_launcher_does_not_keep_its_own_copy_of_the_format():
     """There were two hand-rolled copies of this format, and a fix to
     one would not have reached the other. There is one now."""
-    src = inspect.getsource(launcher.main)
+    src = inspect.getsource(launcher._start)
     assert "set_default_gl_format()" in src
     assert "setProfile" not in src, "the launcher is rolling its own again"
 
@@ -211,7 +211,7 @@ def test_the_launcher_picks_the_binding_at_the_one_moment_it_can():
     """After the QApplication, because the probe needs a context to make
     current; before the app is imported, because that import is what
     pulls PyOpenGL in and freezes its choice."""
-    src = inspect.getsource(launcher.main)
+    src = inspect.getsource(launcher._start)
     assert "match_pyopengl_to_qt()" in src, \
         "nothing tells PyOpenGL which binding Qt picked"
     assert (src.index("QApplication(_qt_argv())")

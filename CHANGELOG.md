@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.0
 
 - **Crashes are easy to report.** After a crash, the next start shows
   what went wrong, with a button to copy it and open a GitHub issue.
