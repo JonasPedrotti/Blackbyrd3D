@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Intersect makes lean curves.** Where free-form surfaces meet, the
+  curve has a few control points or is a line, not hundreds of points.
+  Selected objects are intersected at once, every pair, and the curves
+  come back selected.
 - **Trim leaves no slivers.** A cutter grazing an object no longer leaves
   hair thin pieces behind, and an object it only grazes is left alone.
 - **Twisted flat surfaces are drawn true.** A large surface bent a few

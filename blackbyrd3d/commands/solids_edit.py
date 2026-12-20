@@ -468,15 +468,26 @@ def cmd_cap(ctx):
 
 @command("intersect", aliases=("int",))
 def cmd_intersect(ctx):
-    """Curves where two surfaces or solids meet."""
-    a = yield SelectReq("Select first object", kinds=("surface", "solid"),
-                        max_count=1)
-    b = yield SelectReq("Select second object", kinds=("surface", "solid"),
-                        max_count=1, allow_preselected=False)
-    curves = g.intersect_shapes(a[0].shape, b[0].shape)
-    for c in curves:
-        ctx.scene.add(c)
-    ctx.echo(f"Created {len(curves)} intersection curve(s).")
+    """Curves where surfaces or solids meet, every pair of them at once.
+
+    Objects already selected are intersected right away; the curves come
+    back selected.
+    """
+    objs = yield SelectReq("Select objects to intersect",
+                           kinds=("surface", "solid"), min_count=2)
+    made = []
+    for i, a in enumerate(objs):
+        for b in objs[i + 1:]:
+            try:
+                curves = g.intersect_shapes(a.shape, b.shape)
+            except g.GeometryError:
+                continue
+            made += [ctx.scene.add(c) for c in curves]
+    if not made:
+        ctx.echo("The objects do not intersect.")
+        return
+    ctx.select_result(made)
+    ctx.echo(f"Created {len(made)} intersection curve(s).")
 
 
 @command("contour")
