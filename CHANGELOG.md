@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Snap guides stay true far from home.** With Project on, the line down
+  from a snap no longer leans sideways at survey coordinates, nor do the
+  tracking guides.
 - **Intersect makes lean curves.** Where free-form surfaces meet, the
   curve has a few control points or is a line, not hundreds of points.
   Selected objects are intersected at once, every pair, and the curves
