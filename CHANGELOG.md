@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Show selected picks whole groups.** A click brings back the whole
+  hidden group, Ctrl+Shift+click one object of it.
 - **MeshToBrep finds more round faces.** Fillets cut by slanted faces,
   mitred inner fillets, blends between rounds and corner balls become exact
   cylinders, tori and spheres, and a large mesh no longer freezes the window.

@@ -391,6 +391,9 @@ class SelectReq(Req):
     # Sub-objects held lit while this prompt is up, as (id, kind, index):
     # a face picked before stays gold while the next one is chosen.
     marked: tuple = ()
+    # A click takes the whole group, as outside a command, and Ctrl+Shift
+    # one object of it.
+    whole_groups: bool = False
 
 
 def _is_length(text: str, units: str) -> bool:
@@ -1690,9 +1693,17 @@ class CommandProcessor:
             req.accept_part is None or bool(req.accept_part(
                 obj, kind, index, at)))
 
-    def click_object(self, obj_id: str, at=None):
+    def _with_group(self, ids: list[str], req: SelectReq) -> list[str]:
+        if not req.whole_groups:
+            return list(ids)
+        scene = self.ctx.scene
+        return [i for i in scene.expand_group_ids(ids)
+                if i in ids or self._matching(scene.objects[i], req)]
+
+    def click_object(self, obj_id: str, at=None, member: bool = False):
         """Pick an object for the current selection prompt. `at` is where
-        on it the click landed, when the pick came from a viewport."""
+        on it the click landed, when the pick came from a viewport.
+        `member` takes the one object where the prompt takes whole groups."""
         req = self.request
         if not isinstance(req, SelectReq):
             return
@@ -1702,10 +1713,13 @@ class CommandProcessor:
             return
         if at is not None:
             self.ctx.pick_points[obj_id] = tuple(float(v) for v in at)
+        ids = [obj_id] if member else self._with_group([obj_id], req)
         if obj_id in self._select_buffer:
-            self._select_buffer.remove(obj_id)
+            self._select_buffer = [i for i in self._select_buffer
+                                   if i not in ids]
         else:
-            self._select_buffer.append(obj_id)
+            self._select_buffer += [i for i in ids
+                                    if i not in self._select_buffer]
         self._show_picks()
         if req.max_count and len(self._select_buffer) >= req.max_count:
             self.finish_selection()
@@ -1838,7 +1852,7 @@ class CommandProcessor:
         if not isinstance(req, SelectReq):
             return
         eligible = False
-        for obj_id in obj_ids:
+        for obj_id in self._with_group(obj_ids, req):
             obj = self.ctx.scene.get(obj_id)
             if obj is None or not self._matching(obj, req):
                 continue
