@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The gumball sets a clipping plane's slab.** Its scale box along the
+  plane's normal scales the slab thickness, or drags out a new slab.
 - **Black cuts get a white hatch background.** A cut whose hatch lines
   and background would both be black, as on a black layer, lies on white.
 - **Snap guides stay true far from home.** With Project on, the line down

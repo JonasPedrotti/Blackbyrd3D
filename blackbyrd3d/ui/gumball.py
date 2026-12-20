@@ -21,7 +21,7 @@ import numpy as np
 from OpenGL import GL
 from PySide6.QtCore import Qt
 
-from ..core import blocks, geometry as g
+from ..core import blocks, clipping, geometry as g
 from ..core.scene import boxes_of, drawn_box
 from ..utils.math3d import ray_line_parameter, ray_plane_any
 
@@ -1077,7 +1077,7 @@ class Gumball:
                     # it when the curve is open.
                     sources.append({"src": obj.shape, "cap": True,
                                     "into": None, "layer": obj.layer_id})
-                elif obj.kind == "surface":
+                elif obj.kind == "surface" and obj.clip_plane is None:
                     sources.append({"src": obj.shape, "cap": False,
                                     "into": obj.id, "layer": obj.layer_id})
         self._sweep_key, self._sweep_cache = key, sources
@@ -1934,6 +1934,7 @@ class Gumball:
             # thing you were trying to grow.
             return False
         grow = False                          # a face growing new walls
+        slab = None                           # clipping planes: thickness
         em = None                             # a held edge being moved
         tf_draft = None
         if tf is not None:                    # held parts, transformed
@@ -2039,6 +2040,8 @@ class Gumball:
                     self._set_pivot(pivot)
                 objs = new_objs
             originals = {o.id: o.shape for o in objs}
+            if handle[0] == "scale" and not copy_mode:
+                slab = self._slab_planes(objs, axes[handle[1]])
         riders = ({o.id: o.shape for o in self._riders(originals)}
                   if tf is not None or cv is not None or seg is not None
                   else {})
@@ -2071,7 +2074,7 @@ class Gumball:
             "face_normal": (np.asarray(pp[3][2], float) if pp is not None
                             else None),
             "turned": 0.0, "reshaped": False, "tilt_axis": None,
-            "extrude": ex, "made": {}, "copies": copies,
+            "extrude": ex, "made": {}, "copies": copies, "slab": slab,
             "tf": ({k: tuple(list(x) for x in v) for k, v in tf[0].items()}
                    if tf is not None else None),
             "tf_copy": tf is not None and _alt_held(modifiers),
@@ -2400,6 +2403,8 @@ class Gumball:
             d["reshaped"] = True
             label = f"scale face {value:.3f}" + (" (uniform)" if uniform
                                                  else "")
+        elif kind == "scale" and d.get("slab"):
+            label = self._scale_slab(float(value))
         elif kind == "scale":
             if abs(value) < 1e-4:
                 return d["last_label"]
@@ -2468,7 +2473,9 @@ class Gumball:
     def _preview_typed(self):
         val = self._parse_typed()
         if val is None:                       # revert to originals
-            if self.drag.get("whole"):
+            if self.drag.get("slab"):
+                self._scale_slab(1.0)
+            elif self.drag.get("whole"):
                 self._commit_preview(self.drag, apply=False)
             else:
                 self._apply(lambda s: s)
@@ -2760,6 +2767,48 @@ class Gumball:
                 * (value - 1.0),
                 lambda s: g.scale_along_axis(
                     s, tuple(anchor), tuple(axis), value))
+
+    @staticmethod
+    def _slab_planes(objs, axis):
+        """{id: clip_plane} when everything held is a clipping plane lying
+        square to `axis`: scaling it that way sets its slab, since a flat
+        plane has nothing to scale there. None otherwise."""
+        axis = np.asarray(axis, float)
+        axis = axis / (np.linalg.norm(axis) or 1.0)
+        out = {}
+        for obj in objs:
+            if not obj.clip_plane:
+                return None
+            try:
+                n = np.asarray(g.face_normal(
+                    next(iter(g.faces_of(obj.shape)))), float)
+            except (g.GeometryError, StopIteration):
+                return None
+            n = n / (np.linalg.norm(n) or 1.0)
+            if abs(float(np.dot(n, axis))) < 1.0 - 1e-6:
+                return None
+            out[obj.id] = obj.clip_plane
+        return out or None
+
+    def _scale_slab(self, value):
+        """Each held plane's slab scaled by `value`. A plane without one
+        has nothing to scale, so its slab follows the handle instead,
+        both faces as far out as the box is dragged."""
+        d = self.drag
+        scene = self.vp.scene
+        thick = 0.0
+        for oid, setting in d["slab"].items():
+            old = clipping.thickness(setting)
+            thick = (old * abs(value) if old
+                     else 2.0 * abs(float(d["ref"])) * max(value - 1.0, 0.0))
+            if scene.get(oid) is not None:
+                scene.update(oid, clip_plane={**setting, "thickness": thick})
+        d["reshaped"] = any(
+            clipping.thickness(scene.get(oid).clip_plane)
+            != clipping.thickness(setting)
+            for oid, setting in d["slab"].items()
+            if scene.get(oid) is not None)
+        return "slab " + scene.format_length(thick)
 
     def _scale_in_plane_by(self, anchor, normal, value):
         """Scale equally in the plane through `anchor`, preserving normal."""
@@ -3344,6 +3393,9 @@ class Gumball:
         for obj_id, original in d["originals"].items():
             if vp.scene.get(obj_id) is not None:
                 vp.scene.replace_shape(obj_id, original)
+        for obj_id, setting in (d.get("slab") or {}).items():
+            if vp.scene.get(obj_id) is not None:
+                vp.scene.update(obj_id, clip_plane=setting)
         if d.get("copies"):
             self._drop_copies(d)
         self.vp.window_discard_checkpoint()
