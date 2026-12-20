@@ -8,6 +8,7 @@ What isn't clearly a cylinder, or doesn't end on planes square to its
 axis, stays faceted, and the part is still a valid solid either way.
 """
 
+import math
 from collections import Counter
 
 import numpy as np
@@ -78,6 +79,38 @@ def test_a_slot_has_two_half_cylinders():
     assert _kinds(shape) == {"Plane": 8, "Cylinder": 2}
 
 
+def test_arcs_running_tangent_into_each_other():
+    """Two round ends joined by concave arcs, as an STL stores it in floats:
+    each arc ends a hair off its neighbour's circle, so the two share one
+    corner. With no flat side, the arc the chain starts in stays whole."""
+    from tests.test_meshtobrep_makes_tori_and_fillets import _cad_mesh
+    big, small, half = 4.2, 2.4, 5.0
+    h = math.sqrt((big + small) ** 2 - half ** 2)
+    tx, ty = half * big / (big + small), h * big / (big + small)
+
+    def touch(sx, sy):
+        return (15 + sx * (half - tx), 15 + sy * ty, -1)
+
+    arcs = [g.make_arc_3pt(touch(-1, 1), (15 - half - big, 15, -1),
+                           touch(-1, -1)),
+            g.make_arc_3pt(touch(-1, -1), (15, 15 - h + small, -1),
+                           touch(1, -1)),
+            g.make_arc_3pt(touch(1, -1), (15 + half + big, 15, -1),
+                           touch(1, 1)),
+            g.make_arc_3pt(touch(1, 1), (15, 15 + h - small, -1),
+                           touch(-1, 1))]
+    hole = g.extrude(g.join_curves(arcs), (0, 0, 1), 8, cap=True)
+    plate = minus(box((0, 0, 0), 30, 30, 6), hole)
+    mesh = _cad_mesh(plate)
+    stl = MeshShape(np.asarray(mesh.vertices, np.float32).astype(float),
+                    mesh.triangles)
+    shape, _ = solid_from_mesh(stl)
+    assert g.is_valid(shape)
+    assert _kinds(shape) == {"Plane": 6, "Cylinder": 4}
+    assert _radii(shape) == pytest.approx([2.4, 2.4, 4.2, 4.2], abs=1e-5)
+    assert g.volume(shape) == pytest.approx(g.volume(plate), rel=1e-6)
+
+
 def test_a_cylinder_at_an_angle():
     shape = _converted(cylinder((0, 0, 0), 5, 20, (1, 1, 1)))
     assert _kinds(shape) == {"Plane": 2, "Cylinder": 1}
@@ -123,3 +156,34 @@ def test_merge_faces_no_leaves_the_facets():
     plate = minus(box((0, 0, 0), 40, 20, 6), cylinder((20, 10, -1), 4, 8))
     shape, _ = solid_from_mesh(mesh_from_brep(plate), merge=False)
     assert "Cylinder" not in _kinds(shape)
+
+
+def _uneven_cylinder(radius, height, top, bottom):
+    """A cylinder whose two rings hold a different number of corners, so
+    its side is a fan of leaning triangles rather than upright strips."""
+    at = np.arange(top) * 2 * np.pi / top
+    ab = (np.arange(bottom) + 0.3) * 2 * np.pi / bottom
+    v = [(radius * np.cos(a), radius * np.sin(a), height) for a in at] + \
+        [(radius * np.cos(a), radius * np.sin(a), 0.0) for a in ab] + \
+        [(0, 0, height), (0, 0, 0)]
+    t, i, j = [], 0, 0
+    while i < top or j < bottom:
+        ahead_top = at[(i + 1) % top] + (2 * np.pi if i + 1 >= top else 0)
+        ahead_bottom = ab[(j + 1) % bottom] + \
+            (2 * np.pi if j + 1 >= bottom else 0)
+        if j >= bottom or (i < top and ahead_top < ahead_bottom):
+            t.append((i % top, top + j % bottom, (i + 1) % top))
+            i += 1
+        else:
+            t.append((i % top, top + j % bottom, top + (j + 1) % bottom))
+            j += 1
+    t += [(top + bottom, k, (k + 1) % top) for k in range(top)]
+    t += [(top + bottom + 1, top + (k + 1) % bottom, top + k)
+          for k in range(bottom)]
+    return MeshShape(np.array(v), np.array(t))
+
+
+def test_a_side_of_leaning_triangles_is_still_a_cylinder():
+    shape, _ = solid_from_mesh(_uneven_cylinder(3.0, 0.6, 24, 16))
+    assert _kinds(shape) == {"Plane": 2, "Cylinder": 1}
+    assert g.volume(shape) == pytest.approx(np.pi * 9 * 0.6, rel=1e-9)

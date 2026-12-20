@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **MeshToBrep finds more round faces.** Fillets cut by slanted faces,
+  mitred inner fillets, blends between rounds and corner balls become exact
+  cylinders, tori and spheres, and a large mesh no longer freezes the window.
 - **Move and Rotate show the objects live again.** They follow the cursor
   before the click, and grey lines mark where they were picked up.
 - **Offset works on lines and curves above the CPlane.** A single line
