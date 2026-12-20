@@ -5721,6 +5721,24 @@ def split_shape(target, cutters: list, direction=(0.0, 0.0, 1.0),
     return pieces
 
 
+def is_sliver(shape, width: float | None = None) -> bool:
+    """Whether a surface or solid is thinner on average than `width`, ten
+    tolerances unless given: what a cutter grazing it leaves behind."""
+    if width is None:
+        width = tol() * 10
+    kind = shape_kind(shape)
+    try:
+        if kind == "surface":
+            rim = curve_length(shape)
+            return rim > 0 and 2 * surface_area(shape) / rim < width
+        if kind == "solid":
+            skin = surface_area(shape)
+            return skin > 0 and 3 * volume(shape) / skin < width
+    except Exception:                                       # noqa: BLE001
+        pass
+    return False
+
+
 def _lies_on(curve, target) -> bool:
     """Whether the curve runs along the target's skin, as an intersection
     curve does: it cuts there as it is, with nothing to sweep."""
