@@ -1,5 +1,7 @@
 """Transform commands: move, copy, rotate, scale, mirror, array."""
 
+import math
+
 import numpy as np
 
 from ..core import geometry as g
@@ -1669,8 +1671,11 @@ def cmd_setpt(ctx):
         return
     tags = "".join(a for a, on in zip("XYZ", axes) if on)
     if held:
+        entries = _held_entries(held)
+        wanted = _setpt_targets(ctx, entries, target, axes)
         _do(ctx, held, [], lambda shape: g.set_points(shape, target, axes),
             f"Set {tags} on", action=("setpt", target, axes))
+        ctx.result_subobjects = _rehold(ctx, entries, wanted)
         return
     n = 0
     for o in objs:
@@ -1679,7 +1684,62 @@ def cmd_setpt(ctx):
             n += 1
         except g.GeometryError as exc:
             ctx.echo(f"{o.name}: {exc}")
+    ctx.select_result(objs)
     ctx.echo(f"Set {tags} on {n} object(s).")
+
+
+def _part_at(shape, kind, index):
+    if kind == "vertex":
+        points = g.vertex_points(shape)
+        return points[index] if index < len(points) else None
+    parts = g.faces_of(shape) if kind == "face" else g.edges_of(shape)
+    if index >= len(parts):
+        return None
+    return g.centroid(parts[index])
+
+
+def _setpt_targets(ctx, entries, target, axes):
+    """Where each held face, edge or corner should sit after SetPt, with
+    how far off a match may be, so it can be held again afterwards."""
+    wanted = {}
+    for obj_id, kind, index in entries:
+        obj = ctx.scene.get(obj_id)
+        if obj is None or kind not in ("face", "edge", "vertex"):
+            continue
+        try:
+            at = _part_at(obj.shape, kind, index)
+            lo, hi = g.bbox(obj.shape)
+        except Exception:
+            continue
+        if at is None:
+            continue
+        moved = tuple(t if on else c for c, t, on in zip(at, target, axes))
+        wanted[(obj_id, kind, index)] = (moved, 1e-3 + 1e-3 * math.dist(lo, hi))
+    return wanted
+
+
+def _rehold(ctx, entries, wanted):
+    """The parts SetPt rebuilt, found again by where they went. A rebuilt
+    solid renumbers its parts, so the old indices cannot be trusted."""
+    out = list(ctx.result_subobjects)
+    untouched = {e[0] for e in out}
+    for entry in entries:
+        obj_id, kind, _index = entry
+        obj = ctx.scene.get(obj_id)
+        if obj is None or obj_id in untouched or entry not in wanted:
+            continue
+        moved, tol = wanted[entry]
+        if kind == "vertex":
+            found = list(enumerate(g.vertex_points(obj.shape)))
+        else:
+            parts = g.faces_of(obj.shape) if kind == "face" else g.edges_of(obj.shape)
+            found = [(i, g.centroid(p)) for i, p in enumerate(parts)]
+        best = min(found, key=lambda f: math.dist(f[1], moved), default=None)
+        if best is not None and math.dist(best[1], moved) <= tol:
+            hit = (obj_id, kind, best[0])
+            if hit not in out:
+                out.append(hit)
+    return out
 
 
 @command("projecttocplane", aliases=("flatten",))
