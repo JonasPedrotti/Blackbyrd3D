@@ -1418,6 +1418,8 @@ CLOUD_STRIDE = 16
 # a frame's worth on the integrated graphics a site laptop has.
 POINT_BUDGET = 2_000_000
 POINT_SIZE_PX = 2.0
+# where a Move or Rotate picked its objects up, while it carries them
+CARRIED_ORIGIN_COLOR = (0.55, 0.55, 0.55, 1.0)
 
 
 def cloud_vertex_data(mesh, anchor) -> np.ndarray:
@@ -3495,13 +3497,14 @@ class Viewport(QOpenGLWidget):
         move asks for a frame and nothing but the rubber band and the snap
         marker has changed. Anything the model's own drawing reads is in
         the key, so a changed scene, view, selection or look draws afresh;
-        an object still lighting up, a mesh still on its way or a picture
-        being placed draws every frame as before.
+        an object still lighting up, a mesh still on its way, a picture
+        being placed or objects a Move or Rotate carries draws every frame
+        as before.
         """
         if (not self.point_mode or not self._scene_cache_ok
                 or self._flashes or self._tess_pending
                 or self._ghost_picture is not None
-                or self._target is not None):
+                or self._target is not None or self._live_preview()):
             return None
         sel = self.selection
         return (w, h, self.devicePixelRatioF(),
@@ -3900,12 +3903,29 @@ class Viewport(QOpenGLWidget):
             self._draw_objects_with_clips(mvp, view, clips, mode_override,
                                           light_background, hidden_layers,
                                           hidden_objects)
+            self._draw_carried_origins(mvp, clips)
         finally:
             # Qt also draws in this context. Leaving clip distances enabled
             # after a failed upload makes its shaders' unwritten distances
             # undefined, so release them even when an object cannot draw.
             self._end_clips(clips)
             self._nudge_curves(False)
+
+    def _draw_carried_origins(self, mvp, clips):
+        """Where a Move or Rotate picked its objects up, as grey lines
+        only, while they are carried to the cursor."""
+        live = self._live_preview() if self.point_mode else {}
+        if not live:
+            return
+        mvp = np.asarray(mvp, np.float64)
+        for obj_id in live:
+            gpu = self._gpu.get(obj_id)
+            if gpu is None or not (gpu.line_count or gpu.thick_count):
+                continue
+            if clips:
+                self._want_clips(anchored_clips(clips, gpu.anchor))
+            self._draw_edges(gpu, self._anchored(mvp, gpu.anchor),
+                             CARRIED_ORIGIN_COLOR, 1.0)
 
     @contextmanager
     def _into_detail(self, width: float, height: float, ratio: float,
