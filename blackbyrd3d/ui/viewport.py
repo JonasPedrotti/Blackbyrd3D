@@ -6146,7 +6146,7 @@ class Viewport(QOpenGLWidget):
         if off is not None:
             # from the snap across to where it puts the point on the axis
             self._preview.update(rebased(
-                np.asarray(off, np.float32), self._frame_anchor))
+                np.asarray(off, float), self._frame_anchor))
             self._draw_lines(self._preview, mvp,
                              (*theme.SELECTION_COLOR, 0.8), 1.2)
         if guides:
@@ -6158,13 +6158,13 @@ class Viewport(QOpenGLWidget):
                          else np.asarray((a, b), float)
                          for a, b in self._guide_rails]
                 self._preview.update(rebased(
-                    np.asarray(drawn, np.float32).reshape(-1, 3),
+                    np.asarray(drawn, float).reshape(-1, 3),
                     self._frame_anchor))
                 self._draw_lines(self._preview, mvp,
                                  (*theme.SELECTION_COLOR, 0.5), 1.0)
             axes = self.camera.right_up()
             self._preview.update(rebased(np.concatenate(
-                [_guide_marker(np.asarray(g, np.float32), *axes, size)
+                [_guide_marker(np.asarray(g, float), *axes, size)
                  for g in guides]), self._frame_anchor))
             self._draw_lines(self._preview, mvp,
                              (*theme.SELECTION_COLOR, 0.9), 1.6)
@@ -6192,7 +6192,7 @@ class Viewport(QOpenGLWidget):
                 # a fixed number of pixels where the snap is, not a share
                 # of the distance to the camera's target
                 size = self._world_per_pixel(at) * SNAP_MARKER_PX
-            down = np.asarray(self.snaps.projected(snap[0]), np.float32)
+            down = np.asarray(self.snaps.projected(snap[0]), float)
             if self.space != "model":
                 down = self._on_paper([down])[0]
             self._preview.update(rebased(np.stack([at, down]),
