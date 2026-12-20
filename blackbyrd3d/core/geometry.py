@@ -5627,7 +5627,8 @@ def _reaching_cutter(curve, target):
         return curve
 
 
-def split_shape(target, cutters: list, direction=(0.0, 0.0, 1.0)) -> list:
+def split_shape(target, cutters: list, direction=(0.0, 0.0, 1.0),
+                _as_drawn: bool = True) -> list:
     """Split a curve or surface by cutting objects; returns the pieces.
 
     Curves are cut by anything they intersect. Surfaces and solids cut by
@@ -5656,13 +5657,15 @@ def split_shape(target, cutters: list, direction=(0.0, 0.0, 1.0)) -> list:
 
     tools = TopTools_ListOfShape()
     reaching = []               # the cutters as the splitter is shown them
+    cutting = []
     for c in cutters:
         if isinstance(c, PictureShape):
             c = c.face()
         elif shape_kind(c) in ("mesh", "pointcloud"):
             raise GeometryError("Use curves, surfaces or pictures as cutting objects")
         tool = c
-        if kind in ("surface", "solid") and shape_kind(c) == "curve":
+        if (kind in ("surface", "solid") and shape_kind(c) == "curve"
+                and not (_as_drawn and _lies_on(c, target))):
             # sweep the cutter clear through the target, starting a little
             # behind whichever of the two comes first along the sweep
             c = _reaching_cutter(c, target)
@@ -5676,6 +5679,7 @@ def split_shape(target, cutters: list, direction=(0.0, 0.0, 1.0)) -> list:
             # too, and the stretch is the whole fix here (issue #32)
             tool = c = _reaching_cutter(c, target)
         reaching.append(c)
+        cutting.append(tool)
         tools.Append(tool)
 
     args = TopTools_ListOfShape()
@@ -5701,12 +5705,90 @@ def split_shape(target, cutters: list, direction=(0.0, 0.0, 1.0)) -> list:
                 exp.Next()
             if not pieces:
                 pieces = faces_of(result)
+        elif len(faces_of(target)) > 1:
+            pieces = _uncut_regions(result, cutting)
         else:
             pieces = faces_of(result)
     else:
         raise GeometryError("Can only split curves and surfaces")
     if len(pieces) < 2:
+        if _as_drawn and kind in ("surface", "solid") and any(
+                shape_kind(c) == "curve" and _lies_on(c, target)
+                for c in cutters if not isinstance(c, PictureShape)):
+            # one that stops short of the edges still cuts by its sweep
+            return split_shape(target, cutters, direction, _as_drawn=False)
         raise GeometryError("Objects do not intersect — nothing to split")
+    return pieces
+
+
+def _lies_on(curve, target) -> bool:
+    """Whether the curve runs along the target's skin, as an intersection
+    curve does: it cuts there as it is, with nothing to sweep."""
+    skin = (make_compound(faces_of(target)) if shape_kind(target) == "solid"
+            else target)
+    try:
+        points = sample_curve(curve, 12)
+        return all(distance_point_to_shape(skin, p) <= tol() * 10
+                   for p in points)
+    except GeometryError:
+        return False
+
+
+def _uncut_regions(result, tools: list) -> list:
+    """A split polysurface's faces grouped into the parts the cut made.
+
+    Faces stay together across every edge they share unless that edge lies
+    on a cutter, so a column cut by a slab comes apart above and below it
+    rather than into each of its walls.
+    """
+    from OCP.BRep import BRep_Builder
+    from OCP.TopExp import TopExp
+    from OCP.TopoDS import TopoDS_Shell
+    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
+    # a solid's inside measures as touching it, so only its skin counts
+    tools = [make_compound(faces_of(t)) if shape_kind(t) == "solid" else t
+             for t in tools]
+    faces = faces_of(result)
+    fmap = occ.TopTools_IndexedMapOfShape()
+    for f in faces:
+        fmap.Add(f)
+    amap = TopTools_IndexedDataMapOfShapeListOfShape()
+    TopExp.MapShapesAndAncestors_s(result, occ.EDGE, occ.FACE, amap)
+    parent = list(range(len(faces)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for k in range(1, amap.Extent() + 1):
+        owners = {fmap.FindIndex(f) - 1 for f in amap.FindFromIndex(k)}
+        owners.discard(-1)
+        if len(owners) < 2:
+            continue
+        ad = occ.edge_adaptor(occ.to_edge(amap.FindKey(k)))
+        mid = ad.Value((ad.FirstParameter() + ad.LastParameter()) / 2)
+        at = (mid.X(), mid.Y(), mid.Z())
+        if any(distance_point_to_shape(t, at) <= tol() * 10 for t in tools):
+            continue
+        first, *rest = owners
+        for o in rest:
+            parent[root(o)] = root(first)
+    groups: dict = {}
+    for i, f in enumerate(faces):
+        groups.setdefault(root(i), []).append(f)
+    builder = BRep_Builder()
+    pieces = []
+    for group in groups.values():
+        if len(group) == 1:
+            pieces.append(group[0])
+            continue
+        shell = TopoDS_Shell()
+        builder.MakeShell(shell)
+        for f in group:
+            builder.Add(shell, f)
+        pieces.append(shell)
     return pieces
 
 

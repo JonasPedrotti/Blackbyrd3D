@@ -8588,11 +8588,19 @@ class Viewport(QOpenGLWidget):
             # seam, or the box beside a floor, would take it by its edge.
             # A dimension is its lines as much as its figures, which are
             # its only faces: a click on either picks it.
-            edges_on_show = not shaded_faces or (
-                not hit and (isinstance(obj.shape,
-                                        (DimensionShape, LevelShape))
-                             or seen_edge_on(mesh.local, tris, direction)))
-            if len(mesh.local_edges) and edges_on_show:
+            # A hit object's own edge in front of its face is seen and
+            # counts: a column trimmed flush with a slab is clicked by
+            # the outline it leaves on the slab's top.
+            edges_on_show = (not shaded_faces
+                             or isinstance(obj.shape,
+                                           (DimensionShape, LevelShape))
+                             or (not hit and seen_edge_on(mesh.local, tris,
+                                                          direction)))
+            if len(mesh.local_edges) and shaded_faces and hit:
+                edge_depth = self._edge_depth_at(mesh, eye, px, py, w, h, cut)
+                if edge_depth is not None and edge_depth < depth:
+                    depth = edge_depth
+            elif len(mesh.local_edges) and edges_on_show:
                 segs, _ = self._near_segments_local(mesh, px - r, py - r,
                                                     px + r, py + r, w, h)
                 pts, kept = self._cut_segments(
@@ -8640,6 +8648,36 @@ class Viewport(QOpenGLWidget):
         # by depth alone, so objects at the same distance keep scene order
         found.sort(key=lambda d: d[0])
         return found
+
+    # How near a shaded object's edge has to be to count for it: the line
+    # itself, not the pick radius around it, or a nearer solid's outline
+    # takes clicks aimed past it.
+    EDGE_ON_FACE_PX = 2.5
+
+    def _edge_depth_at(self, mesh, eye, px, py, w, h, cut):
+        """Depth of the object's own edge right under the cursor, measured
+        where the cursor is along it, or None when none runs there."""
+        r = self.EDGE_ON_FACE_PX
+        segs, _ = self._near_segments_local(mesh, px - r, py - r,
+                                            px + r, py + r, w, h)
+        if not len(segs):
+            return None
+        pts, kept = self._cut_segments(
+            mesh.to_world(segs.reshape(-1, 3)).astype(float), cut)
+        scr = eye.project(pts, w, h)
+        a, b = scr[0::2], scr[1::2]
+        ab = b[:, :2] - a[:, :2]
+        span = (ab ** 2).sum(axis=1)
+        t = np.clip(((np.array([px, py]) - a[:, :2]) * ab).sum(axis=1)
+                    / np.where(span > 0, span, 1.0), 0.0, 1.0)
+        foot = a[:, :2] + ab * t[:, None]
+        d2 = ((foot - np.array([px, py])) ** 2).sum(axis=1)
+        z = a[:, 2] + (b[:, 2] - a[:, 2]) * t
+        near = (d2 < r * r) & kept & (a[:, 2] > 0) & (b[:, 2] > 0)
+        if not near.any():
+            return None
+        # nearer by a hair, as a curve drawn on a surface is
+        return float(z[near].min()) * 0.999
 
     def _near_iso_depth(self, mesh, eye, px, py, w, h, cut):
         """Depth of the isocurve nearest the cursor within the pick
@@ -9807,6 +9845,8 @@ class Viewport(QOpenGLWidget):
             # partway through the sweep still count.
             mods = self._hold_mods or ev.modifiers()
             ids = self._band_pick(x0, y0, x1, y1, crossing, mods)
+            self.last_band = ((min(x0, x1), min(y0, y1),
+                               max(x0, x1), max(y0, y1)), crossing)
             self._box_active = False
             self._press_pos = None
             self._box_end = None
@@ -9939,6 +9979,17 @@ class Viewport(QOpenGLWidget):
                 if valid.all() and inside.all():
                     picked.append(obj.id)
         return picked
+
+    def band_touches_shape(self, shape, rect) -> bool:
+        """Whether a crossing band over `rect` touches a shape that is not
+        in the scene, such as a piece a cut has only just made."""
+        from ..core.tessellate import tessellate
+        try:
+            mesh = tessellate(shape)
+        except Exception:                                   # noqa: BLE001
+            return False
+        return self._band_touches(mesh, rect, self._eye(), self.width(),
+                                  self.height(), True)
 
     def _band_touches(self, mesh, rect, eye, w, h, faces_shown,
                       clip=()) -> bool:

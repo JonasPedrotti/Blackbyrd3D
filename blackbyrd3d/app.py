@@ -2472,7 +2472,14 @@ class MainWindow(QMainWindow):
             self.selection.clear()
 
     def _on_box_selected(self, ids, modifiers):
-        if isinstance(self.processor.request, SelectReq):
+        req = self.processor.request
+        if isinstance(req, SelectReq):
+            vp = self.sender()
+            band = getattr(vp, "last_band", None)
+            if req.want_band and band is not None and band[1]:
+                self.processor.band_objects(
+                    ids, lambda shape: vp.band_touches_shape(shape, band[0]))
+                return
             self.processor.box_objects(ids)
             return
         ids = self.scene.expand_group_ids(ids)

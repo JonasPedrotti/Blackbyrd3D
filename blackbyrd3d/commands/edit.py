@@ -734,10 +734,26 @@ def cmd_trim(ctx):
     once, and it asks again for the next until Enter. A pick with no
     position (typed, scripted, or chosen from a list) cannot say which
     part, so it asks which piece instead, as trim always did.
+
+    Faces held with Ctrl+Shift cut as well as whole objects. A band drawn
+    right to left takes away every part it crosses, and a polysurface
+    comes apart only where it was cut. Curves lying on an object, as
+    Intersect makes them, cut it where they lie.
     """
-    cutters = yield SelectReq("Select cutting objects", keep=True)
+    faces = _held_faces(ctx)
+    cutters = []
+    if not faces or ctx.selection.ids:
+        cutters = yield SelectReq(
+            "Select cutting objects", keep=True,
+            min_count=0 if faces else 1)
+        faces = list(dict.fromkeys(faces + _held_faces(ctx)))
+    if not cutters and not faces:
+        return
     ctx.select_result(cutters)
     cutting = [(c.id, c.shape) for c in cutters]
+    for oid, _kind, i in faces:
+        obj = ctx.scene.get(oid)
+        cutting.append((oid, g.faces_of(obj.shape)[i]))
     shown = tuple(c.id for c in cutters)
     trimmed = 0
     while True:
@@ -746,9 +762,13 @@ def cmd_trim(ctx):
             + (", Enter when done" if trimmed else ""),
             kinds=("curve", "surface", "solid", "picture", "hatch"),
             min_count=0 if trimmed else 1, max_count=1,
-            allow_preselected=False, want_point=True, shown=shown)
+            allow_preselected=False, want_point=True, shown=shown,
+            marked=faces, want_band=True)
         if not picked:
             break
+        if ctx.pick_band is not None:
+            trimmed += _trim_crossed(ctx, picked, cutting, ctx.pick_band)
+            continue
         target = picked[0]
         at = ctx.pick_points.get(target.id)
         pieces = _pieces_to_trim(ctx, target, cutting)
@@ -777,6 +797,45 @@ def cmd_trim(ctx):
         ctx.echo(f"Trimmed {trimmed} part(s).")
 
 
+def _trim_crossed(ctx, objs, cutting, touches) -> int:
+    """Every part a crossing band touches taken away, on each object it
+    caught that the cutters cut; how many parts went."""
+    gone = 0
+    for target in objs:
+        others = [shape for cid, shape in cutting if cid != target.id]
+        if not others:
+            continue
+        try:
+            pieces = g.split_shape(target.shape, others,
+                                   direction=tuple(ctx.cplane.normal))
+        except g.GeometryError:
+            continue
+        crossed = [touches(p.face() if hasattr(p, "face") else p)
+                   for p in pieces]
+        if not any(crossed):
+            continue
+        for piece, hit in zip(pieces, crossed):
+            if not hit:
+                kept = _add_split_piece(ctx, piece, target)
+                ctx.scene.update(kept.id, name=target.name)
+        ctx.scene.remove(target.id)
+        gone += sum(crossed)
+    if not gone:
+        ctx.echo("The band crossed nothing the cutters cut.")
+    return gone
+
+
+def _held_faces(ctx) -> list:
+    """The faces held as sub-objects, which cut as well as whole objects."""
+    out = []
+    for oid, kind, i in ctx.selection.subobjects:
+        obj = ctx.scene.get(oid)
+        if (kind == "face" and obj is not None
+                and 0 <= int(i) < len(g.faces_of(obj.shape))):
+            out.append((oid, "face", int(i)))
+    return out
+
+
 def _pieces_to_trim(ctx, target, cutting):
     """`target` cut by every cutter but itself, or None, said why."""
     others = [shape for cid, shape in cutting if cid != target.id]
@@ -789,7 +848,11 @@ def _pieces_to_trim(ctx, target, cutting):
     except g.GeometryError:
         pieces = []
     if len(pieces) < 2:
-        if any(g.shapes_touch(target.shape, c) for c in others):
+        # a curve lying on it, such as where it meets another, marks it
+        # rather than bounding it: clicking it must not delete it whole
+        bounding = [c for c in others if not (
+            g.shape_kind(c) == "curve" and g._lies_on(c, target.shape))]
+        if any(g.shapes_touch(target.shape, c) for c in bounding):
             return [target.shape]
         ctx.echo(f"The cutters do not cross {target.name}; nothing to trim.")
         return None
