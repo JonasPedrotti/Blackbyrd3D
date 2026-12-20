@@ -185,12 +185,13 @@ def test_the_scale_commands_keep_it_cutting_too(env, command, inputs):
     assert _cut_side(scene) == before, "scaling turned the cut round"
 
 
-@pytest.mark.parametrize("axis, factor", [(0, 2.0), (1, 0.5), (2, 3.0)])
+@pytest.mark.parametrize("axis, factor", [(0, 2.0), (1, 0.5)])
 def test_the_gumball_s_scale_handles_keep_it_cutting_too(_qapp, axis,
                                                          factor):
     """What was reported: a scale handle on the gumball, one axis at a
     time, each through the gumball's own drag. Seen at a slant, so no
-    handle points straight at the eye, which the gumball would refuse."""
+    handle points straight at the eye, which the gumball would refuse.
+    The handle along the normal sets a slab instead, tested on its own."""
     from PySide6.QtCore import Qt
     scene = Scene()
     view = vp_mod.Viewport(scene, SelectionManager(scene))
