@@ -36,3 +36,25 @@ def test_a_carried_object_draws_afresh_each_frame(window):
     assert window.selection.live_preview
     assert _key(vp) is None
     window.processor.cancel()
+
+
+def test_where_it_was_picked_up_stays_as_grey_lines(window, monkeypatch):
+    from types import SimpleNamespace
+
+    from blackbyrd3d.ui import viewport as vp_mod
+    vp = window.viewport
+    vp.point_mode = True
+    window.selection.live_preview = {"a": np.eye(4), "b": np.eye(4)}
+    monkeypatch.setattr(vp, "_gpu", {
+        "a": SimpleNamespace(line_count=12, thick_count=0, anchor=None),
+        "b": SimpleNamespace(line_count=0, thick_count=0, anchor=None)})
+    drawn = []
+    monkeypatch.setattr(vp, "_draw_edges", lambda gpu, mvp, color, width,
+                        **kw: drawn.append((gpu, color)))
+    vp._draw_carried_origins(np.eye(4), [])
+    assert drawn == [(vp._gpu["a"], vp_mod.CARRIED_ORIGIN_COLOR)]
+    vp.point_mode = False
+    drawn.clear()
+    vp._draw_carried_origins(np.eye(4), [])
+    assert drawn == []
+    window.selection.live_preview = None
