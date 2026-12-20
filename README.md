@@ -38,10 +38,12 @@ https://github.com/user-attachments/assets/a65425a0-7c4d-4b4c-b75c-a25835626488
 ## Better than in Rhino
 
 <table>
-  <tr><td><b>Moving parts</b></td><td>Hinges and sliders built in, no plugin</td></tr>
-  <tr><td><b>Far from the origin</b></td><td>Clean display at survey coordinates, no moving to zero</td></tr>
-  <tr><td><b>Smart symbols</b></td><td>Level marks, scale bars and north arrows update themselves</td></tr>
-  <tr><td><b>Free and cross-platform</b></td><td>Open source, no licence to buy</td></tr>
+  <tr><td><b>Moving parts</b></td><td>Hinges and sliders built in, without plugin</td></tr>
+  <tr><td><b>Far from the origin</b></td><td>Clean display at survey coordinates</td></tr>
+  <tr><td><b>Smart symbols</b></td><td>Level marks, scale bars and north arrows</td></tr>
+  <tr><td><b>Free and cross-platform</b></td><td>Open source, no licence needed</td></tr>
+  <tr><td><b>Better workflows</b></td><td>Many little quality-of-life features</td></tr>
+  <tr><td><b>MeshToBrep</b></td><td>Meshes become solids with real holes and fillets</td></tr>
 </table>
 
 Not here yet: SubD, a production render engine and some specialist commands.
@@ -50,7 +52,7 @@ Not here yet: SubD, a production render engine and some specialist commands.
 ## How it differs from Serpentine3D
 
 Blackbyrd3D started from Serpentine3D and has been shaped by professional
-work ever since: real plans, real client files, and whatever gets in the way
+work ever since: real projects and plans, real client files, and whatever gets in the way
 gets fixed.<br>
 That is where the reworked interface, [Wyrm](#wyrm), [Assembly](#assembly),
 the many new and fixed commands, the better `.3dm` and DXF import and the
@@ -61,7 +63,7 @@ smaller file sizes come from.
 | Platform      | Download                                                                                                                           | Size        | Notes                                                                                                                                                               |
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Linux**     | [Blackbyrd3D-x86_64.AppImage](https://github.com/JonasPedrotti/Blackbyrd3D/releases/latest/download/Blackbyrd3D-x86_64.AppImage)   | 284&nbsp;MB | Make it executable and run it. Nothing to install.                                                                                                                  |
-| **Linux ARM** | [Blackbyrd3D-aarch64.AppImage](https://github.com/JonasPedrotti/Blackbyrd3D/releases/latest/download/Blackbyrd3D-aarch64.AppImage) | 258&nbsp;MB | 64-bit ARM with glibc 2.39 or newer, such as Ubuntu 24.04 or Fedora 40. E57 import is not available there yet.                                                      |
+| **Linux ARM** | [Blackbyrd3D-aarch64.AppImage](https://github.com/JonasPedrotti/Blackbyrd3D/releases/latest/download/Blackbyrd3D-aarch64.AppImage) | 259&nbsp;MB | 64-bit ARM with glibc 2.39 or newer, such as Ubuntu 24.04 or Fedora 40. E57 import is not available there yet.                                                      |
 | **Windows**   | [Blackbyrd3D-Setup-x86_64.exe](https://github.com/JonasPedrotti/Blackbyrd3D/releases/latest/download/Blackbyrd3D-Setup-x86_64.exe) | 118&nbsp;MB | Unsigned for now: choose **More info**, then **Run anyway**.                                                                                                        |
 | **macOS**     | [Blackbyrd3D-arm64.dmg](https://github.com/JonasPedrotti/Blackbyrd3D/releases/latest/download/Blackbyrd3D-arm64.dmg)               | 205&nbsp;MB | Apple Silicon, macOS 14 or newer. Not notarized yet: on first launch macOS blocks it, then open **System Settings > Privacy & Security** and click **Open Anyway**. |
 
@@ -93,7 +95,7 @@ Examples, so there is something to try before you draw a line.
 | <img src="assets/examples/quarter.png" alt="A city quarter, half in plaster colour and half ghosted, with a clipping plane cutting open a building">            | <img src="assets/examples/flange.png" alt="Workshop drawing of a flanged hub: front view with countersunk holes and keyway, section A-A hatched and dimensioned"> |
 | **3D modelling** with solids, boolean operations, clipping planes, blocks, subobject transformation and display modes.                                          | **2D drafting** with lineweights, material hatches, dimensions, level marks and text.                                                                             |
 | <img src="assets/examples/arm-sheet.png" alt="Workshop drawing of an excavator arm: side view, top view and bucket linkage, with dimensions and a shaded view"> | <img src="assets/examples/scan.png" alt="Lidar point cloud of the mountain village Soglio on its terrace above the valley, coloured from the orthophoto">         |
-| **Workshop sheets** with live views of the solid model at 1:25.                                                                                                 | **Point clouds** and JGW pictures in real-world coordinates, far from the origin. Data © swisstopo.                                                               |
+| **Workshop sheets** with live views of the solid model, import & export Layout and scale bars & north arrows.                                                   | **Point clouds** and JGW pictures in real-world coordinates, far from the origin. Small Example © swisstopo.                                                      |
 
 ## Wyrm
 
@@ -150,15 +152,14 @@ What each step means: [ROADMAP.md](ROADMAP.md).
 
 ## How it is made
 
-Blackbyrd3D is written with a lot of help from AI. What gets built and how it
-should behave is decided by a person, and every change is tested by hand in
-the running app, on top of an automated test suite. The branding is designed
-by hand.
+Blackbyrd3D is written with a lot of help from AI, but there's an important difference between vibe coding and coding with AI.
 
-It is also not a hobby project that gets dropped next month: I use it for my
-own professional work, so I need it to keep getting better. The
-[commit history](https://github.com/JonasPedrotti/Blackbyrd3D/commits/main)
-shows how steadily that happens.
+I don't simply prompt an AI and accept whatever it produces. The architecture, features, design decisions, and expected behavior are directed by me. Every change is manually tested in the running app, alongside an automated test suite. The branding and visual identity are designed by hand.
+
+It is also not a hobby project that gets dropped next month.
+I use Blackbyrd3D for my own professional work every day, so I'm personally invested in making it better and keeping it actively maintained.
+
+You can see that commitment reflected in the activity graph on my [GitHub profile](https://github.com/JonasPedrotti/).
 
 ## Give it a try
 
