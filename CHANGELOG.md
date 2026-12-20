@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Trim with faces, crossing windows and intersection curves.** Held faces
+  cut, a right to left window trims every part it crosses, curves lying on
+  an object cut it there, and a polysurface comes apart only where it was
+  cut. A column trimmed flush with a slab is clicked by its outline.
 - **SetPt keeps the selection.** Picked objects stay picked, held faces,
   edges and points stay held where they went.
 - **Show selected picks whole groups.** A click brings back the whole

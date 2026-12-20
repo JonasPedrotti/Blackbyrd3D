@@ -367,6 +367,10 @@ class SelectReq(Req):
     # a ghost shown while this prompt is up, over everything if on top
     standing_ghost: object = None
     ghost_on_top: bool = False
+    # A crossing band answers with everything it touched, and
+    # ctx.pick_band(shape) says whether the band touches that shape: Trim
+    # takes away every part a band drawn right to left crosses.
+    want_band: bool = False
     # Ask for an edge: a click on a solid or surface takes the edge under
     # the cursor, and its index lands in ctx.pick_edges.
     want_edge: bool = False
@@ -523,6 +527,7 @@ class CommandContext:
         self.pick_faces: dict = {}
         self.pick_edges: dict = {}
         self.pick_parts: dict = {}
+        self.pick_band = None
         self.result_subobjects: list = []
         # set by the replay engine: the plane and aim a headless replay
         # answers with, standing in for the viewport that recorded them
@@ -1387,6 +1392,7 @@ class CommandProcessor:
             self.ctx.pick_faces = {}
             self.ctx.pick_edges = {}
             self.ctx.pick_parts = {}
+            self.ctx.pick_band = None
             if req.want_face or req.want_part:
                 self.ctx.selection.clear()
             if req.marked:
@@ -1870,6 +1876,23 @@ class CommandProcessor:
             self.finish_selection()
         else:
             self._notify()
+
+    def band_objects(self, obj_ids: list[str], touches):
+        """A crossing band at a prompt that wants one: all it caught is the
+        answer at once, `touches` kept to say which parts it crossed."""
+        req = self.request
+        if not isinstance(req, SelectReq) or not req.want_band:
+            return
+        objs = [o for o in (self.ctx.scene.get(i)
+                            for i in self._with_group(obj_ids, req))
+                if o is not None and self._matching(o, req)]
+        if not objs:
+            if obj_ids:
+                self.ctx.echo("Object type not accepted here.")
+            return
+        self.ctx.pick_band = touches
+        self._select_buffer = []
+        self._advance(objs)
 
     def finish_selection(self):
         req = self.request
