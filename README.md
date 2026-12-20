@@ -95,7 +95,7 @@ Examples, so there is something to try before you draw a line.
 | <img src="assets/examples/quarter.png" alt="A city quarter, half in plaster colour and half ghosted, with a clipping plane cutting open a building">            | <img src="assets/examples/flange.png" alt="Workshop drawing of a flanged hub: front view with countersunk holes and keyway, section A-A hatched and dimensioned"> |
 | **3D modelling** with solids, boolean operations, clipping planes, blocks, subobject transformation and display modes.                                          | **2D drafting** with lineweights, material hatches, dimensions, level marks and text.                                                                             |
 | <img src="assets/examples/arm-sheet.png" alt="Workshop drawing of an excavator arm: side view, top view and bucket linkage, with dimensions and a shaded view"> | <img src="assets/examples/scan.png" alt="Lidar point cloud of the mountain village Soglio on its terrace above the valley, coloured from the orthophoto">         |
-| **Workshop sheets** with live views of the solid model, import & export Layout and scale bars & north arrows.                                                   | **Point clouds** and JGW pictures in real-world coordinates, far from the origin. Small Example © swisstopo.                                                      |
+| **Workshop sheets** with live views of the solid model, import & export Layout and scale bars & north arrows.                                                   | **Point clouds** from E57 and PLY with millions of points, and JGW pictures, in real-world coordinates. Example © swisstopo.                                      |
 
 ## Wyrm
 
