@@ -810,6 +810,9 @@ def _trim_crossed(ctx, objs, cutting, touches) -> int:
                                    direction=tuple(ctx.cplane.normal))
         except g.GeometryError:
             continue
+        pieces = [p for p in pieces if not g.is_sliver(p)]
+        if len(pieces) < 2:
+            continue
         crossed = [touches(p.face() if hasattr(p, "face") else p)
                    for p in pieces]
         if not any(crossed):
@@ -847,16 +850,22 @@ def _pieces_to_trim(ctx, target, cutting):
                                direction=tuple(ctx.cplane.normal))
     except g.GeometryError:
         pieces = []
-    if len(pieces) < 2:
-        # a curve lying on it, such as where it meets another, marks it
-        # rather than bounding it: clicking it must not delete it whole
-        bounding = [c for c in others if not (
-            g.shape_kind(c) == "curve" and g._lies_on(c, target.shape))]
-        if any(g.shapes_touch(target.shape, c) for c in bounding):
-            return [target.shape]
-        ctx.echo(f"The cutters do not cross {target.name}; nothing to trim.")
-        return None
-    return pieces
+    if len(pieces) >= 2:
+        # slivers a grazing cutter shaves off are kept by no one
+        whole = [p for p in pieces if not g.is_sliver(p)]
+        if len(whole) < 2:
+            ctx.echo(f"{target.name} already ends at the cutters; "
+                     "nothing to trim.")
+            return None
+        return whole
+    # a curve lying on it, such as where it meets another, marks it
+    # rather than bounding it: clicking it must not delete it whole
+    bounding = [c for c in others if not (
+        g.shape_kind(c) == "curve" and g._lies_on(c, target.shape))]
+    if any(g.shapes_touch(target.shape, c) for c in bounding):
+        return [target.shape]
+    ctx.echo(f"The cutters do not cross {target.name}; nothing to trim.")
+    return None
 
 
 def _piece_nearest(pieces, at) -> int:

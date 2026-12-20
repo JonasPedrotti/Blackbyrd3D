@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Trim leaves no slivers.** A cutter grazing an object no longer leaves
+  hair thin pieces behind, and an object it only grazes is left alone.
 - **Twisted flat surfaces are drawn true.** A large surface bent a few
   centimetres out of flat is shown within the tolerance, so what meets it
   no longer seems to pass through or stop short.
