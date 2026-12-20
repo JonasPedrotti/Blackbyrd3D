@@ -204,8 +204,8 @@ Commands that need a file open a filtered chooser by default. Append
 | `selnone` (`sn`) | Clear the selection. |
 | `show` (`unhide`) | Show every hidden object again. What was selected stays selected. |
 | `showindetail` | Show everything the detail you are inside has hidden. |
-| `showselected` (`unhideselected`) | Show the hidden objects you pick and leave the rest hidden. |
-| `showselectedindetail` | Show the objects you pick of those the detail you are inside has hidden, and leave the rest hidden there. |
+| `showselected` (`unhideselected`) | Show the hidden objects you pick and leave the rest hidden. A click takes a whole group, Ctrl+Shift+click one object of it. |
+| `showselectedindetail` | Show the objects you pick of those the detail you are inside has hidden, and leave the rest hidden there. A click takes a whole group, Ctrl+Shift+click one object of it. |
 | `smooth` | Relax a curve's control points toward their neighbours. |
 | `split` | Split a curve, surface, hatch or picture with cutting objects, or a curve at Points picked on it. |
 | `splitpoints` | Split, cutting a curve at points picked on it rather than by cutters. |

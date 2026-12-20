@@ -1089,6 +1089,7 @@ class MainWindow(QMainWindow):
         vp.objectClicked.connect(
             lambda obj_id, mods, pane=vp: self._on_object_clicked(
                 obj_id, mods, pane))
+        vp.member_pick = self._pick_member
         vp.deleteChosen.connect(self._delete_chosen)
         vp.emptyClicked.connect(
             lambda mods, pane=vp: self._on_empty_clicked(mods, pane))
@@ -2423,6 +2424,14 @@ class MainWindow(QMainWindow):
         else:
             self._clicked_curves = clicked
             self.selection.set(ids)
+
+    def _pick_member(self, obj_id: str) -> bool:
+        """Ctrl+Shift at a prompt that takes whole groups: just this one."""
+        req = self.processor.request
+        if not (isinstance(req, SelectReq) and req.whole_groups):
+            return False
+        self.processor.click_object(obj_id, member=True)
+        return True
 
     def _click_picture_border(self, req, pane, px) -> bool:
         """A click on a picture's border where an edge is asked for takes

@@ -1124,7 +1124,8 @@ def pick_from_hidden(ctx, ids, prompt: str):
         ctx.scene.showing_only = offered
         _redraw_all(ctx)
         picked = yield SelectReq(prompt, allow_preselected=False,
-                                 accept=lambda o: o.id in offered)
+                                 accept=lambda o: o.id in offered,
+                                 whole_groups=True)
     finally:
         ctx.scene.showing_only = None
         _redraw_all(ctx)
@@ -1133,7 +1134,8 @@ def pick_from_hidden(ctx, ids, prompt: str):
 
 @command("showselected", aliases=("unhideselected",))
 def cmd_showselected(ctx):
-    """Show the hidden objects you pick and leave the rest hidden."""
+    """Show the hidden objects you pick and leave the rest hidden. A click
+    takes a whole group, Ctrl+Shift+click one object of it."""
     # Objects on an off layer would still be out of sight after showing.
     hidden = [o.id for o in ctx.scene.all()
               if not o.visible and ctx.scene.layers.is_visible(o.layer_id)]
@@ -1194,7 +1196,8 @@ def cmd_showindetail(ctx):
 @command("showselectedindetail")
 def cmd_showselectedindetail(ctx):
     """Show the objects you pick of those the detail you are inside has
-    hidden, and leave the rest hidden there."""
+    hidden, and leave the rest hidden there. A click takes a whole group,
+    Ctrl+Shift+click one object of it."""
     detail = _detail_here(ctx)
     if detail is None:
         return

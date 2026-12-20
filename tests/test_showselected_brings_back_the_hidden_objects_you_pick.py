@@ -205,3 +205,60 @@ def test_a_pane_keeps_buffers_for_both_while_they_are_on_show(_qapp):
         assert _names(pane._gpu_candidates()) == _names([shown, *hidden])
     finally:
         scene.showing_only = None
+
+
+# -- groups ------------------------------------------------------------------------
+
+def _hidden_group(scene):
+    _shown, hidden = _drawing(scene)
+    for o in hidden[:2]:
+        scene.update(o.id, group_id="pair")
+    return hidden
+
+
+def test_a_click_on_a_hidden_group_brings_back_the_whole_group(env):
+    scene, sel, hist, ctx, proc = env
+    hidden = _hidden_group(scene)
+    proc.run("showselected")
+    proc.click_object(hidden[0].id)
+    proc.finish_selection()
+    assert scene.get(hidden[0].id).visible
+    assert scene.get(hidden[1].id).visible
+    assert not scene.get(hidden[2].id).visible
+
+
+def test_a_second_click_on_the_group_lets_go_of_all_of_it(env):
+    scene, sel, hist, ctx, proc = env
+    hidden = _hidden_group(scene)
+    proc.run("showselected")
+    proc.click_object(hidden[0].id)
+    proc.click_object(hidden[1].id)
+    assert proc._select_buffer == []
+
+
+def test_ctrl_shift_brings_back_one_object_of_a_group(env):
+    scene, sel, hist, ctx, proc = env
+    hidden = _hidden_group(scene)
+    proc.run("showselected")
+    proc.click_object(hidden[1].id, member=True)
+    proc.finish_selection()
+    assert scene.get(hidden[1].id).visible
+    assert not scene.get(hidden[0].id).visible
+
+
+def test_a_group_member_in_sight_is_not_counted_among_the_hidden(env):
+    scene, sel, hist, ctx, proc = env
+    hidden = _hidden_group(scene)
+    scene.update(hidden[1].id, visible=True)
+    proc.run("showselected")
+    proc.click_object(hidden[0].id)
+    assert proc._select_buffer == [hidden[0].id]
+
+
+def test_a_box_over_one_member_takes_the_whole_group(env):
+    scene, sel, hist, ctx, proc = env
+    hidden = _hidden_group(scene)
+    proc.run("showselected")
+    proc.box_objects([hidden[0].id])
+    proc.finish_selection()
+    assert scene.get(hidden[1].id).visible

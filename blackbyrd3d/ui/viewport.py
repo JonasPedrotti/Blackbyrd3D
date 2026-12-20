@@ -2130,6 +2130,9 @@ class Viewport(QOpenGLWidget):
         # The view/display chips that used to float here have moved to the
         # pane's title bar, where they no longer sit on top of the drawing.
         self.history = None                 # set by the main window
+        # callable(obj_id) -> bool, set by the main window: a Ctrl+Shift
+        # click handed to a prompt that wants one object of a group
+        self.member_pick = None
         from ..core.snaps import SnapIndex
         self.snaps = SnapIndex(scene, config)
         self._snap_warmer = QTimer(self)
@@ -9819,6 +9822,10 @@ class Viewport(QOpenGLWidget):
             mods = ev.modifiers()
             if (mods & Qt.KeyboardModifier.ControlModifier
                     and mods & Qt.KeyboardModifier.ShiftModifier):
+                if self.member_pick is not None:
+                    hits = self.pick_objects(pos.x(), pos.y())
+                    if hits and self.member_pick(hits[0]):
+                        return
                 hit = self.pick_subobject(pos.x(), pos.y())
                 if hit is not None and hit[1] == "vertex":
                     stacked = self._points_with(hit)
