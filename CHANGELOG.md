@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Move and Rotate show the objects live again.** They follow the cursor
+  before the click, and grey lines mark where they were picked up.
 - **Offset works on lines and curves above the CPlane.** A single line
   offsets in the CPlane, the pick lands under the cursor on the curve's own
   height, small circles no longer crash, and polyline corners stay sharp
