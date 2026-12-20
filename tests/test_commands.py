@@ -491,6 +491,7 @@ def test_intersect_command(env):
     proc.run("intersect")
     proc.click_object(a.id)
     proc.click_object(b.id)
+    proc.finish_selection()
     curves = [o for o in scene.all() if o.kind == "curve"]
     assert len(curves) >= 1
 
@@ -1242,3 +1243,16 @@ def test_selblock_selects_every_block_instance(env):
     proc.run("selblock")
     assert len(sel.ids) == 3 and loose.id not in sel.ids
     assert proc.request is None
+
+
+def test_intersect_takes_the_selection_at_once(env):
+    scene, sel, hist, ctx, proc = env
+    a = scene.add(g.make_box((0, 0, 0), 10, 10, 10))
+    b = scene.add(g.make_sphere((10, 5, 5), 3))
+    c = scene.add(g.make_sphere((0, 5, 5), 3))
+    sel.set([a.id, b.id, c.id])
+    proc.run("intersect")
+    assert not proc.busy, "no prompt left to confirm"
+    curves = [o for o in scene.all() if o.kind == "curve"]
+    assert len(curves) >= 2, "the box meets both spheres"
+    assert set(sel.ids) == {o.id for o in curves}
