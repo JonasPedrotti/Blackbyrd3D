@@ -5302,6 +5302,8 @@ def run_app(app, splash=None):
     QTimer.singleShot(OPENGL_CHECK_MS,
                       lambda: warn_if_opengl_failed(window, splash))
     window.offer_recovery()
+    from .ui import crash_report
+    crash_report.offer(window)
 
     _open_launch_args(window, app.arguments()[1:])
     window.offer_handoff()
