@@ -8790,8 +8790,35 @@ def affine_of(fn, near: Point = (0.0, 0.0, 0.0)):
     base = np.asarray(near, float)
     probes = [tuple(base)] + [tuple(base + np.eye(3)[i]) for i in range(3)]
     moved = np.asarray(transform_points(probes, fn), float)
-    linear = np.column_stack([moved[i + 1] - moved[0] for i in range(3)])
+    linear = _cleaned_similarity(
+        np.column_stack([moved[i + 1] - moved[0] for i in range(3)]))
     return np.column_stack((linear, moved[0] - linear @ base))
+
+
+def _cleaned_similarity(linear):
+    """`linear` as the exact rotation times scale it stands for, when it is
+    one but for rounding. Read off points millions of units out it is
+    askew by a billionth, the kernel straightens that on its own, and a
+    mesh turned by the askew one lands millimetres from its solid."""
+    import numpy as np
+    u, s, vt = np.linalg.svd(linear)
+    if s[0] <= 0 or s[0] - s[2] > 1e-7 * s[0]:
+        return linear
+    scale = float(s.mean())
+    if abs(scale - 1.0) < 1e-9:
+        scale = 1.0
+    return scale * (u @ vt)
+
+
+def applied_matrix(matrix):
+    """The 4x4 the kernel applies when `mover(matrix)` moves a shape, so
+    a mesh carried along goes exactly where its shape goes."""
+    import numpy as np
+    m = np.asarray(matrix, float)
+    found = _similarity_of(m)
+    if found is None:
+        return m
+    return np.array(_transform_matrix(found[0]), float)
 
 
 # What a held-parts SetPt needs that does not depend on the target, kept
