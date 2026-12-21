@@ -138,6 +138,9 @@ or enter a signed distance such as `-25mm`. Add `! _Move _Vertical` or
   intersection, perpendicular, nearest — toggle on the **osnap bar** under
   the command line. They keep working while a direction is held: the point
   lands on the locked line beside whatever the snap found.
+- **Int** is where two curves meet, and where an edge or a curve passes
+  through a face of another object: with two solids pushed into each other,
+  the points where the edges of one go into the other.
 - **AppInt** is the crossing you can see but cannot touch: where a rafter
   passes over a wall in a Top view the two never meet, so **Int** has
   nothing there, and **AppInt** gives you the point anyway, on whichever
