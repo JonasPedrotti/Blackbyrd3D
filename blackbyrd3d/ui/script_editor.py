@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..script_runtime import execute_script, fingerprint
+from ..utils.ui_thread import poster
 from .workspace_icons import workspace_icon
 
 
@@ -445,12 +446,12 @@ class ScriptEditor(QWidget):
         self.status.setText(f"Running {editor.script_title}…")
         self._echo(f"Run {filename}")
 
+        post = poster(self)
+        selected_ids, stop = self._selected_ids, self._stop
+
         def worker():
-            result = execute_script(source, filename, snapshot, self._selected_ids, owner, self._stop)
-            try:
-                self.completed.emit(result)
-            except RuntimeError:
-                pass  # the owning window was destroyed during a native call
+            result = execute_script(source, filename, snapshot, selected_ids, owner, stop)
+            post(lambda panel: panel.completed.emit(result))
 
         self._thread = threading.Thread(target=worker, name="Blackbyrd Python", daemon=True)
         self._thread.start()
