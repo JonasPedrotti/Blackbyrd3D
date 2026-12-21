@@ -5,6 +5,8 @@
 - **Int snaps where edges go through faces.** Solids, surfaces and curves
   that run into each other snap at the points where an edge passes
   through a face, without a boolean first.
+- **The city quarter has an underground garage.** The example's section
+  now cuts through a hall on columns below the building.
 - **A maximised window works again after minimising.** With a second
   monitor on the left it came back frozen and took no clicks.
 - **Double-click or Alt+click a curve to add a control point.** On a
