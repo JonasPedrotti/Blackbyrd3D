@@ -3020,9 +3020,22 @@ class Gumball:
                     shape = (g.move_surface_control_point(shape, i, to)
                              if surface
                              else g.move_control_point(shape, i, to))
+                if not surface:
+                    g.refuse_collapse(original, shape)
                 vp.scene.replace_shape(obj_id, shape)
-            except (g.GeometryError, IndexError):
-                pass
+                self._took(obj_id)
+            except (g.GeometryError, IndexError) as exc:
+                self._took(obj_id, exc)
+
+    def _took(self, obj_id, refusal=None):
+        """Note whether an object's held parts could go where the drag has
+        them now. One that refuses stands as it did when the drag began."""
+        d = self.drag
+        refused = d.setdefault("points_refused", {})
+        refused.pop(obj_id, None)
+        if refusal is not None:
+            refused[obj_id] = str(refusal)
+            self.vp.scene.replace_shape(obj_id, d["originals"][obj_id])
 
     def _apply_segments(self, at):
         """Put each held segment where `at` says, from the shape the drag
@@ -3042,13 +3055,18 @@ class Gumball:
                 mids = {i: at(np.asarray(g.centroid(edges[i]), float))
                         for i in idxs}
                 corners = g.curve_points(original)
-                d.setdefault("point_targets", {})[obj_id] = {
+                targets = {
                     i: at(np.asarray(corners[i], float)) for i in vidx}
                 vp.scene.replace_shape(
                     obj_id, g.transform_segments(original, idxs, at,
                                                  vertices=vidx))
-            except (g.GeometryError, IndexError):
+            except (g.GeometryError, IndexError) as exc:
+                self._took(obj_id, exc)
+                d["segment_mids"].pop(obj_id, None)
+                d.get("point_targets", {}).pop(obj_id, None)
                 continue
+            self._took(obj_id)
+            d.setdefault("point_targets", {})[obj_id] = targets
             d["segment_mids"][obj_id] = mids
 
     def _apply(self, fn, matrix=None):
@@ -3145,6 +3163,12 @@ class Gumball:
     def _end_drag(self):
         self.vp._active_snap = None
         d = self.drag
+        refused = (d or {}).get("points_refused")
+        if refused:
+            self._echo(next(iter(refused.values())) + ".")
+            if set(refused) == set(d["originals"]) and not d.get("riders"):
+                self.cancel_drag()          # nothing moved, nothing to undo
+                return
         self._commit_preview(d, apply=True)
         changed = d is not None and (
             float(np.linalg.norm(d["offset"])) > 1e-9

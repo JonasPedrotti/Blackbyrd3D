@@ -2185,6 +2185,7 @@ class Viewport(QOpenGLWidget):
         self.frames_drawn = 0
         self._cv_drag = None                # (obj_id, index, plane_pt, normal)
         self._cv_snap = None                # (press, snap points, cv points)
+        self._cv_refused = None             # why the dragged point stayed put
         # Where a double-click or Alt+click adds a control point, as
         # (obj_id, Place, name of the snap it keeps to or None): what the cursor is on now, and what the first click was on.
         self._add_point = None
@@ -9371,8 +9372,9 @@ class Viewport(QOpenGLWidget):
                             _g.refuse_collapse(obj.shape, new_shape)
                         self.scene.replace_shape(obj_id, new_shape)
                         self._cv_drag = (obj_id, index, plane_pt, normal)
-                    except _g.GeometryError:
-                        pass
+                        self._cv_refused = None
+                    except _g.GeometryError as exc:
+                        self._cv_refused = str(exc)
             self._update_draw_readout()
             self.update()
         elif (self._press_pos is not None
@@ -9820,6 +9822,9 @@ class Viewport(QOpenGLWidget):
             return
         if self._cv_drag is not None:
             self._cv_drag = self._cv_snap = self._active_snap = None
+            if self._cv_refused:
+                self.gumball._echo(self._cv_refused + ".")
+                self._cv_refused = None
             self._update_draw_readout()
             self.update()
             return
