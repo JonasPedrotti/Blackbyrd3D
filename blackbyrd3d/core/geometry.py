@@ -8946,26 +8946,38 @@ def _setpt_reach(shape, faces, edges, vertices=()):
                 + [elist[int(i)] for i in edges]):
         moving.update(hash(v) for v in _corners_of(sub))
     moving_pts, fixed_pts = [], []
+    moving_runs, fixed_runs = [], []        # from one point to the next
     for edge in elist:
         corners = _corners_of(edge)
         ends = {hash(v) for v in corners}
         if not _pointlike(edge) and (ends <= moving or not ends & moving):
             curve = occ.edge_adaptor(edge)
             t0, t1 = curve.FirstParameter(), curve.LastParameter()
-            (moving_pts if ends <= moving else fixed_pts).extend(
-                pnt_tuple(curve.Value(t0 + (t1 - t0) * k / 24))
-                for k in range(25))
+            along = [pnt_tuple(curve.Value(t0 + (t1 - t0) * k / 24))
+                     for k in range(25)]
+            (moving_pts if ends <= moving else fixed_pts).extend(along)
+            (moving_runs if ends <= moving else fixed_runs).extend(
+                zip(along, along[1:]))
         for v in corners:
-            (moving_pts if hash(v) in moving else fixed_pts).append(
-                pnt_tuple(BRep_Tool.Pnt_s(occ.to_vertex(v))))
+            at = pnt_tuple(BRep_Tool.Pnt_s(occ.to_vertex(v)))
+            (moving_pts if hash(v) in moving else fixed_pts).append(at)
+            (moving_runs if hash(v) in moving else fixed_runs).append((at, at))
     mov = np.asarray(moving_pts, float)
     fix = np.asarray(fixed_pts, float) if fixed_pts else None
 
-    def _nearest(points, to):
+    moving_runs = np.asarray(moving_runs, float).reshape(-1, 2, 3)
+    fixed_runs = np.asarray(fixed_runs, float).reshape(-1, 2, 3)
+
+    def _nearest(points, runs):
         best = np.full(len(points), np.inf)
-        for start in range(0, len(to), 512):
-            chunk = to[start:start + 512]
-            d = np.linalg.norm(points[:, None, :] - chunk[None, :, :], axis=2)
+        for start in range(0, len(runs), 512):
+            a = runs[start:start + 512, 0]
+            run = runs[start:start + 512, 1] - a
+            off = points[:, None, :] - a[None, :, :]
+            length = np.einsum("jk,jk->j", run, run)
+            share = np.clip(np.einsum("ijk,jk->ij", off, run)
+                            / np.where(length > 0, length, 1.0), 0.0, 1.0)
+            d = np.linalg.norm(off - share[:, :, None] * run, axis=2)
             best = np.minimum(best, d.min(axis=1))
         return best
 
@@ -8985,7 +8997,7 @@ def _setpt_reach(shape, faces, edges, vertices=()):
         points = np.asarray(points, float).reshape(-1, 3)
         if fix is None or not len(points):
             return np.ones(len(points)), points
-        dm, df = _nearest(points, mov), _nearest(points, fix)
+        dm, df = _nearest(points, moving_runs), _nearest(points, fixed_runs)
         if slope is not None:
             out = (points - middle) @ slope[:3] + slope[3]
             out[df < tight()] = 0.0
@@ -9042,6 +9054,8 @@ def setpt_edge_shares(shape, faces, edges, points, point_edges,
 
 
 def _make_freeform_plan(shape, faces, edges, vertices=()):
+    from functools import cache, partial
+
     import numpy as np
     from OCP.BRep import BRep_Tool
     from OCP.BRepTools import BRepTools, BRepTools_WireExplorer
@@ -9080,6 +9094,21 @@ def _make_freeform_plan(shape, faces, edges, vertices=()):
         knots = [seq.Value(i) for i in range(seq.Lower(), seq.Upper() + 1)]
         return [sum(knots[i + 1:i + degree + 1]) / degree if degree
                 else knots[i] for i in range(count)]
+
+    def _pole_shares(bs, full):
+        us = _greville(bs.UKnotSequence(), bs.UDegree(), bs.NbUPoles())
+        vs = _greville(bs.VKnotSequence(), bs.VDegree(), bs.NbVPoles())
+        return {(i, j): _follows(bs.Pole(i, j),
+                                 bs.Value(us[i - 1], vs[j - 1]), full)
+                for i in range(1, bs.NbUPoles() + 1)
+                for j in range(1, bs.NbVPoles() + 1)}
+
+    def _kinked(bs, loops):
+        """`bs` free to fold along a line through each corner, for a move
+        that puts a kink in a side, and the shares of its poles."""
+        folding = _foldable(bs, [[corners[v][1] for _e, _o, v in loop]
+                                 for loop in loops])
+        return folding, _pole_shares(folding, False)
 
     corners = {}
     for edge in nedges:
@@ -9132,12 +9161,7 @@ def _make_freeform_plan(shape, faces, edges, vertices=()):
             raise GeometryError("Reshaping needs faces with surfaces")
         bs, _ = _face_bspline_surface(forward)
         full = index in held_f
-        us = _greville(bs.UKnotSequence(), bs.UDegree(), bs.NbUPoles())
-        vs = _greville(bs.VKnotSequence(), bs.VDegree(), bs.NbVPoles())
-        shares = {(i, j): _follows(bs.Pole(i, j),
-                                   bs.Value(us[i - 1], vs[j - 1]), full)
-                  for i in range(1, bs.NbUPoles() + 1)
-                  for j in range(1, bs.NbVPoles() + 1)}
+        shares = _pole_shares(bs, full)
         outer = BRepTools.OuterWire_s(forward)
         wires = [outer]
         exp = TopExp_Explorer(forward, occ.WIRE)
@@ -9158,9 +9182,10 @@ def _make_freeform_plan(shape, faces, edges, vertices=()):
                                  hash(walk.CurrentVertex())))
                 walk.Next()
             loops.append(loop)
-        own = ShapeAnalysis_ShapeTolerance().Tolerance(face, 1)
+        own = {kind: ShapeAnalysis_ShapeTolerance().Tolerance(face, 1, kind)
+               for kind in (occ.FACE, occ.EDGE, occ.VERTEX)}
         flat = (flat_normal(face) is not None
-                or _trimmed_flat(face, max(tol(), own)))
+                or _trimmed_flat(face, max(tol(), own[occ.EDGE])))
         # modelled flat but a little off, as imported faces often are
         nearly = flat or (not full and _trimmed_flat(face, tol() * 20))
         try:
@@ -9179,6 +9204,7 @@ def _make_freeform_plan(shape, faces, edges, vertices=()):
             "index": index, "face": face, "forward": forward, "full": full,
             "surface": bs, "shares": shares, "loops": loops, "own": own,
             "flat": flat, "nearly": nearly, "was": was,
+            "kinked": cache(partial(_kinked, bs, loops)),
             "bent": None if full else _bent_plan(
                 forward, nearly, edge_plans),
             "triangles": (_triangle_plan(forward, loops, corners)
@@ -9186,6 +9212,53 @@ def _make_freeform_plan(shape, faces, edges, vertices=()):
         })
     return {"edges": edge_plans, "faces": face_plans, "corners": corners,
             "kind": shape_kind(shape)}
+
+
+def _foldable(surface, loops):
+    """`surface` unchanged, with a line it may fold along wherever a corner
+    of `loops` sits partway along a side."""
+    import numpy as np
+    from OCP.ShapeAnalysis import ShapeAnalysis_Surface
+    out = surface.Copy()
+    on_surface = ShapeAnalysis_Surface(surface)
+    u0, u1, v0, v1 = surface.Bounds()
+    low, size = np.array([u0, v0]), np.array([u1 - u0, v1 - v0])
+    folds = ([], [])
+    for loop in loops:
+        at = np.array([(uv.X(), uv.Y()) for uv in (
+            on_surface.ValueOfUV(_pnt(tuple(p)), tol()) for p in loop)])
+        at = (at - low) / size
+        for before, here, after in zip(np.roll(at, 1, axis=0), at,
+                                       np.roll(at, -1, axis=0)):
+            for k in (0, 1):
+                if (abs(before[1 - k] - here[1 - k]) < 0.01
+                        and abs(after[1 - k] - here[1 - k]) < 0.01
+                        and (before[k] - here[k]) * (after[k] - here[k]) < 0):
+                    folds[k].append(here[k])
+    for k, insert, degree in ((0, out.InsertUKnot, out.UDegree()),
+                              (1, out.InsertVKnot, out.VDegree())):
+        last = 0.0
+        for value in sorted(folds[k]):
+            if last + 0.001 < value < 0.999:
+                insert(float(low[k] + value * size[k]), degree,
+                       float(size[k]) * 1e-6)
+                last = value
+    return out
+
+
+def _smooth_pieces(face) -> list:
+    """A face that folds along lines as faces smooth in themselves."""
+    from OCP.BRepLib import BRepLib
+    from OCP.GeomAbs import GeomAbs_Shape
+    from OCP.ShapeUpgrade import ShapeUpgrade_ShapeDivideContinuity
+    divide = ShapeUpgrade_ShapeDivideContinuity(face)
+    divide.SetTolerance(tight())
+    divide.SetSurfaceCriterion(GeomAbs_Shape.GeomAbs_C1)
+    divide.Perform()
+    pieces = faces_of(divide.Result()) or [face]
+    for piece in pieces:
+        BRepLib.SameParameter_s(piece, tight(), True)
+    return pieces
 
 
 def _tps_kernel(r):
@@ -9503,6 +9576,11 @@ def _apply_freeform_plan(plan, kind, matrix):
             pieces.append(piece)
         return pieces or None
 
+    def _meets(face, within, allowed):
+        return face is not None and is_valid(face) and all(
+            ShapeAnalysis_ShapeTolerance().Tolerance(face, 1, kind_)
+            <= 1.001 * max(within, most) for kind_, most in allowed.items())
+
     rebuilt = []
     for step in plan["faces"]:
         if "keep" in step:
@@ -9539,10 +9617,18 @@ def _apply_freeform_plan(plan, kind, matrix):
             return _made(BRepBuilderAPI_MakeFace(bs, wires[0], True),
                          wires[1:])
 
+        def _kinked():
+            surface, shares = step["kinked"]()
+            surface = surface.Copy()
+            for (i, j), share in shares.items():
+                surface.SetPole(i, j, _moved(surface.Pole(i, j), share))
+            wires = _copies()
+            return _made(BRepBuilderAPI_MakeFace(surface, wires[0], True),
+                         wires[1:])
+
         # a rebuild that had to loosen the tolerance to close the face has
         # bent it out of shape; a twisting neighbour gets a little leeway
-        exact = 1.001 * max(tol(), step["own"])
-        loose = 1.001 * max(tol() if full else tol() * 10, step["own"])
+        exact, loose = tol(), tol() if full else tol() * 10
         builds = []
         if not full and step["flat"]:
             # a flat neighbour stays flat when its new boundary allows it,
@@ -9554,17 +9640,30 @@ def _apply_freeform_plan(plan, kind, matrix):
             builds.append((_on_surface, exact))
             builds.append((lambda: _bent(step, _copies()), loose))
         builds.append((_on_surface, loose))
+        if not full:
+            builds.append((_kinked, exact))
+        # an imported corner may be loose by far more than its edges, which is
+        # leave to pull those off the face only when nothing else works
+        own = step["own"]
+        tries = [(build, within, own) for build, within in builds]
+        widest = max(own.values())
+        if widest > 1.001 * max(tol(), own[occ.EDGE]):
+            tries += [(build, within, dict.fromkeys(own, widest))
+                      for build, within in builds]
         new_face = None
-        for build, within in builds:
+        for build, within, allowed in tries:
             try:
                 made = build()
             except Exception:                      # noqa: BLE001
                 continue
-            if (made is not None and is_valid(made)
-                    and ShapeAnalysis_ShapeTolerance().Tolerance(made, 1)
-                    <= within):
-                new_face = made
-                break
+            if not _meets(made, within, allowed):
+                continue
+            if build is _kinked:
+                smooth = _smooth_pieces(made)
+                if not all(_meets(p, within, allowed) for p in smooth):
+                    continue
+            new_face = made
+            break
         if new_face is None:
             pieces = _triangles(step) if not full and step["nearly"] else None
             if not pieces:
@@ -9582,7 +9681,12 @@ def _apply_freeform_plan(plan, kind, matrix):
                     new_face = occ.to_face(new_face.Reversed())
             except GeometryError:
                 pass
-        rebuilt.append(new_face)
+        if build is not _kinked:
+            rebuilt.append(new_face)
+            continue
+        turned = new_face.Orientation() != made.Orientation()
+        rebuilt.extend(occ.to_face(p.Reversed()) if turned else p
+                       for p in smooth)
     out = join_surfaces(rebuilt)
     if shape_kind(out) != kind or not is_valid(out):
         raise GeometryError(f"This would collapse or break the {kind}")
