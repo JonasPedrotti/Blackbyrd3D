@@ -2861,13 +2861,20 @@ class Gumball:
         except g.GeometryError:
             pass
         normal = g.face_point_normal(g.faces_of(orig)[fidx])[1]
+        delta = tuple(v * value for v in normal)
         try:
-            return g.move_face(orig, fidx, tuple(v * value for v in normal))
+            return g.move_face(orig, fidx, delta)
         except g.GeometryError:
             # the arrow builds no walls on a surface (#176): that is the
             # square's job; a solid keeps its old way out
             if g.shape_kind(orig) != "solid":
                 raise
+        try:
+            # beside a curved face, the way the Move command does it
+            matrix = np.eye(4)[:3]
+            matrix[:, 3] = delta
+            return g.deform_parts(orig, [fidx], [], [], matrix)
+        except g.GeometryError:
             return g.push_pull(orig, fidx, value)
 
     def _face_slid(self, orig, fidx, delta):

@@ -5,6 +5,8 @@
 - **MergeAllCoplanarFaces takes caps on twisted faces.** A cap over a notch
   in a slightly twisted face merges with it when it follows the face
   within the tolerance.
+- **End faces of arches from Rhino move and scale.** Move, Scale1D and the
+  gumball stretch the vault along instead of refusing or adding a block.
 
 ## 0.21.1
 

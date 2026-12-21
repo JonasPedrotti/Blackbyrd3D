@@ -352,17 +352,18 @@ def _parts_draft(ctx, held, matrix_at):
                 continue
             ids = np.repeat(np.asarray(mesh.edge_of_segment)[:, None], 2, axis=1)
             try:
-                shares = g.setpt_edge_shares(obj.shape, faces, edges, points,
-                                             ids, vertices=corners_held)
+                shares, places = g.setpt_edge_shares(
+                    obj.shape, faces, edges, points, ids,
+                    vertices=corners_held)
                 corners = g.setpt_moving_corners(obj.shape, faces, edges,
                                                  vertices=corners_held)
             except g.GeometryError:
                 continue
             # only what moves: the object itself still shows the rest
-            moving = shares.max(axis=1) > 0
+            moving = np.abs(shares).max(axis=1) > 0
             if moving.any():
                 parts.append((points[moving], shares[moving][..., None],
-                              corners))
+                              places[moving], corners))
 
     def draft(point):
         matrix = matrix_at(point)
@@ -375,9 +376,9 @@ def _parts_draft(ctx, held, matrix_at):
         matrix = np.asarray(matrix, float).reshape(3, 4)
         linear, shift = matrix[:, :3], matrix[:, 3]
         moved, dots = [], []
-        for points, shares, corners in parts:
-            mapped = points @ linear.T + shift
-            moved.append(points + shares * (mapped - points))
+        for points, shares, places, corners in parts:
+            mapped = places @ linear.T + shift
+            moved.append(points + shares * (mapped - places))
             # the corners that move, where they go
             dots.append(corners @ linear.T + shift)
         mesh = DisplayMesh()
