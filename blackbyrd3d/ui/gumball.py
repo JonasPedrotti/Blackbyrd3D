@@ -1629,8 +1629,25 @@ class Gumball:
                 spans.append(found)
             spans = [(np.min([sp[0] for sp in spans], axis=0),
                       np.max([sp[1] for sp in spans], axis=0))]
+        slabs = [sp for sp in (self._slab_span(o, axes) for o in objects
+                               if o.clip_plane) if sp is not None]
+        if slabs:
+            spans = [*spans, *slabs]
+            spans = [(np.min([sp[0] for sp in spans], axis=0),
+                      np.max([sp[1] for sp in spans], axis=0))]
         kept[1][frame] = spans
         return spans
+
+    def _slab_span(self, obj, axes):
+        """(lo, hi) along `axes` of the slab a clipping plane keeps; None
+        without one."""
+        half = clipping.thickness(obj.clip_plane) / 2.0
+        n = self._plane_normal(obj.shape) if half else None
+        if n is None:
+            return None
+        lo, hi = self._span(obj.id, obj, axes)
+        out = half * np.abs(np.asarray(axes, float) @ n)
+        return lo - out, hi + out
 
     def _span(self, key, held, axes):
         """(lo, hi) of an object or a shape along each of `axes`, measured
@@ -2779,7 +2796,17 @@ class Gumball:
                     s, tuple(anchor), tuple(axis), value))
 
     @staticmethod
-    def _slab_planes(objs, axis):
+    def _plane_normal(shape):
+        """The unit normal of a clipping plane's face, or None."""
+        try:
+            n = np.asarray(g.face_normal(next(iter(g.faces_of(shape)))),
+                           float)
+        except (g.GeometryError, StopIteration):
+            return None
+        return n / (np.linalg.norm(n) or 1.0)
+
+    @classmethod
+    def _slab_planes(cls, objs, axis):
         """{id: clip_plane} when everything held is a clipping plane lying
         square to `axis`: scaling it that way sets its slab, since a flat
         plane has nothing to scale there. None otherwise."""
@@ -2789,13 +2816,8 @@ class Gumball:
         for obj in objs:
             if not obj.clip_plane:
                 return None
-            try:
-                n = np.asarray(g.face_normal(
-                    next(iter(g.faces_of(obj.shape)))), float)
-            except (g.GeometryError, StopIteration):
-                return None
-            n = n / (np.linalg.norm(n) or 1.0)
-            if abs(float(np.dot(n, axis))) < 1.0 - 1e-6:
+            n = cls._plane_normal(obj.shape)
+            if n is None or abs(float(np.dot(n, axis))) < 1.0 - 1e-6:
                 return None
             out[obj.id] = obj.clip_plane
         return out or None
