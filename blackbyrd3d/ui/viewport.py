@@ -2174,6 +2174,11 @@ class Viewport(QOpenGLWidget):
         self.prepare_held = False           # held, but buffers built meanwhile
         self.frames_drawn = 0
         self._cv_drag = None                # (obj_id, index, plane_pt, normal)
+        # Where a double-click or Alt+click adds a control point, as
+        # (obj_id, Place, name of the snap it keeps to or None): what the cursor is on now, and what the first click was on.
+        self._add_point = None
+        self._add_point_armed = None
+        self._places_cache = {}
         self._frame_anchor = None   # overlays rebase by this; see view_anchor
         self._swipe_press = None            # where an Alt view-swipe started
         self._flight = None                 # (from, to, name, t0, secs)
@@ -2911,6 +2916,14 @@ class Viewport(QOpenGLWidget):
         if self._hand_text is not None:
             text, cx, cy = self._hand_text
             self._put_readout(text, cx, cy)
+            return
+        if self._add_point is not None:
+            _oid, place, snap_name = self._add_point
+            sx, sy = self.camera.project(np.asarray([place.point], float),
+                                         self.width(), self.height())[0][:2]
+            text = self.scene.format_length(min(place.before, place.after))
+            self._put_readout(f"{snap_name}\n{text}" if snap_name else text,
+                              sx, sy)
             return
         span = self._draw_span
         ghost = (self.layout_view.ghost_detail if self.space != "model"
@@ -6217,6 +6230,14 @@ class Viewport(QOpenGLWidget):
         GL.glEnable(GL.GL_DEPTH_TEST)
 
     def _draw_control_points(self, mvp):
+        if self._add_point is not None:
+            # an undo, a command or points off since the cursor last moved
+            oid = self._add_point[0]
+            obj = self.scene.get(oid)
+            kept = self._places_cache.get(oid)
+            if (self.point_mode or oid not in self.cv_enabled or obj is None
+                    or kept is None or kept.shape is not obj.shape):
+                self._add_point = None
         if not self.cv_enabled:
             return
         w, h = self.width(), self.height()
@@ -6274,6 +6295,10 @@ class Viewport(QOpenGLWidget):
                 self._preview.update(rebased(edge, self._frame_anchor))
                 self._draw_lines(self._preview, mvp,
                                  theme.CONTROL_POINT_EDGE, 1.5)
+        if self._add_point is not None and not self._capturing:
+            self._draw_point_markers(
+                mvp, np.array([self._add_point[1].point], float),
+                theme.CONTROL_POINT_EDGE, True, anchor=self._frame_anchor)
         GL.glEnable(GL.GL_DEPTH_TEST)
 
     def _draw_held_points(self, mvp):
@@ -9050,6 +9075,10 @@ class Viewport(QOpenGLWidget):
             editor.deleteLater()
 
     def mouseDoubleClickEvent(self, ev):
+        if (ev.button() == Qt.MouseButton.LeftButton
+                and not ev.modifiers() and self._add_armed_point()):
+            ev.accept()
+            return
         if (not self.point_mode and ev.button() == Qt.MouseButton.LeftButton
                 and self._double_click_gumball(ev)):
             ev.accept()
@@ -9085,6 +9114,17 @@ class Viewport(QOpenGLWidget):
         # bit of whatever the animation had reached.
         self.land_flight()
         self._last_mouse = ev.position()
+        self._add_point_armed = None
+        alt = ev.modifiers() == Qt.KeyboardModifier.AltModifier
+        if (ev.button() == Qt.MouseButton.LeftButton
+                and (alt or not ev.modifiers())):
+            found = self._add_point_at(ev.position().x(), ev.position().y())
+            if found is not None:
+                self._add_point_armed = (found,
+                                         self.scene.get(found[0]).shape)
+        self._show_add_point(None)
+        if alt and self._add_armed_point():
+            return
         if ev.button() == Qt.MouseButton.RightButton:
             self._rmb_press = ev.position()
         if ev.button() == Qt.MouseButton.MiddleButton:
@@ -9175,6 +9215,7 @@ class Viewport(QOpenGLWidget):
 
     def leaveEvent(self, ev):
         self._hover_px = self._hover_world = None
+        self._show_add_point(None)
         if self._part_hover is not None:
             self._set_part_hover(None)
         if getattr(self, "_cursor_shape", None) == "drawn":
@@ -9276,6 +9317,10 @@ class Viewport(QOpenGLWidget):
                 self.mouseWorldMoved.emit(pt)
                 self._show_lock_readout(pt)
         self._last_mouse = pos
+        alt = ev.modifiers() == Qt.KeyboardModifier.AltModifier
+        self._show_add_point(
+            self._add_point_at(pos.x(), pos.y())
+            if not ev.buttons() and (alt or not ev.modifiers()) else None)
 
     def _show_lock_readout(self, pt):
         """How far up the held axis the cursor has got, when nothing else says.
@@ -10437,6 +10482,116 @@ class Viewport(QOpenGLWidget):
                 best = (obj_id, i, tuple(pts[i]))
         return best
 
+    def _places_on(self, obj):
+        from ..core.curve_places import CurvePlaces
+        kept = self._places_cache.get(obj.id)
+        if kept is None or kept.shape is not obj.shape:
+            if len(self._places_cache) > 100:
+                self._places_cache.clear()
+            kept = self._places_cache[obj.id] = CurvePlaces(obj.shape)
+        return kept
+
+    def _add_point_at(self, px, py):
+        """(obj_id, Place, snap name) where a double-click or Alt+click at a
+        pixel adds a control point: on a curve showing its points, clear of
+        those points and of the gumball. It keeps to an object snap on the curve, then the
+        middle between two neighbours, then, with grid snap on, whole steps
+        from the neighbour before it."""
+        if (not self.cv_enabled or self.space != "model" or self.point_mode
+                or self._hand is not None or self._part_finder is not None
+                or self._box_active or self.gumball.drag is not None
+                or getattr(self.gumball, "relocating", False)
+                or getattr(getattr(self.window(), "processor", None),
+                           "busy", False)
+                or self._cv_hit(px, py) is not None
+                or self.gumball.hit_test(px, py) is not None):
+            return None
+        from ..core import geometry as _g
+        w, h = self.width(), self.height()
+
+        def project(pts):
+            return self.camera.project(pts, w, h)
+
+        best = None
+        for obj_id in self.cv_enabled:
+            obj = self.scene.get(obj_id)
+            if (obj is None or obj.kind != "curve"
+                    or not self.scene.is_selectable(obj_id)
+                    or not _g.has_control_points(obj.shape)):
+                continue
+            try:
+                places = self._places_on(obj)
+                hit = places.under(project, px, py)
+            except _g.GeometryError:
+                continue
+            if (hit is not None and hit[0] <= PICK_RADIUS_PX
+                    and (best is None or hit[0] < best[0])):
+                best = (*hit, obj_id, places)
+        if best is None:
+            return None
+        _gap, span, u, obj_id, places = best
+        clip = self._pick_clip()
+        if clip:
+            from ..core.snaps import in_sight
+            at = places.splines[places.spans[span][0]].Value(u)
+            if not in_sight(np.array([_g.pnt_tuple(at)]), clip).all():
+                return None
+        place = name = None
+        if self.snaps.enabled:
+            snap = self.snaps.find(self.camera, px, py, w, h, clip=clip,
+                                   hidden=self.snap_hider(clip))
+            if snap is not None and snap[1] != "near":
+                on = places.on(snap[0])
+                place = places.place(*on) if on is not None else None
+                name = _snap_name(snap) if place is not None else None
+            if place is None and self.snaps.types.get("mid"):
+                middle = places.middle(span)
+                if middle is not None:
+                    sx, sy = project(np.array([middle.point]))[0][:2]
+                    if math.hypot(sx - px, sy - py) <= CV_PICK_RADIUS_PX:
+                        place, name = middle, _SNAP_LABELS["mid"]
+        if place is None:
+            place = places.place(span, u)
+            if (place is not None and self.grid_snap
+                    and self.grid_snap_step > 0):
+                step = self.grid_snap_step
+                place = (places.along(span, round(place.before / step) * step)
+                         or place)
+        return None if place is None else (obj_id, place, name)
+
+    def _show_add_point(self, found):
+        if found != self._add_point:
+            self._add_point = found
+            self.update()
+
+    def _add_armed_point(self) -> bool:
+        """Add the control point the click before this was on, or an
+        Alt+click is on. What is picked stays picked."""
+        armed, self._add_point_armed = self._add_point_armed, None
+        if armed is None:
+            return False
+        (obj_id, place, _name), shape = armed
+        obj = self.scene.get(obj_id)
+        if obj is None or obj.shape is not shape:
+            return False
+        from ..core import geometry as _g
+        from ..core.curve_places import add_point
+        try:
+            new_shape, index = add_point(shape, place)
+        except _g.GeometryError:
+            return False
+        self._add_point = None
+        self.window_checkpoint("add control point")
+        self.scene.replace_shape(obj_id, new_shape)
+        held = self.selection.subobjects
+        if any(oid == obj_id and kind == "cv" for oid, kind, _i in held):
+            # the points after the new one have moved up a place
+            self.selection.set_subobjects(
+                [(oid, kind, i + 1 if oid == obj_id and kind == "cv"
+                  and i >= index else i) for oid, kind, i in held])
+        self.update()
+        return True
+
     def _pick_control_point(self, obj_id, index, modifiers) -> bool:
         """Take hold of a clicked control point. True if it is now held.
 
@@ -10477,6 +10632,7 @@ class Viewport(QOpenGLWidget):
                 else Qt.MouseButton.MiddleButton)
 
     def wheelEvent(self, ev):
+        self._show_add_point(None)
         self._input_at = time.monotonic()
         self._aim_soon()
         self.land_flight()          # zoom from where you were going, not from midway

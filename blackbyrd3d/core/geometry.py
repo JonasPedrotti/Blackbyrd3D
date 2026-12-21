@@ -6461,8 +6461,14 @@ def insert_knot(shape, point) -> TopoDS_Shape:
     ones the curve was built with.
     """
     _require_curve_points(shape)
+    return insert_knot_at(shape, *_nearest_place_on(_splines_of(shape),
+                                                    point))
+
+
+def insert_knot_at(shape, k: int, u: float) -> TopoDS_Shape:
+    """`insert_knot` at parameter `u` of the curve's `k`th piece."""
+    _require_curve_points(shape)
     splines = _splines_of(shape)
-    k, u = _nearest_place_on(splines, point)
     bs = splines[k]
     span = bs.LastParameter() - bs.FirstParameter()
     eps = max(abs(span), 1.0) * 1e-9

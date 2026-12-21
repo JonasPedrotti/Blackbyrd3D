@@ -54,7 +54,8 @@ def test_each_tip_points_at_something(open_window):
 def test_tips_go_from_the_basics_outwards(open_window):
     texts = [text for text, _where in byrdie_tips.TIPS]
     order = ["F1 to F4", "show or hide tools", "variant", "view title",
-             "F5 to F9", "Ctrl+Shift+click", "Up here", "blocks and groups", "Joints", "units", "Shortcuts", "Aliases",
+             "F5 to F9", "Ctrl+Shift+click", "Click a curve",
+             "Up here", "blocks and groups", "Joints", "units", "Shortcuts", "Aliases",
              "Good luck"]
     at = [next(i for i, t in enumerate(texts) if key in t) for key in order]
     assert at == list(range(len(order)))
@@ -92,7 +93,7 @@ def test_display_modes_tip_brings_a_cube_and_takes_it_away(open_window):
     card.btn_next.click()
     _settle()
     assert window.scene.all() == [cube, plane], "Kept to pick parts of"
-    card.btn_next.click()
+    card.show_tip(_tip("Up here"))
     _settle()
     assert not window.scene.all()
     assert len(window.scene.layers.all()) == layers
@@ -120,6 +121,24 @@ def test_undo_does_not_bring_the_tried_cube_back(open_window):
     _settle()
     assert not window.scene.all()
     assert len(window.scene.layers.all()) == layers
+
+
+def test_the_control_point_tip_brings_a_curve_to_try_it_on(open_window):
+    from blackbyrd3d.core import geometry
+    window = open_window()
+    card = byrdie_tips.show_tips(window, _tip("Alt+click"))
+    _settle()
+    curve, = window.scene.all()
+    assert curve.id in window.scene.cv_enabled
+    window.history.checkpoint("add control point")
+    window.scene.replace_shape(
+        curve.id, geometry.insert_knots_at_spans(curve.shape))
+    card.btn_next.click()
+    _settle()
+    assert not window.scene.all() and not window.scene.cv_enabled
+    window.history.undo()
+    _settle()
+    assert not window.scene.all()
 
 
 def test_no_cube_when_the_drawing_has_something(open_window):

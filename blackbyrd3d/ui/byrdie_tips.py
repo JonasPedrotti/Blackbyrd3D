@@ -182,9 +182,10 @@ def _menu_entries(title, first, last=None):
     return where
 
 
-def _keys(*keys, cube=False):
+def _keys(*keys, cube=False, sample=None):
     """Keycaps on the card itself, which sits at the top middle of the
-    viewports. With `cube`, an empty drawing gets a cube to look at."""
+    viewports. With `cube`, an empty drawing gets a cube to look at,
+    with `sample` another of TipCard's samples."""
     def where(window):
         area = getattr(window, "viewport_area", None)
         if area is None or not area.isVisible():
@@ -192,7 +193,7 @@ def _keys(*keys, cube=False):
         r = _rect_of(window, area)
         return None, QPoint(r.center().x(), r.top() + 24)
     where.keys = keys
-    where.sample = "cube" if cube else None
+    where.sample = "cube" if cube else sample
     return where
 
 
@@ -222,6 +223,11 @@ TIPS = [
      "<b>Try it</b> on a solid.",
      _keys(("Ctrl", "Hold"), ("Shift", "Hold"), ("Click", "Face or edge"),
            cube=True)),
+    ("<b>Click a curve</b> to see its control points.<br>"
+     "Point at the curve, then <b>double-click or Alt+click</b> to add "
+     "one there.",
+     _keys(("Click", "Show points"), ("2x", "Add a point"),
+           ("Alt", "Or Alt+click"), sample="curve")),
     ("<b>Up here</b>: view, zoom, hide and lock. "
      "<b>Right-click</b> for show and unlock.", _view_strip),
     ("<b>Structure</b> shows your blocks and groups as a tree.<br>"
@@ -524,7 +530,7 @@ class TipCard(QFrame):
         if which is None or scene is None or scene.all():
             return
         add = {"cube": self._add_cube, "group": self._add_group,
-               "drawer": self._add_drawer}[which]
+               "drawer": self._add_drawer, "curve": self._add_curve}[which]
         self._sample = (which, *add(scene))
 
     def _show_page(self, page):
@@ -566,6 +572,17 @@ class TipCard(QFrame):
             layer_id=layer.id)
         scene.notify("layers")
         return [cube.id, plane.id], layer.id
+
+    @staticmethod
+    def _add_curve(scene):
+        """A polyline with its control points on, just in front of the
+        origin, where the card leaves most of it in sight."""
+        from ..core import geometry
+        curve = scene.add(geometry.make_polyline(
+            [(-20, -10, 0), (-8, 0, 0), (6, -10, 0), (20, 0, 0)]),
+            name="Byrdie's polyline")
+        scene.cv_enabled.add(curve.id)
+        return [curve.id], None
 
     @staticmethod
     def _add_cabinet(scene):
@@ -622,6 +639,7 @@ class TipCard(QFrame):
         self.window_.selection.set_subobjects(
             e for e in self.window_.selection.subobjects if e[0] not in ids)
         self._forget_sample(ids, layer_id)
+        scene.cv_enabled.difference_update(ids)
         scene.remove_many(ids)
         if any(la.id == layer_id for la in scene.layers.all()):
             if scene.layers.current_id == layer_id:
