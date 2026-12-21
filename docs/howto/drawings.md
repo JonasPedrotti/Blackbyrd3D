@@ -69,8 +69,7 @@ views and scale changes leave it as it is, so you can step in to fix a line
 without nudging the drawing. Tick **Lock** in the detail's Properties, or run
 `detaillock` inside it. The frame is not locked: it still moves, resizes and
 deletes like anything on the sheet, and cropping it shows more or less of the
-model without shifting what is already drawn. The frame label says
-`[view locked]`.
+model without shifting what is already drawn.
 
 **Locking sheet items** works as it does in the model: pick a frame, a
 border, a note, a dimension, a leader or a hatch on the sheet and run `lock`
@@ -91,6 +90,46 @@ back to holding the model objects inside it. There, or in model space,
 Shift-drag a plane pad to scale equally along its two coloured axes while
 leaving the axis normal to the pad unchanged. Alt+Shift makes and scales a
 copy.
+
+## Section views
+
+Section views are a prototype in 0.22.0 and may still change.
+
+`sectionview` turns a line across the plan into a section. Pick the two ends
+in Top, then click the side to look toward; arrows show the way before you
+click. The section opens on a tab of its own between **Model** and the
+sheets, square on, cut along the line and with the construction plane in the
+cut, so you can draw right on it.
+
+- **Tabs** keep their own zoom and display mode, and the Model tab stays as
+  you left it. **Sections** in a pane's title menu shows a section in that
+  pane instead, beside the model.
+- **Names** run A-A, B-B and on. A line drawn clear of the model makes an
+  elevation, named Elevation 1 and on. Right-click the tab to rename or
+  delete it.
+- **What you draw there stays there**: lines, text, dimensions and hatches
+  belong to the section and show nowhere else. Points land in the cut even
+  when they snap to something behind it. Solids and surfaces are parts of
+  the model as ever. **Shown in** in Properties sets a drawing free or takes
+  it back.
+- **Moving the line** moves the section, its view and its drawing. Deleting
+  it deletes its drawing.
+- **The mark** in plan has the letter at both ends and shows which way the
+  section looks. With the section picked, **Mark** in Properties chooses an
+  arrow, a filled triangle or a stroke. Hide the section to leave it out.
+- **In perspective** the mark lies in the model, faint where something is in
+  front of it. Pick a section by its line or letter and it cuts the model
+  there, also while you drag it, until you let go of it.
+
+A line drawn level in Front or Right cuts flat, which makes a floor plan.
+
+**On a sheet**: right-click the section's tab and take **Place on Sheet**,
+or pick the section under **View** in `detail`. Click a corner and press
+Enter, and the frame takes in the whole section at the scale. The detail is
+cut and square on, its view and scale are locked, and its label carries the
+section's name. It follows when the section is moved, turned or renamed.
+Plans on the sheet carry the marks, on screen, in print and in PDF, SVG and
+DXF. Hide a section to leave its mark out.
 
 ## Reusing a layout
 

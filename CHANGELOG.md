@@ -36,6 +36,20 @@
   dragged with the mouse takes every snap itself.
 - **No more segments without length.** A curve's point dropped exactly on
   its neighbour is refused with a message, by gumball, mouse and commands.
+- **Sections and elevations have tabs of their own (prototype).** This is
+  a first version and may still change. SectionView: draw a line in plan,
+  click the side to look toward, and the cut opens square on.
+  Lines, text and dimensions drawn there stay in it and move with it, and
+  the line in plan carries its letters and arrows, in three styles.
+  In 3D it shows the same way, and cuts the model while it is picked.
+- **Sections go on a sheet as they are.** Place on Sheet, or View in Detail,
+  puts one in at scale, locked, titled and following its section, with the
+  marks on the plans, in PDF, SVG and DXF too.
+- **Dimensions read right from every side.** Drawn in Back, Left, Bottom or
+  a section looking that way, their figures are no longer mirrored.
+- **Dimension figures print clean.** Dimensions and level marks in a detail
+  have their figures filled, not traced in thick lines, and text in a detail
+  goes out in the sheet's DXF.
 
 ## 0.21.1
 

@@ -422,7 +422,7 @@ def cmd_blocklist(ctx):
 @command("count", mutates=False)
 def cmd_count(ctx):
     """Count objects: totals by block, kind and layer (for takeoffs)."""
-    objs = ctx.scene.visible_objects()
+    objs = ctx.scene.shown_objects()
     by_block = {}
     by_kind = {}
     for o in objs:

@@ -7,6 +7,7 @@ import os
 import signal
 import sys
 import time
+from typing import NamedTuple
 
 import numpy as np
 from PySide6.QtCore import (
@@ -192,6 +193,16 @@ class MainWindow(QMainWindow):
         # bytes: splitters the user dragged are part of an arrangement, and
         # nothing shorter than the blob remembers those.
         self.space = "model"
+        self.scene.working_view = lambda: self.active_viewport.clip_view()
+        # A section's tab is the main pane in that section's view, with the
+        # model's own view of the pane put by for when its tab comes back.
+        self._section_tab: str | None = None
+        self._section_shelves: dict = {}    # section -> how its tab was left
+        self._model_shelf = None
+        self._turning_tab = False
+        self._section_to_open: str | None = None
+        self._clipboard_sections: list = []     # of the last copied objects
+        self.viewport.viewChanged.connect(self._main_view_changed)
         self._space_states: dict = {}
         self._primary_dock = self._dock_viewport(
             self.viewport, "Perspective", closable=False)
@@ -348,6 +359,7 @@ class MainWindow(QMainWindow):
             CtrlTap(self._tap_guide, self, self._hold_part_chord))
         self.processor.add_listener(self._resume_dropped_imports)
         self.processor.add_listener(self._after_hatch_patterns)
+        self.processor.add_listener(self._open_new_section)
 
         # wiring
         self.command_line.submitted.connect(self._on_submit)
@@ -760,7 +772,7 @@ class MainWindow(QMainWindow):
             if any(k == key for k, _name in out):
                 continue
             vp = panes.get(key)
-            out.append((key, vp._view_name.capitalize() if vp is not None
+            out.append((key, vp.view_title() if vp is not None
                         else key.capitalize()))
         return out
 
@@ -782,13 +794,25 @@ class MainWindow(QMainWindow):
         """Write each model pane into the drawing, for saving it."""
         settings = self.scene.view_settings
         for vp in self._model_panes():
-            settings.panes[vp.view_key] = vp.pane_settings()
-        settings.space = self.space
+            pane = settings.panes[vp.view_key] = vp.pane_settings()
+            if vp is self.viewport and self._section_tab is not None:
+                # what its section's tab put by, not the section
+                shelf = self._model_shelf
+                camera = dict(shelf.view)
+                section = camera.pop("section", None) or ""
+                pane["camera"] = camera
+                look = pane["look"]
+                look.section, look.display_mode = section, shelf.mode
+                (look.locked, look.position_locked,
+                 look.target_locked) = shelf.locks
+        settings.space = self.open_tab
 
     def apply_view_settings(self) -> bool:
         """Every pane as the drawing kept it. True when the primary pane's
         camera came from the drawing, so nothing needs to frame it."""
         placed = False
+        self._leave_section_tab()
+        self._section_shelves.clear()
         for vp in self._model_panes():
             kept = self._apply_kept_settings(vp)
             placed = placed or (kept and vp is self.viewport)
@@ -796,7 +820,7 @@ class MainWindow(QMainWindow):
         # a drawing saved on a sheet opens on that sheet, its model framed
         # behind it for when you go back
         space = self.scene.view_settings.space
-        if space != self.space and self._space_exists(space):
+        if space != self.open_tab and self._space_exists(space):
             if not placed:
                 self.viewport.zoom_extents()
             self.switch_space(space)
@@ -878,7 +902,7 @@ class MainWindow(QMainWindow):
         show it, so a model missing a part says why where you look first,
         and the title's menu lists the planes."""
         if vp.space == "model":
-            place = vp._view_name.capitalize()
+            place = vp.view_title()
         else:
             lay = next((l for l in self.scene.layouts if l.id == vp.space),
                        None)
@@ -930,7 +954,8 @@ class MainWindow(QMainWindow):
         # On a sheet the views turn a detail, the one you are in or the one
         # picked, so they tick its view, and with none to turn or one locked
         # there is nothing for them to do (#131).
-        current, turnable, det = vp._view_name, True, None
+        current, turnable, det = (
+            vp._view_name if vp.section is None else None), True, None
         if vp.space != "model":
             from .core.layout import detail_view_name
             det = vp.layout_view.view_target()
@@ -945,6 +970,7 @@ class MainWindow(QMainWindow):
                             ("Right", "right"), ("Left", "left")):
             toggle(label, current == name,
                    lambda n=name: vp.go_to_view(n)).setEnabled(turnable)
+        self._sections_menu(vp, menu)
         menu.addSeparator()
         if vp.space == "model":
             for mode in vp.DISPLAY_MODES:
@@ -986,6 +1012,24 @@ class MainWindow(QMainWindow):
                      lambda: self.run_command("4view"))
         return menu
 
+    def _sections_menu(self, vp, menu):
+        """The drawing's sections, each a view this pane can show, and the
+        way back out of the one it shows."""
+        from .core import clipping
+        sections = clipping.sections_of(self.scene)
+        if vp.space != "model" or not sections:
+            return
+        sub = QMenu("Sections", menu)
+        menu.addMenu(sub)
+        for obj in sections:
+            act = sub.addAction(obj.name)
+            act.setCheckable(True)
+            act.setChecked(obj.id == vp.section)
+            act.triggered.connect(
+                lambda _on=False, i=obj.id: vp.open_section(i))
+        if vp.section is not None:
+            self._action(menu, "Leave Section", None, vp.leave_section)
+
     def _clip_planes_menu(self, vp, menu):
         """Which clipping planes cut this pane, each one a tick to switch
         it off or on here and nowhere else (core/clipping.py). Inside a
@@ -1006,7 +1050,8 @@ class MainWindow(QMainWindow):
         for obj in planes:
             act = sub.addAction(clipping.label(self.scene, obj))
             act.setCheckable(True)
-            act.setChecked(clipping.chosen(obj.clip_plane, view))
+            act.setChecked(clipping.chosen_in(obj, view))
+            act.setEnabled(not clipping.owns(obj, view))
             act.triggered.connect(
                 lambda on, i=obj.id: self.set_clip_view(i, view, on))
         hidden = [o.id for o in planes if clipping.hidden(self.scene, o)]
@@ -1289,7 +1334,7 @@ class MainWindow(QMainWindow):
         """How a new document opens: Perspective maximised, with Top, Front
         and Right behind it, so a double-click on its title or Ctrl+M brings
         the four panes back."""
-        if self.space != "model":
+        if self.open_tab != "model":
             return
         self.set_view_layout("quad")
         self.toggle_maximized_viewport(self.viewport)
@@ -1618,6 +1663,8 @@ class MainWindow(QMainWindow):
         m_draft.addSeparator()
         self._action(m_draft, "Make2D", None,
                      lambda: self.run_command("make2d"))
+        self._action(m_draft, "Section View", None,
+                     lambda: self.run_command("sectionview"))
         self._action(m_draft, "Technical Display", None,
                      lambda: self.run_command("technical"))
         m_draft.addSeparator()
@@ -2728,6 +2775,7 @@ class MainWindow(QMainWindow):
         if not items:
             return
         self._clipboard = ("model", items, groups)
+        self._clipboard_sections = [o.in_section for o in objs]
         self._claim_clipboard(len(items), "object")
         if parts:
             self.ctx.echo(f"Copied {len(objs)} object(s) and {parts} part(s) "
@@ -2845,7 +2893,8 @@ class MainWindow(QMainWindow):
         try:
             with self._paste_card("Pasting",
                                   _many_faces_in(items)) as progress:
-                self._paste_in_model(items, progress, groups=groups)
+                self._paste_in_model(items, progress, groups=groups,
+                                     sections=self._clipboard_sections)
         except Cancelled:
             pass
 
@@ -2923,9 +2972,10 @@ class MainWindow(QMainWindow):
             self.ctx.echo(f"Could not paste from the other window: {exc}")
 
     def _paste_in_model(self, items, progress=None, layer_for=None,
-                        fresh=False, groups=None):
+                        fresh=False, groups=None, sections=()):
         """`groups`, one per item, keep copied groups together, each paste
-        in groups of its own."""
+        in groups of its own. `sections` are the ones the items were drawn
+        in: pasted into another, they lie in it as they lay in theirs."""
         from .core import geometry as g
         from .core.scene import copied_group
         self.history.checkpoint("paste", "model")
@@ -2952,9 +3002,28 @@ class MainWindow(QMainWindow):
                 if group:
                     obj = self.scene.update(obj.id, group_id=group)
                 pasted.append(obj)
+            self._paste_into_section(pasted, sections)
         self.selection.set([o.id for o in pasted])
         where = "" if self.viewport.space == "model" else " into the model"
         self.ctx.echo(f"Pasted {len(pasted)} object(s){where}.")
+
+    def _paste_into_section(self, pasted, sections):
+        from .core import clipping
+        here = self.active_viewport.section \
+            if self.active_viewport.space == "model" else None
+        now = clipping.plane_of(self.scene.get(here)) if here else None
+        if now is None:
+            return
+        came = {}
+        for obj, source in zip(pasted, sections):
+            if source not in (None, here):
+                came.setdefault(source, []).append(obj.id)
+        for source, ids in came.items():
+            section = self.scene.get(source)
+            was = clipping.plane_of(section) if section is not None else None
+            if was is not None:
+                self.scene.move(ids, clipping.plane_to_plane(was, now))
+        clipping.claim(self.scene, [o.id for o in pasted], here)
 
     def _paste_from_rhino(self, data: bytes):
         """Objects copied in Rhino: it puts a whole .3dm on the clipboard,
@@ -3778,7 +3847,7 @@ class MainWindow(QMainWindow):
                      bytes(self.saveState().toBase64()).decode())
         # The model arrangement, not whichever sheet happens to be open, so
         # a session that ended on a layout still opens on the model panes.
-        model = (self.viewport_area.saveState() if self.space == "model"
+        model = (self.viewport_area.saveState() if self.open_tab == "model"
                  else self._space_states.get("model"))
         if model is not None:
             self.cfg.set("window", "panes",
@@ -4128,8 +4197,12 @@ class MainWindow(QMainWindow):
         # is the only record of which sheet sat below a deleted one.
         order = [self.space_tabs.tabData(i)
                  for i in range(self.space_tabs.count())]
-        want = [("model", "Model")] + [(lay.id, sheet_label(lay))
-                                       for lay in self.scene.layouts]
+        from .core import clipping
+        sheets = [(lay.id, sheet_label(lay)) for lay in self.scene.layouts]
+        # in the order they were drawn, so that a new name moves no tab
+        sections = [(clipping.section_key(o.id), o.name)
+                    for o in self.scene.all() if clipping.is_section(o)]
+        want = [("model", "Model"), *sections, *sheets]
         # A drafting sheet is the one thing you would never guess was
         # behind a `+`, so the button says so until you have made one.
         # Runs before the strip is built, on the first call of all.
@@ -4140,9 +4213,13 @@ class MainWindow(QMainWindow):
             self.space_tabs.removeTab(self.space_tabs.count() - 1)
         while self.space_tabs.count() < len(want):
             self.space_tabs.addTab("")
-        live = [w[0] for w in want]
-        for stale in [s for s in list(self._space_states) if s not in live]:
+        tabs = [w[0] for w in want]
+        for stale in [s for s in list(self._space_states) if s not in tabs]:
             self._forget_space(stale)
+        for gone in [i for i in self._section_shelves
+                     if clipping.section_key(i) not in tabs]:
+            del self._section_shelves[gone]
+        live = ["model", *(s for s, _label in sheets)]
         # A pane pointed at a deleted sheet has nothing left to draw, and a
         # pane nobody asks to redraw keeps the last frame it drew: the sheet
         # stays on screen after the sheet is gone. Panes are moved off it
@@ -4162,7 +4239,7 @@ class MainWindow(QMainWindow):
         for i, (space_id, label) in enumerate(want):
             self.space_tabs.setTabText(i, label)
             self.space_tabs.setTabData(i, space_id)
-            if space_id == self.space:
+            if space_id == self.open_tab:
                 current_index = i
         self.space_tabs.setCurrentIndex(current_index)
         self._tabs_updating = False
@@ -4185,6 +4262,21 @@ class MainWindow(QMainWindow):
         number, so a sheet arriving or leaving mid-click cannot slide the
         answer along to its neighbour.
         """
+        section = self._section_at_tab(index)
+        if section is not None:
+            menu = QMenu(self.space_tabs)
+            sheets = menu.addMenu("Place on Sheet")
+            for lay in self.scene.layouts:
+                sheets.addAction(lay.name, lambda i=lay.id:
+                                 self.place_section(section, i))
+            if sheets.actions():
+                sheets.addSeparator()
+            sheets.addAction("New Layout",
+                             lambda: self.place_section(section))
+            menu.addSeparator()
+            menu.addAction("Rename…", lambda: self.rename_section(section))
+            menu.addAction("Delete", lambda: self.delete_section(section))
+            return menu
         lay = self._layout_at_tab(index)
         if lay is None:
             return None
@@ -4198,6 +4290,77 @@ class MainWindow(QMainWindow):
         menu = self._layout_tab_menu(self.space_tabs.tabAt(pos))
         if menu is not None:
             menu.exec(self.space_tabs.mapToGlobal(pos))
+
+    def _section_at_tab(self, index: int) -> str | None:
+        """The id of the section whose tab this is, if it is one's."""
+        from .core import clipping
+        key = self.space_tabs.tabData(index) if index >= 0 else None
+        return next((o.id for o in clipping.sections_of(self.scene)
+                     if clipping.section_key(o.id) == key), None)
+
+    def place_section(self, section_id: str, layout_id: str | None = None):
+        """Open a sheet, or a new one, and start a detail of the section."""
+        from .core import clipping
+        from .core.layout import DETAIL_VIEWS
+        if layout_id is None:
+            had = {lay.id for lay in self.scene.layouts}
+            # a landscape A3; Properties changes its paper
+            self.run_command("layout", "New", "", "", "")
+            layout_id = next((lay.id for lay in self.scene.layouts
+                              if lay.id not in had), None)
+            if layout_id is None:
+                return
+        view = next((label for label, o in clipping.section_choices(
+            self.scene, DETAIL_VIEWS).items() if o.id == section_id), None)
+        if view is None:
+            return
+        self.switch_space(layout_id)
+        _view, ratio = getattr(self, "_detail_placement_settings",
+                               ("Top", 100.0))
+        self._detail_placement_settings = (view, ratio)
+        self.run_command("detail")
+
+    def rename_section(self, section_id: str,
+                       new_name: str | None = None) -> bool:
+        obj = self.scene.get(section_id)
+        if obj is None:
+            return False
+        if new_name is None:
+            from PySide6.QtWidgets import QInputDialog
+            new_name, ok = QInputDialog.getText(
+                self, "Rename section", "Name:", text=obj.name)
+            if not ok:
+                return False
+        new_name = new_name.strip()
+        if not new_name or new_name == obj.name:
+            return False
+        self.history.checkpoint("rename section", "model")
+        self.scene.update(section_id, name=new_name)
+        self.command_line.echo(f"Renamed section to '{new_name}'.")
+        return True
+
+    def _confirm_section_delete(self, obj, drawn: int) -> bool:
+        reply = QMessageBox.question(
+            self, "Delete section",
+            f"Delete '{obj.name}'?\n\n{drawn} object(s) drawn in it go "
+            "with it.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        return reply == QMessageBox.StandardButton.Yes
+
+    def delete_section(self, section_id: str) -> bool:
+        """Delete a section and its drawing, asking first if it has one."""
+        obj = self.scene.get(section_id)
+        if obj is None:
+            return False
+        drawn = sum(1 for o in self.scene.all()
+                    if o.in_section == section_id)
+        if drawn and not self._confirm_section_delete(obj, drawn):
+            return False
+        self.history.checkpoint("delete section", "model")
+        self.scene.remove(section_id)
+        self.command_line.echo(f"Deleted section '{obj.name}'.")
+        return True
 
     def rename_layout(self, lay, new_name: str | None = None) -> bool:
         """Rename a sheet, asking for the name if not given one."""
@@ -4267,8 +4430,111 @@ class MainWindow(QMainWindow):
         return True
 
     def _space_exists(self, space_id: str) -> bool:
-        return space_id == "model" or any(l.id == space_id
-                                          for l in self.scene.layouts)
+        return (space_id == "model"
+                or any(l.id == space_id for l in self.scene.layouts)
+                or self._section_of_tab(space_id) is not None)
+
+    @property
+    def open_tab(self) -> str:
+        """The tab that is open: "model", a sheet's id or a section's key.
+        A section is looked at in model space, so `space` says "model"."""
+        from .core import clipping
+        return self.space if self._section_tab is None \
+            else clipping.section_key(self._section_tab)
+
+    def _section_of_tab(self, space_id: str) -> str | None:
+        from .core import clipping
+        return next((o.id for o in clipping.sections_of(self.scene)
+                     if clipping.section_key(o.id) == space_id), None)
+
+    # A tab swaps what the main pane shows: its view, locks, display mode
+    # and view history, each tab with its own.
+
+    def _shelve(self, section=None) -> _Shelf:
+        vp, cam = self.viewport, self.viewport.camera
+        vp.land_flight()
+        return _Shelf(vp.view_state(), (cam.locked, cam.position_locked,
+                                        cam.target_locked),
+                      vp.display_mode, vp.view_history,
+                      vp._section_at if section else None)
+
+    def _unshelve(self, shelf: _Shelf, view: bool = True):
+        vp, cam = self.viewport, self.viewport.camera
+        cam.locked = cam.position_locked = cam.target_locked = False
+        if view:
+            vp.restore_view(shelf.view)
+        if vp.display_mode != shelf.mode:
+            vp.set_display_mode(shelf.mode)
+        cam.locked, cam.position_locked, cam.target_locked = shelf.locks
+        vp.view_history = shelf.history
+        vp.forget_view_moves()
+
+    def _enter_section_tab(self, section_id: str):
+        from .ui.camera import ViewHistory
+        vp, cam = self.viewport, self.viewport.camera
+        self._model_shelf = self._shelve()
+        self._section_tab = section_id
+        self._turning_tab = True
+        try:
+            cam.locked = cam.position_locked = cam.target_locked = False
+            vp.leave_section()          # a section opened in the Model tab
+            vp.open_section(section_id)
+            shelf = self._section_shelves.get(section_id)
+            if shelf is not None:
+                # moved since, it is framed afresh
+                self._unshelve(shelf, view=shelf.at == vp._section_at)
+            else:
+                vp.view_history = ViewHistory()
+                vp.forget_view_moves()
+        finally:
+            self._turning_tab = False
+
+    def _leave_section_tab(self):
+        section, self._section_tab = self._section_tab, None
+        if section is None:
+            return
+        self._turning_tab = True
+        try:
+            if self.viewport.section == section:
+                self._section_shelves[section] = self._shelve(section)
+            self._unshelve(self._model_shelf)
+            self._model_shelf = None
+        finally:
+            self._turning_tab = False
+        self.viewport.viewChanged.emit(self.viewport.view_title())
+
+    def _main_view_changed(self, _name: str):
+        """The main pane was turned away from the section whose tab is open:
+        to another section, whose tab that is then, or to a view of the
+        model, which is the Model tab's."""
+        if self._turning_tab or self._section_tab is None:
+            return
+        shown = self.viewport.section
+        if shown == self._section_tab:
+            return
+        if shown is not None:
+            self._section_tab = shown
+            self._refresh_space_tabs()
+            return
+        self._section_tab = None
+        self._unshelve(self._model_shelf, view=False)
+        self._model_shelf = None
+        self._arrange("model")
+        self._refresh_space_tabs()
+        self._let_go_of_the_unseen()
+        self._update_status()
+
+    def open_section_after(self, section_id: str):
+        """Open a section's tab once the command making it is done."""
+        self._section_to_open = section_id
+
+    def _open_new_section(self):
+        if self._section_to_open is None or self.processor.busy:
+            return
+        section, self._section_to_open = self._section_to_open, None
+        if self.scene.get(section) is not None:
+            from .core import clipping
+            self.switch_space(clipping.section_key(section))
 
     def _forget_space(self, space_id: str):
         """Drop what was remembered about a sheet that has gone."""
@@ -4278,7 +4544,7 @@ class MainWindow(QMainWindow):
         if self._tabs_updating or index < 0:
             return
         space_id = self.space_tabs.tabData(index)
-        if space_id and space_id != self.space:
+        if space_id and space_id != self.open_tab:
             self.switch_space(space_id)
 
     def switch_space(self, space_id: str):
@@ -4298,11 +4564,58 @@ class MainWindow(QMainWindow):
         # Nothing is remembered about a tab that has just gone: leaving the
         # sheet you deleted would otherwise file its arrangement again on
         # the way out, under an id no tab will ever ask for.
-        if space_id != self.space and self._space_exists(self.space):
-            self._space_states[self.space] = self.viewport_area.saveState()
-        self.space = space_id
-        self.viewport.set_space(space_id)
+        if space_id != self.open_tab and self._space_exists(self.open_tab):
+            self._space_states[self.open_tab] = self.viewport_area.saveState()
+        section = self._section_of_tab(space_id)
+        self._leave_section_tab()
+        self.space = "model" if section is not None else space_id
+        self.viewport.set_space(self.space)
+        # before the section frames itself, so it has the pane it will have
+        self._arrange(space_id)
+        if section is not None:
+            self._enter_section_tab(section)
         self._update_viewport_dock_title(self.viewport)
+        # Ask for the frame once the docks have stopped moving, never
+        # before: a dock put away and brought back loses the repaint it was
+        # waiting on, and a pane shown with none pending does not draw one.
+        # It blits whatever its buffer still holds, which is the space you
+        # just left. Only the panes on show — a pane put away has nowhere
+        # to draw, and gets its frame when the tab brings it back.
+        for pane in self.all_viewports():
+            pane.update()
+        self._set_active_viewport(self._pane_for_space(self.space))
+        self._refresh_space_tabs()
+        self.sheets_panel.set_open(self.space)
+        self._show_tools_of(self.space)
+        if section is not None:
+            self.command_line.echo(
+                f"Section '{self.scene.get(section).name}': what you draw "
+                "here stays in it.")
+        elif space_id == "model":
+            self.command_line.echo("Model space.")
+        else:
+            lay = next((l for l in self.scene.layouts
+                        if l.id == space_id), None)
+            if lay:
+                self.command_line.echo(
+                    f"Layout '{lay.name}' — 'detail' places a model view, "
+                    "'text'/'dim' annotate, double-click a detail to enter "
+                    "it.")
+        self._let_go_of_the_unseen()
+        self._update_status()
+        self.properties.refresh()       # different space, different selection
+
+    def _let_go_of_the_unseen(self):
+        """What is drawn in a section this tab does not show is not held
+        either, or Delete would take what nobody sees."""
+        seen = [i for i in self.selection.ids
+                if (o := self.scene.get(i)) is None
+                or not self.scene._drawn_elsewhere(o)]
+        if len(seen) != len(self.selection.ids):
+            self.selection.set(seen)
+
+    def _arrange(self, space_id: str):
+        """The panes as a tab was left, or as it first opens."""
         remembered = self._space_states.get(space_id)
         if remembered is not None:
             self.viewport_area.restoreState(remembered)
@@ -4313,30 +4626,6 @@ class MainWindow(QMainWindow):
             # A sheet opens as the sheet, filling the area. Put a model pane
             # beside it if you want one and the tab will keep it there.
             self._show_only(self.viewport)
-        # Ask for the frame once the docks have stopped moving, never
-        # before: a dock put away and brought back loses the repaint it was
-        # waiting on, and a pane shown with none pending does not draw one.
-        # It blits whatever its buffer still holds, which is the space you
-        # just left. Only the panes on show — a pane put away has nowhere
-        # to draw, and gets its frame when the tab brings it back.
-        for pane in self.all_viewports():
-            pane.update()
-        self._set_active_viewport(self._pane_for_space(space_id))
-        self._refresh_space_tabs()
-        self.sheets_panel.set_open(space_id)
-        self._show_tools_of(space_id)
-        if space_id == "model":
-            self.command_line.echo("Model space.")
-        else:
-            lay = next((l for l in self.scene.layouts
-                        if l.id == space_id), None)
-            if lay:
-                self.command_line.echo(
-                    f"Layout '{lay.name}' — 'detail' places a model view, "
-                    "'text'/'dim' annotate, double-click a detail to enter "
-                    "it.")
-        self._update_status()
-        self.properties.refresh()       # different space, different selection
 
     def _show_only(self, vp):
         """That pane, and nothing else, filling the viewport area."""
@@ -4904,6 +5193,15 @@ class MainWindow(QMainWindow):
 
 
 from PySide6.QtWidgets import QWidget
+
+
+class _Shelf(NamedTuple):
+    """How the main pane was left on a tab (see `_enter_section_tab`)."""
+    view: dict
+    locks: tuple
+    mode: str
+    history: object
+    at: tuple | None        # where the section was, for a section's
 
 
 class _SpaceTabs(QTabBar):

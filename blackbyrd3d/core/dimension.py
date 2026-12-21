@@ -41,6 +41,9 @@ STYLE_DEFAULTS = {
     # worked out for: shown while that is still what it measures.
     "alternate": "",
     "alternate_for": 0.0,
+    # Its text reads from the side its normal points to. Without this it
+    # reads from above, the front or the right, whichever way that is.
+    "from_normal": False,
 }
 
 
@@ -52,22 +55,29 @@ def _unit(v):
     return v / n
 
 
-def _reading_axes(u, n):
-    """The dimension's direction turned, if need be, so its text reads left
-    to right and upright on its plane, and the plane's normal turned to face
-    the one looking at it: up for a plan, out of the screen for an
-    elevation."""
+def faces_usual_side(n) -> bool:
+    """Whether a normal points up, to the front or to the right: where a
+    dimension is read from unless it says otherwise."""
     for ref in ((0., 0., 1.), (0., -1., 0.), (1., 0., 0.)):
         d = float(np.dot(n, ref))
         if abs(d) > 1e-9:
-            if d < 0:
-                n = -n
-            break
+            return d > 0
+    return True
+
+
+def _reading_axes(u, n, from_normal=False):
+    """The dimension's direction turned, if need be, so its text reads left
+    to right and upright on its plane, and the plane's normal turned to face
+    the one looking at it: up for a plan, out of the screen for an
+    elevation. `from_normal` leaves the normal, for a view from the other
+    side."""
+    if not from_normal and not faces_usual_side(n):
+        n = -n
     up = np.array([0., 0., 1.]) if abs(n[2]) < 0.999 else np.array([0., 1., 0.])
     right = np.cross(up, n)
     right = right / np.linalg.norm(right)
     if abs(n[2]) >= 0.999:
-        right = np.array([1., 0., 0.]) if n[2] > 0 else np.array([-1., 0., 0.])
+        right = np.array([1., 0., 0.])
     above = np.cross(n, right)
     angle = math.atan2(float(np.dot(u, above)), float(np.dot(u, right)))
     if angle <= -math.pi / 2 + 1e-9 or angle > math.pi / 2 + 1e-9:
@@ -201,7 +211,8 @@ class DimensionShape(TopoDS_Compound):
         """(origin, along, across, normal): the dimension line's start, its
         reading direction, the side its text is on, and its plane's
         normal."""
-        u, v, n = _reading_axes(np.asarray(self._u), np.asarray(self._n))
+        u, v, n = _reading_axes(np.asarray(self._u), np.asarray(self._n),
+                                self._style["from_normal"])
         return np.asarray(self._at), u, v, n
 
     def _local(self):
@@ -276,6 +287,15 @@ class DimensionShape(TopoDS_Compound):
             raise geometry.GeometryError("Dimension has nothing to draw")
         return geometry.make_compound(parts)
 
+    def apart(self):
+        """(lines, figures): what it is made of with its figures set apart,
+        the lines None when there are none; None when it has no figures or
+        they will not fill."""
+        lettering = getattr(self, "_lettering", None)
+        if lettering is None or self.fill() is None:
+            return None
+        return self._linework, lettering
+
     def drawn(self):
         """What a view draws: the lines, and the figures filled as editable
         text is, without their outlines. The shape itself when the figures
@@ -328,6 +348,24 @@ class DimensionShape(TopoDS_Compound):
                                 changes.get("p2", self._p2),
                                 changes.get("at", self._at),
                                 self._u, self._n, _style(style))
+
+    def read_from(self, toward):
+        """The dimension with its text reading from the side `toward`
+        points to; itself when it does, or is seen edge on from there."""
+        n = np.asarray(self._n)
+        lean = float(np.dot(n, _unit(toward)))
+        if abs(lean) < 0.1:
+            return self
+        if lean < 0:
+            n = 0.0 - n
+        behind = not faces_usual_side(n)
+        if behind == self._style["from_normal"] and (lean > 0 or not behind):
+            return self
+        return self._facing(n, dict(self._style, from_normal=behind))
+
+    def _facing(self, n, style):
+        return self._from_parts(self._p1, self._p2, self._at, self._u, n,
+                                style)
 
     def control_points(self) -> list:
         """What F10 shows of it: the two ends of its dimension line, by its
@@ -428,10 +466,15 @@ class DimensionShape(TopoDS_Compound):
 
     # --- saving -------------------------------------------------------------
 
+    def _saved_style(self) -> dict:
+        # an older release refuses a key it does not know
+        return {k: v for k, v in self._style.items()
+                if k != "from_normal" or v}
+
     def to_bytes(self):
         # without alternate units it is written as 0.13.0 wrote it, which
         # refuses a style key it does not know
-        style = {k: v for k, v in self._style.items()
+        style = {k: v for k, v in self._saved_style().items()
                  if k not in ("alternate", "alternate_for")
                  or self._style["alternate"]}
         header = json.dumps(dict(p1=self._p1, p2=self._p2, at=self._at,
@@ -507,7 +550,8 @@ class RadialDimensionShape(DimensionShape):
         return self.PREFIX + super().measurement_text
 
     def frame(self):
-        u, v, n = _reading_axes(np.asarray(self._u), np.asarray(self._n))
+        u, v, n = _reading_axes(np.asarray(self._u), np.asarray(self._n),
+                                self._style["from_normal"])
         return np.asarray(self._at), u, v, n
 
     def _toward(self):
@@ -607,7 +651,7 @@ class RadialDimensionShape(DimensionShape):
                 else:
                     # inside the circle the text stands over its line,
                     # along it, never struck through
-                    u, v, n = _reading_axes(d, n)
+                    u, v, n = _reading_axes(d, n, True)
                     # clear of the centre's cross and of the arrowhead
                     half = (x1 - x0) / 2
                     lo = 0.0 if self.DIAMETER else half + arrow / 2 + gap
@@ -789,7 +833,8 @@ class AngularDimensionShape(DimensionShape):
     def frame(self):
         start, mid, end, _a, _b, mid_dir, _r = self._arc_points()
         n = np.asarray(self._n)
-        u, v, n = _reading_axes(np.cross(n, mid_dir), n)
+        u, v, n = _reading_axes(np.cross(n, mid_dir), n,
+                                self._style["from_normal"])
         return mid, u, v, n
 
     def _build(self):
@@ -922,6 +967,9 @@ class AngularDimensionShape(DimensionShape):
         return self._made(moved(self._p1), moved(self._p2), moved(self._p3),
                           moved(self._at), _unit(n2), style)
 
+    def _facing(self, n, style):
+        return self._made(self._p1, self._p2, self._p3, self._at, n, style)
+
     def copy(self):
         return self._made(self._p1, self._p2, self._p3, self._at, self._n,
                           self._style)
@@ -933,7 +981,8 @@ class AngularDimensionShape(DimensionShape):
 
     def to_bytes(self):
         header = json.dumps(dict(vertex=self._p1, p2=self._p2, p3=self._p3,
-                                 at=self._at, n=self._n, style=self._style),
+                                 at=self._at, n=self._n,
+                                 style=self._saved_style()),
                             ensure_ascii=False).encode("utf-8")
         return ANGULAR_TAG + struct.pack("<I", len(header)) + header
 
@@ -966,6 +1015,7 @@ def _style(values: dict) -> dict:
     style["text"] = str(style["text"])
     style["alternate"] = str(style["alternate"] or "")
     style["alternate_for"] = float(style["alternate_for"] or 0.0)
+    style["from_normal"] = bool(style["from_normal"])
     style["font_family"] = str(style["font_family"] or "sans")
     if style["arrow"] not in ARROWS:
         style["arrow"] = "arrow"

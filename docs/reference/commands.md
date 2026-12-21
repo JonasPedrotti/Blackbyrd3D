@@ -108,6 +108,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `redoview` | Go forward again through the views `undoview` stepped back through. |
 | `rendered` (`render`) | Environment-lit display with materials and a ground shadow. |
 | `right` | Look at the model from the right. |
+| `sectionview` (`sv`, `elevation`) | Draw a section line across the plan, then click the side to look toward: it becomes a section with a view of its own, cut along the line and drawn square on. In front of the model it is an elevation. Move or turn the section and its view follows. Each has a tab beside Model, and what is drawn there in lines, text, dimensions and hatches stays in it. |
 | `selclippingplane` | Select every clipping plane object. |
 | `shaded` (`sh`) | Shaded display. |
 | `showedges` | Highlight all edges or only the naked edges of objects. |
@@ -138,7 +139,7 @@ Commands that need a file open a filtered chooser by default. Append
 | Command | Does |
 |---|---|
 | `annotedit` (`editnote`, `edittext`) | Edit the annotation nearest a picked point (text, style). |
-| `detail` | Draw a detail on the layout, a window showing the model from a view at a scale. |
+| `detail` | Draw a detail on the layout, a window showing the model from a view at a scale. **View** also lists the drawing's sections: a section comes in square on, cut and with its view locked, and Enter at the second corner makes the frame as big as the whole section. |
 | `detailborder` | Show or hide the border of the detail you are in. |
 | `detaildelete` | Delete the detail you are in. |
 | `detaillock` | Lock or unlock a detail's view and scale; its frame still moves. |

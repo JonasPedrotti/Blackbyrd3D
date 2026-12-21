@@ -16,6 +16,7 @@ import uuid
 from dataclasses import dataclass, field, fields, replace
 
 from ..utils.units import TO_MM, format_length, paper_units, parse_length
+from . import clipping
 
 # landscape (width, height) in mm
 PAPER_SIZES = {
@@ -91,6 +92,11 @@ class DetailView:
     label_height: float = LABEL_HEIGHT
     label_background: bool = False         # white behind the label
     section_offset: float | None = None   # cut plane distance from target
+    # the section this detail shows (core/clipping.py), by id, with its
+    # name and the (middle, normal) it was last aimed at
+    section: str = ""
+    section_name: str = ""
+    section_at: list | None = None
     # layers this detail leaves out, as Rhino's per-detail visibility does
     # (a sublayer goes with its parent); the model itself is untouched
     hidden_layers: list = field(default_factory=list)
@@ -119,6 +125,7 @@ class DetailView:
         layers = scene.layers.with_descendants(self.hidden_layers) \
             if self.hidden_layers else set()
         out = {o.id for o in scene.all() if o.layer_id in layers}
+        out |= clipping.foreign_to(scene, self.id)
         if scene.showing_only is None:
             out.update(self.hidden_objects)
         return out
@@ -140,21 +147,23 @@ def label_height_of(detail) -> float:
     return height if height > 0 else LABEL_HEIGHT
 
 
-def detail_label_lines(detail, units: str, extra: str = "") -> list:
-    """What a detail's label says, top line first: its title, then its
-    scale (with `extra` after it), each only when there is one to show."""
+def detail_label_lines(detail, units: str) -> list:
+    """What a detail's label says, top line first: its title, or the name
+    of the section it shows, then its scale, each only when there is one
+    to show."""
     lines = []
-    if detail.label_title.strip():
-        lines.append(detail.label_title.strip())
+    title = detail.label_title.strip()
+    if title or (detail.show_label and detail.section_name):
+        lines.append(title or detail.section_name)
     if detail.show_label:
-        lines.append(detail.scale_text(units) + extra)
+        lines.append(detail.scale_text(units))
     return lines
 
 
-def detail_label_placed(detail, units: str, extra: str = "") -> list:
+def detail_label_placed(detail, units: str) -> list:
     """The label's lines as (text, x, baseline y, "left" or "right") in
     paper mm, set in from the detail's chosen corner by its offset."""
-    lines = detail_label_lines(detail, units, extra)
+    lines = detail_label_lines(detail, units)
     if not lines:
         return []
     corner = (detail.label_corner if detail.label_corner in LABEL_CORNERS
@@ -1081,9 +1090,11 @@ DETAIL_MODES = ("Technical", "Wireframe", "Shaded", "Ghosted", "Plaster",
 
 
 def detail_view_name(detail) -> str | None:
-    """The named view a detail looks along, or None when it was aimed by
-    hand."""
+    """The section a detail shows or the named view it looks along, or None
+    when it was aimed by hand."""
     from ..ui.camera import STANDARD_VIEWS
+    if detail.section_name:
+        return detail.section_name
     for name in DETAIL_VIEWS:
         azimuth, elevation = STANDARD_VIEWS[name.lower()]
         delta = (detail.azimuth - azimuth + math.pi) % (2 * math.pi) - math.pi
@@ -1092,6 +1103,71 @@ def detail_view_name(detail) -> str | None:
                 and math.isclose(detail.elevation, elevation, abs_tol=2e-3)):
             return name
     return None
+
+
+NO_SECTION = {"section": "", "section_name": "", "section_at": None}
+
+
+def detail_at_section(section) -> dict:
+    """The fields that make a detail show a section: square on, in the
+    middle of what there is to see. {} when its plane cannot be read."""
+    import numpy as np
+    at = clipping.plane_of(section)
+    if at is None:
+        return {}
+    middle, normal = (np.asarray(v, float) for v in at)
+    azimuth, elevation = clipping.facing(normal)
+    bounds = clipping.section_bounds(section._scene, section)
+    centre = middle if bounds is None else (bounds[0] + bounds[1]) / 2
+    target = centre - normal * float(normal @ (centre - middle))
+    return {"section": section.id, "section_name": section.name,
+            "section_at": [[float(c) for c in v] for v in at],
+            "azimuth": azimuth, "elevation": elevation,
+            "perspective": False, "target": [float(c) for c in target]}
+
+
+def section_frame_size(detail, section) -> tuple:
+    """(w, h) in paper mm of a frame that holds the whole section at the
+    detail's scale, with room round it for the label and the marks."""
+    import numpy as np
+    bounds = clipping.section_bounds(section._scene, section)
+    if bounds is None:
+        return detail.w, detail.h
+    _d, right, up = detail_basis(detail)
+    size = np.asarray(bounds[1], float) - np.asarray(bounds[0], float)
+    return tuple(float(np.abs(axis) @ size) / detail.scale_denom + 24.0
+                 for axis in (right, up))
+
+
+def follow_sections(scene) -> None:
+    """Keep every detail that shows a section square on it, wherever it was
+    moved, turned or renamed to since. Safe to run again, and after an undo
+    of either the model or the sheets. A deleted section leaves the detail
+    as it was, still knowing it should an undo bring it back."""
+    import numpy as np
+    placing = [scene.placing_detail] if scene.placing_detail else []
+    for detail in [d for lay in scene.layouts for d in lay.details] + placing:
+        if not detail.section:
+            continue
+        obj = scene.objects.get(detail.section)
+        if not clipping.is_section(obj):
+            detail.section_name = ""
+            continue
+        detail.section_name = obj.name
+        at = clipping.plane_of(obj)
+        if at is None:
+            continue
+        now = [[float(c) for c in v] for v in at]
+        was = detail.section_at
+        if was == now:
+            continue
+        if was is not None:
+            carry = clipping.plane_to_plane(was, now)
+            detail.target = [float(c) for c in (
+                carry[:3, :3] @ np.asarray(detail.target, float)
+                + carry[:3, 3])]
+        detail.azimuth, detail.elevation = clipping.facing(at[1])
+        detail.section_at = now
 
 
 def detail_aimed_at(detail, name: str, bounds) -> dict:
@@ -1106,7 +1182,7 @@ def detail_aimed_at(detail, name: str, bounds) -> dict:
     azimuth, elevation = STANDARD_VIEWS[name.lower()]
     perspective = name.lower() == "perspective"
     fields = {"azimuth": azimuth, "elevation": elevation,
-              "perspective": perspective}
+              "perspective": perspective, **NO_SECTION}
     if all(getattr(detail, key) == value for key, value in fields.items()):
         return {}
     if perspective and not detail.perspective and bounds is not None:

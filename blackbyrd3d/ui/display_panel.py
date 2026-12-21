@@ -141,7 +141,7 @@ class DisplaySettingsDialog(QDialog):
         self.viewport = viewport
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle(
-            f"Display settings · {viewport._view_name.capitalize()}")
+            f"Display settings · {viewport.view_title()}")
         self.setMinimumWidth(300)
         self.panel = DisplayPanel(lambda: viewport, self)
         layout = QVBoxLayout(self)

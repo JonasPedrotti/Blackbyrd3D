@@ -53,6 +53,12 @@ def _turned(p, anchor, axis, degrees):
             + k * float(np.dot(k, v)) * (1.0 - math.cos(a)))
 
 
+def _unseen(vp) -> set:
+    """What a pane does not show and so is not snapped to in it."""
+    unseen = getattr(vp, "_unseen", None)
+    return set() if unseen is None else set(unseen(vp.cut_key))
+
+
 def _alt_held(modifiers) -> bool:
     """Alt state, robust to a Qt KeyboardModifiers flag or a plain int."""
     m = getattr(modifiers, "value", modifiers)          # Qt flag -> int
@@ -302,6 +308,7 @@ class Gumball:
             hider = getattr(vp, "snap_hider", None)
             shown = getattr(vp, "shown_control_points", None)
             snap = snaps.find(vp._eye(), px, py, vp.width(), vp.height(),
+                              exclude_ids=_unseen(vp),
                               hidden=hider() if hider else None,
                               shown_points=shown() if shown else None)
             vp._active_snap = snap
@@ -2186,6 +2193,7 @@ class Gumball:
         if snaps is None or context is None:
             return None
         ids, extra, carried, shown = context
+        ids = set(ids or ()) | _unseen(vp)
         moving = (carried, free) if carried and free is not None else None
         hider = getattr(vp, "snap_hider", None)
         snap = snaps.find(vp._eye(), px, py, vp.width(), vp.height(),

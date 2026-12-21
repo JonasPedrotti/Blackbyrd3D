@@ -8,9 +8,9 @@ from ..core import clipping
 from ..core import geometry as g
 from ..core.layout import (
     DETAIL_MODES, DETAIL_VIEWS, PAPER_SIZES, DetailView, Layout, LinearDim,
-    TextNote, annotation_style, default_note_height, format_scale,
-    hatch_patterns_of, parse_scale, pattern_label, pattern_named,
-    unique_layout_name,
+    NO_SECTION, TextNote, annotation_style, default_note_height,
+    detail_at_section, format_scale, hatch_patterns_of, parse_scale,
+    pattern_label, pattern_named, section_frame_size, unique_layout_name,
 )
 from ..utils.units import TO_MM, format_paper_size, paper_units
 # a detail view named "front" should look where the front view looks
@@ -227,7 +227,16 @@ def _fit_pending_detail(detail, bounds):
 @command("detail", space="paper")
 def cmd_detail(ctx):
     """Draw a detail on the layout, a window showing the model from a view at a
-    scale."""
+    scale. **View** also lists the drawing's sections: a section comes in
+    square on, cut and with its view locked, and Enter at the second corner
+    makes the frame as big as the whole section."""
+    try:
+        yield from _place_detail(ctx)
+    finally:
+        ctx.scene.placing_detail = None
+
+
+def _place_detail(ctx):
     lay = _active_layout(ctx)
     if lay is None:
         ctx.echo("Switch to a layout first (create one with 'layout').")
@@ -237,14 +246,16 @@ def cmd_detail(ctx):
     units = ctx.scene.units
     # remembered as the ratio it was, which is the same in any units
     view, ratio = getattr(owner, "_detail_placement_settings", ("Top", 100.0))
+    sections = clipping.section_choices(ctx.scene, DETAIL_VIEWS)
+    if view not in DETAIL_VIEWS and view not in sections:
+        view = "Top"
     bounds = ctx.scene.bbox()
     target = [0.0, 0.0, 0.0]
     if bounds is not None:
         target = [(a + b) / 2 for a, b in zip(bounds[0], bounds[1])]
-    az, el = _VIEW_ANGLES[view.lower()]
+    az, el = _VIEW_ANGLES["top"]
     # Keep one identity throughout placement, for the detail rendering cache.
     detail = DetailView(azimuth=az, elevation=el, target=target,
-                        perspective=(view == "Perspective"),
                         scale_denom=float(ratio) / TO_MM[units],
                         display_mode="wireframe")
     if bounds is not None:
@@ -254,28 +265,61 @@ def cmd_detail(ctx):
     c1 = None
     fit_model = False
 
+    def _aim():
+        if view in sections:
+            fields = detail_at_section(sections[view])
+        else:
+            az, el = _VIEW_ANGLES[view.lower()]
+            fields = {**NO_SECTION, "azimuth": az, "elevation": el,
+                      "perspective": view == "Perspective",
+                      "target": list(target)}
+        for key, value in fields.items():
+            setattr(detail, key, value)
+
+    def _whole_section():
+        """The corner across from the first that takes in all of the
+        section, on the side of the sheet with the room."""
+        w, h = section_frame_size(detail, sections[view])
+        x = c1[0] + (w if c1[0] <= lay.paper_w / 2 else -w)
+        y = c1[1] + (h if c1[1] <= lay.paper_h / 2 else -h)
+        on = (min(max(x, 0.0), lay.paper_w), min(max(y, 0.0), lay.paper_h))
+        if on != (x, y):
+            ctx.echo(f"{view} is larger than the sheet at "
+                     f"{detail.scale_text(units)}; a smaller scale shows "
+                     "all of it.")
+        return (*on, 0.0)
+
     def _frame_to(p):
         x, y, w, h = _frame(c1, p)
         if w < 1 or h < 1:
             return None
         detail.x, detail.y, detail.w, detail.h = x, y, w, h
         if fit_model:
-            _fit_pending_detail(detail, bounds)
+            box = (clipping.section_bounds(ctx.scene, sections[view])
+                   if view in sections else None) or bounds
+            _fit_pending_detail(detail, box)
+            if view in sections:
+                _aim()          # the fit looks at the middle of the model
         return detail
 
+    _aim()
+    ctx.scene.placing_detail = detail
     while True:
         stage = ("First corner of detail (on the paper)" if c1 is None
-                 else "Opposite corner")
+                 else "Opposite corner, or Enter for the whole section"
+                 if view in sections else "Opposite corner")
         setting = "Fit model" if fit_model else detail.scale_text(units)
         value = yield PointReq(
             f"{stage} · {view} · {setting}",
             extra_options=("View", "Scale", "Fit"),
+            allow_empty=c1 is not None and view in sections,
             preview_fn=_frame_to if c1 is not None else None)
         if isinstance(value, str) and value == "View":
             view = yield OptionReq(
-                "View direction", options=list(DETAIL_VIEWS), default=view)
-            detail.azimuth, detail.elevation = _VIEW_ANGLES[view.lower()]
-            detail.perspective = view == "Perspective"
+                "View direction", options=[*DETAIL_VIEWS, *sections],
+                default=view)
+            _aim()
+            ctx.scene.notify("layouts")
         elif isinstance(value, str) and value == "Scale":
             scale_text = yield TextReq("Scale (e.g. 1:10, 1:50)",
                                        default=detail.scale_text(units))
@@ -292,7 +336,7 @@ def cmd_detail(ctx):
         elif c1 is None:
             c1 = value
         else:
-            c2 = value
+            c2 = _whole_section() if value is None else value
             break
 
     x, y, w, h = _frame(c1, c2)
@@ -301,7 +345,9 @@ def cmd_detail(ctx):
         return
     _frame_to(c2)
     detail.display_mode = "technical"
-    detail.show_hidden = True
+    # a section shows what is cut and what lies behind it, no more
+    detail.show_hidden = view not in sections
+    detail.locked = view in sections
     lay.details.append(detail)
     owner._detail_placement_settings = (view,
                                         detail.scale_denom * TO_MM[units])
@@ -471,7 +517,7 @@ def cmd_make2d(ctx):
     objs = yield SelectReq(
         "Select objects to project (Enter = all visible)", min_count=0)
     if not objs:
-        objs = ctx.scene.visible_objects()
+        objs = ctx.scene.shown_objects()
         objs = [o for o in objs
                 if not ctx.scene.layers.get(o.layer_id).name.startswith(
                     "Make2D")]
@@ -682,8 +728,9 @@ def _dim_in_the_model(ctx):
     style = _dim_style_for(ctx, p1, p2)
     if ctx.opt("Direction", "Auto") == "Auto" and _on_a_slant(cp, p1, p2):
         try:
-            shape = DimensionShape(p1, p2, p1, direction=np.subtract(p2, p1),
-                                   normal=_slant_normal(cp, p1, p2), **style)
+            shape = _read_from_here(ctx, DimensionShape(
+                p1, p2, p1, direction=np.subtract(p2, p1),
+                normal=_slant_normal(cp, p1, p2), **style))
         except g.GeometryError:
             ctx.echo("Nothing to measure between those points.")
             return
@@ -695,10 +742,9 @@ def _dim_in_the_model(ctx):
 
     def made(at):
         try:
-            return DimensionShape(p1, p2, at,
-                                  direction=_dim_direction(ctx, cp, p1, p2,
-                                                           at),
-                                  normal=tuple(cp.normal), **style)
+            return _read_from_here(ctx, DimensionShape(
+                p1, p2, at, direction=_dim_direction(ctx, cp, p1, p2, at),
+                normal=tuple(cp.normal), **style))
         except g.GeometryError:
             return None
 
@@ -713,6 +759,21 @@ def _dim_in_the_model(ctx):
     ctx.select_result([obj])
     ctx.echo(f"Dimension placed: {shape.label}. Edit its text height, "
              "decimals and suffix in Properties.")
+
+
+def _read_from_here(ctx, shape):
+    """A new dimension with its text turned to the one drawing it."""
+    from ..core.layout import detail_basis
+    vp = ctx.viewport
+    eye, cam = None, getattr(vp, "camera", None)
+    if getattr(vp, "space", "model") != "model":
+        detail = vp.layout_view._entered()
+        eye = detail_basis(detail)[0] if detail is not None else None
+    elif getattr(vp, "section", None) is not None:
+        eye = ctx.cplane.normal
+    elif cam is not None and cam.projection == "parallel":
+        eye = np.subtract(cam.position, cam.target)
+    return shape if eye is None else shape.read_from(eye)
 
 
 def _on_a_slant(cp, p1, p2) -> bool:
@@ -774,6 +835,7 @@ def _dim_style_for(ctx, p1, p2) -> dict:
             style = obj.shape.style
             style["text"] = ""
             style["arrow"] = "tick"
+            style["from_normal"] = False
             return style
     length = float(np.linalg.norm(np.subtract(p2, p1)))
     height = _nice(length / 25)
@@ -1464,7 +1526,8 @@ def _radial_dim_in_the_model(ctx, types: list):
 
     def made(at):
         try:
-            return kind()(center, point, at, normal=normal, **style)
+            return _read_from_here(ctx, kind()(center, point, at,
+                                               normal=normal, **style))
         except g.GeometryError:
             return None
 
@@ -1565,8 +1628,8 @@ def _angle_dim_in_the_model(ctx):
 
     def made(at):
         try:
-            return AngularDimensionShape(vertex, p2, p3, at, normal=normal,
-                                         **style)
+            return _read_from_here(ctx, AngularDimensionShape(
+                vertex, p2, p3, at, normal=normal, **style))
         except g.GeometryError:
             return None
 
