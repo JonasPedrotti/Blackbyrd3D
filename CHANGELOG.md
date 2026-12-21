@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Merge coplanar faces works beside round ones.** Flat faces a hair
+  out of line stayed split when the solid also had a curved face.
 - **Extrude goes out of standing curves.** A flat curve extrudes along
   its own normal, sideways when it stands; the new Direction option sets
   another way by two points or an axis.
