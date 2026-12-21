@@ -117,6 +117,10 @@ def copied_group(group_id: str | None, fresh: dict) -> str | None:
                           for step in group_chain(group_id))
 
 
+# What a mesh's edges plot at when nothing says, in mm on the paper.
+MESH_PRINT_MM = 0.09
+
+
 @dataclass
 class SceneObject:
     id: str
@@ -958,11 +962,12 @@ class Scene:
         """The pen width, in mm, a plot draws this object with.
 
         An object's own width if it has one, or else its layer's; 0 means
-        the device default, the same as Rhino's PlotWeight.
+        the device default, the same as Rhino's PlotWeight. A mesh left at
+        the default draws finer: its edges are many and close together.
         """
-        if obj.print_width is not None:
-            return obj.print_width
-        return self.layers.get(obj.layer_id).print_width
+        width = (obj.print_width if obj.print_width is not None
+                 else self.layers.get(obj.layer_id).print_width)
+        return MESH_PRINT_MM if width == 0 and obj.kind == "mesh" else width
 
     def screen_width_of(self, obj: SceneObject) -> float:
         """The width an object's edges draw at on screen, in pixels.
