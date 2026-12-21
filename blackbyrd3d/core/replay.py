@@ -311,11 +311,11 @@ def _moved(shape, values):
     """`shape` moved as a journal's "mv" recorded: a kernel shape under
     that location, text and hatches transformed by it."""
     from OCP.gp import gp_Trsf
+    import numpy as np
     from . import blocks
-    if not blocks.shareable(shape):
-        import numpy as np
-        m = np.eye(4)
-        m[:3] = np.asarray(values, float).reshape(3, 4)
+    m = np.eye(4)
+    m[:3] = np.asarray(values, float).reshape(3, 4)
+    if not blocks.shareable(shape) or not blocks.rigid(m):
         return geometry.apply_matrix(shape, m)
     trsf = gp_Trsf()
     trsf.SetValues(*values)

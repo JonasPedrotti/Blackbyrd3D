@@ -1924,6 +1924,7 @@ class MainWindow(QMainWindow):
                 return
             shape = self.processor.preview_for(self._cursor_preview[1])
         else:
+            self.processor.put_back()
             shape = self._standing_ghost()
         # every pane. A ghost is a shape in the world, not a picture belonging
         # to one view, and the pane you are drawing in is whichever one the

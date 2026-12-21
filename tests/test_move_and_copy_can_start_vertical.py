@@ -121,6 +121,7 @@ def test_configured_presets_offer_the_next_prompt_and_keep_the_vertical_result(
     window._set_active_viewport(top)
     obj = _box(window.scene)
     original = obj.shape
+    obj.mesh                            # as drawn: meshing marks the shape
     original_bytes = g.shape_to_bytes(original)
     if preselected:
         window.selection.set([obj.id])

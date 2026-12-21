@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Big groups move, scale, mirror and copy fluidly.** Floor plans of
+  thousands of curves follow the cursor at once, without the wait of
+  several seconds on picking, starting and letting go.
+
 ## 0.21.1
 
 - **Meshes show in Technical details.** Their edges and outlines are drawn

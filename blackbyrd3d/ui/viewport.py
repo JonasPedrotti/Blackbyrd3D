@@ -253,6 +253,7 @@ out vec3 vNormal;
 out vec3 vPosView;
 out float vCurv;
 out float vWorldZ;
+flat out int vMirrored;     // carried by a mirror, which swaps front and back
 uniform int uClipCount;
 uniform vec4 uClips[4];
 out float gl_ClipDistance[4];
@@ -261,6 +262,7 @@ void main() {
     for (int i = 0; i < uClipCount; ++i)
         gl_ClipDistance[i] = dot(uClips[i], vec4(pos, 1.0));
 
+    vMirrored = determinant(mat3(uView)) < 0.0 ? 1 : 0;
     vNormal = mat3(uView) * nrm;
     vPosView = (uView * vec4(pos, 1.0)).xyz;
     vCurv = curv;
@@ -274,6 +276,7 @@ in vec3 vNormal;
 in vec3 vPosView;
 in float vCurv;
 in float vWorldZ;
+flat in int vMirrored;
 uniform vec3 uColor;
 uniform float uAlpha;
 uniform int uZebra;
@@ -292,7 +295,8 @@ void main() {
         return;
     }
     vec3 n = normalize(vNormal);
-    if (!gl_FrontFacing) n = -n;
+    bool front = gl_FrontFacing != (vMirrored == 1);
+    if (!front) n = -n;
     vec3 l = normalize(-vPosView);
     float diff = max(dot(n, l), 0.0);
     if (uCurvRange > 0.0) {
@@ -356,7 +360,7 @@ void main() {
         // a bright sky over a grey floor, in world space so faces keep their
         // tone as the view turns, a gentle key from the camera, and faces
         // seen edge-on darkened a little the way occlusion darkens creases
-        float up = (gl_FrontFacing ? vWorldZ : -vWorldZ) * 0.5 + 0.5;
+        float up = (front ? vWorldZ : -vWorldZ) * 0.5 + 0.5;
         float sky = mix(0.58, 0.86, up);
         vec3 key = normalize(vec3(-0.35, 0.45, 0.82));
         float dk = max(dot(n, key), 0.0);
@@ -2195,6 +2199,7 @@ class Viewport(QOpenGLWidget):
         self._locked_pool_kept = None
         self._batch_plan_kept = None           # see _batch_plan
         self._batch_base_kept = None           # see _batch_base
+        self._carried_items = []               # see _draw_carried_origins
         self._plan_moved = None                # see _moved_plan
         self._split_kept = None                # see _split_for_frame
         self._picked_looks: dict = {}          # see _picked_look
@@ -3928,14 +3933,16 @@ class Viewport(QOpenGLWidget):
             self._nudge_curves(False)
 
     def _draw_carried_origins(self, mvp, clips):
-        """Where a Move or Rotate picked its objects up, as grey lines
-        only, while they are carried to the cursor."""
-        live = self._live_preview() if self.point_mode else {}
-        if not live:
+        """Where a transform command picked its objects up, as grey lines
+        only, while they are carried to the cursor. From the batches the
+        frame drew them with: one at a time, a plan of thousands took over
+        a second a frame."""
+        if not self.point_mode or not self._live_preview():
             return
         mvp = np.asarray(mvp, np.float64)
-        for obj_id in live:
-            gpu = self._gpu.get(obj_id)
+        for item in self._carried_items:
+            gpu = (item.gpu if isinstance(item, _Batch)
+                   else self._gpu.get(item.id))
             if gpu is None or not (gpu.line_count or gpu.thick_count):
                 continue
             if clips:
@@ -4052,6 +4059,10 @@ class Viewport(QOpenGLWidget):
         # frames draw an object at a time.
         single = objects + see_through
         objects = batched + see_through
+        self._carried_items = [
+            o for o in objects
+            if (o.look[7] if isinstance(o, _Batch) else o.id in live)
+        ] if live else []
         objects = self._cull(mvp, objects, keep=live)
         ghost_depth = mode == "ghosted"
         if ghost_depth:
@@ -4561,7 +4572,14 @@ class Viewport(QOpenGLWidget):
         # Only the stretches holding something set apart or picked are run
         # again: every other one comes out as it did with neither.
         index = self._plan_index
-        special = apart | set(live)
+        # What a drag carries by one matrix is usually all that is picked,
+        # and is then the picked stretches themselves under that matrix:
+        # run again, a plan's batches were all built anew as a drag began.
+        by = None
+        if (live and live.keys() == picked
+                and len({id(m) for m in live.values()}) == 1):
+            by = next(iter(live.values()))
+        special = apart if by is not None else apart | set(live)
         aside = {where[i] for i in (index.get(oid) for oid in special)
                  if i is not None and plan[i][2] is not None}
         counts = {}
@@ -4579,12 +4597,18 @@ class Viewport(QOpenGLWidget):
                 if counts[k] != starts[k + 1] - starts[k]:
                     items.extend(self._assemble(plan, starts[k],
                                                 starts[k + 1], (), built,
-                                                picked))
+                                                picked, live))
                     continue
                 # picked whole, as a click on a group picks a plan
-                items.extend(self._kept_run(gold, before and before[1], k,
-                                            plan, starts, built,
-                                            picked))
+                part = self._kept_run(gold, before and before[1], k, plan,
+                                      starts, built, picked)
+                if by is not None:
+                    for batch in part:
+                        if isinstance(batch, _Batch):
+                            self._dress(batch,
+                                        self._carried_look(batch.look, by),
+                                        plan[starts[k]][0].id)
+                items.extend(part)
                 continue
             items.extend(self._kept_run((runs, looks),
                                         before and before[0], k, plan, starts,

@@ -215,12 +215,16 @@ def pytest_collection_modifyitems(config, items):
 
 
 def shown(proc, ghost):
-    """What a transform's preview shows: its ghost, or else the objects it
-    carries by a matrix (Move and Rotate, see transform._carried), as one
-    compound to measure."""
+    """What a transform's preview shows: its ghost, for copies the lines of
+    their meshes, or else the objects it carries by a matrix (see
+    transform._carry), as one compound to measure."""
+    from blackbyrd3d.core import geometry as g
+    from blackbyrd3d.core.tessellate import DisplayMesh
+    if isinstance(ghost, DisplayMesh):
+        return g.make_compound([g.make_line(tuple(a), tuple(b))
+                                for a, b in ghost.edge_segments.tolist()])
     if ghost is not None:
         return ghost
-    from blackbyrd3d.core import geometry as g
     selection = proc.ctx.selection
     carried = getattr(selection, "live_preview", None) or {}
     if not carried:

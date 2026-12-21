@@ -81,7 +81,5 @@ def test_an_alt_drag_with_the_gumball_keeps_the_group(env):
     scene = env[0]
     originals = _grouped(scene)
     fake = SimpleNamespace(vp=SimpleNamespace(scene=scene))
-    regroup = {}
-    for i in sorted(originals):
-        Gumball._copy_of(fake, scene.get(i), regroup)
+    Gumball._copies_of(fake, [scene.get(i) for i in sorted(originals)])
     _assert_regrouped(_copies(scene, originals))

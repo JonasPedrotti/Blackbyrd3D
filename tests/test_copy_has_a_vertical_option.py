@@ -12,7 +12,7 @@ from blackbyrd3d.app import MainWindow
 from blackbyrd3d.commands.base import PointReq, SelectReq
 from blackbyrd3d.core import cplane as cp
 from blackbyrd3d.core import geometry as g
-from blackbyrd3d.core.tessellate import tessellate
+from blackbyrd3d.core.tessellate import DisplayMesh, tessellate
 
 
 BASE = (4.0, 7.0, 3.0)
@@ -72,9 +72,12 @@ def _copies(scene, originals):
 
 
 def _assert_translated(shape, original, offset):
-    for actual, before in zip(g.bbox(shape), g.bbox(original)):
+    ghost = isinstance(shape, DisplayMesh)
+    for actual, before in zip(shape.bounds() if ghost else g.bbox(shape),
+                              g.bbox(original)):
         expected = tuple(float(c) for c in np.asarray(before) + offset)
-        assert actual == pytest.approx(expected, abs=1e-6)
+        assert tuple(actual) == pytest.approx(
+            expected, abs=1e-5 if ghost else 1e-6)
 
 
 @pytest.mark.parametrize("stage", ["selection", "base", "target", "repeated-target"])
@@ -123,6 +126,8 @@ def test_vertical_projects_a_copy_and_its_pure_preview_onto_the_base_normal(
     _plane(ctx, plane)
     untouched = scene.add(g.make_box((50, 40, 30), 2, 3, 4), name="Leave this")
     obj = _start(scene, selection, proc, base=None)
+    for each in scene.all():
+        each.mesh                       # as drawn: meshing marks the shape
     originals = {o.id: g.shape_to_bytes(o.shape) for o in scene.all()}
     original = obj.shape
     if enable_at == "base":
@@ -148,7 +153,7 @@ def test_vertical_projects_a_copy_and_its_pure_preview_onto_the_base_normal(
     made = _copies(scene, originals)
     assert len(made) == 1 and made[0].id != obj.id
     _assert_translated(made[0].shape, original, offset)
-    assert _geometry(made[0].shape) == _geometry(ghost)
+    assert _geometry(made[0].shape) == _geometry(g.translate(original, tuple(offset)))
     assert proc.busy and isinstance(proc.request, PointReq), "Copy waits for another target"
     assert dict(proc.option_chips())["Vertical"] == "Yes"
     assert g.shape_to_bytes(scene.get(obj.id).shape) == originals[obj.id]
@@ -179,8 +184,9 @@ def test_vertical_copies_accept_signed_zero_and_unit_distances_without_mouse_aim
     proc.provide_text(text)
     made = _copies(scene, [obj.id])
     assert len(made) == 1, "The distance must create a copy instead of requesting coordinates"
+    moved = g.translate(original, tuple(distance * np.asarray(plane.normal)))
     _assert_translated(made[0].shape, original, distance * plane.normal)
-    assert _geometry(made[0].shape) == _geometry(ghost)
+    assert _geometry(made[0].shape) == _geometry(moved)
     assert _geometry(scene.get(obj.id).shape) == _geometry(original)
     assert proc.busy
     proc.provide_text("")
@@ -308,7 +314,8 @@ def test_repeated_copies_keep_original_sources_metadata_and_undo_redo(env, verti
         request = proc.request
         ghost = proc.preview_for(target)
         expected = g.make_compound([g.translate(originals[obj.id], offset) for obj in sources])
-        assert _geometry(ghost) == _geometry(expected), "Only the original selection is previewed"
+        np.testing.assert_allclose(ghost.bounds(), tessellate(expected).bounds(), atol=1e-5,
+                                   err_msg="Only the original selection is previewed")
         assert _state(scene, selection, history) == before
         assert proc.request is request
 
@@ -316,7 +323,7 @@ def test_repeated_copies_keep_original_sources_metadata_and_undo_redo(env, verti
 
         made = _copies(scene, previous)
         assert len(made) == 2, "Every target copies both original sources exactly once"
-        assert _geometry(g.make_compound([obj.shape for obj in made])) == _geometry(ghost)
+        assert _geometry(g.make_compound([obj.shape for obj in made])) == _geometry(expected)
         for copy, source in zip(made, sources):
             _assert_translated(copy.shape, originals[source.id], offset)
             for field in ("layer_id", "color", "material", "annotation"):
@@ -370,6 +377,10 @@ def _start_window(window):
     return obj
 
 
+def _corners(points):
+    return np.unique(np.round(np.asarray(points, float), 4), axis=0)
+
+
 def _assert_all_panes_show(window, expected):
     mesh = tessellate(expected)
     panes = list(window.all_viewports())
@@ -378,7 +389,8 @@ def _assert_all_panes_show(window, expected):
         assert pane._ghost is not None, f"{pane._view_name} must show the pending copy"
         triangles, segments = pane._ghost_geometry()
         np.testing.assert_allclose(segments, mesh.edge_segments.reshape(-1, 3), rtol=0, atol=1e-5)
-        np.testing.assert_allclose(triangles, mesh.vertices[mesh.triangles.ravel()], rtol=0, atol=1e-5)
+        # corners, not triangles: a flat side may be split along either diagonal
+        np.testing.assert_allclose(_corners(triangles), _corners(mesh.vertices), rtol=0, atol=1e-5)
 
 
 @pytest.mark.parametrize("finish", ["enter", "cancel-before-first", "cancel-after-first"])

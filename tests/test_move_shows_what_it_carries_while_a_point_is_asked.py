@@ -48,6 +48,7 @@ def test_where_it_was_picked_up_stays_as_grey_lines(window, monkeypatch):
     monkeypatch.setattr(vp, "_gpu", {
         "a": SimpleNamespace(line_count=12, thick_count=0, anchor=None),
         "b": SimpleNamespace(line_count=0, thick_count=0, anchor=None)})
+    vp._carried_items = [SimpleNamespace(id="a"), SimpleNamespace(id="b")]
     drawn = []
     monkeypatch.setattr(vp, "_draw_edges", lambda gpu, mvp, color, width,
                         **kw: drawn.append((gpu, color)))
