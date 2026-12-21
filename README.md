@@ -155,6 +155,8 @@ Blackbyrd3D is written with a lot of help from AI, but there's an important diff
 
 I don't simply prompt an AI and accept whatever it produces. The architecture, features, design decisions, and expected behavior are directed by me. Every change is manually tested in the running app, alongside an automated test suite. The branding and visual identity are designed by hand.
 
+I have spent thousands of hours in Rhino, on 2D plans, 3D planning, point cloud surveys and product design. So I know exactly how a program like this has to work for a good workflow.
+
 It is also not a hobby project that gets dropped next month.
 I use Blackbyrd3D for my own professional work every day, so I'm personally invested in making it better and keeping it actively maintained.
 
@@ -167,7 +169,8 @@ you will run into bugs, so tell me what breaks and what you miss: every
 [issue](https://github.com/JonasPedrotti/Blackbyrd3D/issues) gets read and
 shapes what comes next. Sample files and documentation fixes help too.
 
-To work on the code, see [CONTRIBUTING.md](CONTRIBUTING.md).
+Issues help more than pull requests. If you want to work on the code, please
+open an issue first and see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Blackbyrd3D is free and always will be: no subscription, no licence server, no
 "upgrade to Pro". MIT licensed.
