@@ -1,8 +1,14 @@
 # Contributing to Blackbyrd3D
 
-Thanks for looking under the hood. Bug reports, commands and file-format
-work are all welcome. This project aims to be a serious NURBS modeller for
-Linux, Windows and macOS, and it gets there faster with more hands.
+**The best way to help is an [issue](https://github.com/JonasPedrotti/Blackbyrd3D/issues).**
+Tell me what broke, what slows you down or what you miss from Rhino. A file
+that shows the problem is worth more than a patch.
+
+I design and test every change myself so that the program stays consistent.
+Reviewing code often takes me longer than writing it, so please open an
+issue before you start on a pull request. Small fixes, such as a typo or a
+clear bug with a test, are welcome without asking. Larger pull requests
+that were not discussed first may be closed, however good they are.
 
 ## Dev setup
 
@@ -164,11 +170,9 @@ existing muscle memory is a design goal, not an accident.
 
 ## Pull requests
 
+- Open an issue first for anything larger than a small fix.
 - Keep PRs focused; separate refactors from behaviour changes.
 - Match the surrounding style (plain PEP 8; no formatter is enforced).
 - Describe *what a user can now do*, not just what the code does.
 - Add screenshots or a short capture for anything visual. The built-in
   `viewcapturetofile` command helps.
-
-Not sure whether an idea fits? Open an issue or a discussion first. It is
-cheap to talk and expensive to rewrite.
