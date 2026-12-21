@@ -1,5 +1,7 @@
 """Curve creation commands."""
 
+import math
+
 import numpy as np
 
 from ..core import geometry as g
@@ -113,13 +115,24 @@ def _direction(origin, p):
     return d if sum(c * c for c in d) > 1e-18 else None
 
 
+def _bendable_line(a, b, degree):
+    """A straight curve of `degree` with its control points spread evenly
+    between the two ends, ready to be pulled into shape."""
+    if math.dist(a, b) < g.tight():
+        raise g.GeometryError("Curve endpoints are coincident")
+    return g.make_control_curve(
+        [tuple(p + (q - p) * i / degree for p, q in zip(a, b))
+         for i in range(degree + 1)], degree=degree)
+
+
 def _draw_curve(ctx, build, *, start_prompt, next_prompt, noun, **kw):
     """The click loop Curve and InterpCrv share, with the tangent options.
 
     StartTangent is offered right after the first point and asks for the
     direction the curve leaves it in. EndTangent comes once there are two
     points: it asks for the direction the curve arrives at the last one,
-    and that finishes the curve.
+    and that finishes the curve. Two points alone make a straight curve
+    that still has its control points in between.
     """
     pts = []
     t0 = None
@@ -129,6 +142,9 @@ def _draw_curve(ctx, build, *, start_prompt, next_prompt, noun, **kw):
         return {} if degree is None else {"degree": degree}
 
     def make(points, **extra):
+        if len(points) == 2 and not any(extra.values()):
+            # 25 is the highest degree OCCT builds
+            return _bendable_line(*points, min(degree or 3, 25))
         return build(points, **opts_kw(), **extra)
 
     while True:
@@ -196,7 +212,7 @@ def cmd_curve(ctx):
     yield from _draw_curve(
         ctx, g.make_control_curve, degree=3,
         start_prompt="Start of curve", next_prompt="Next control point",
-        noun=lambda n: f"from {n} control points")
+        noun=lambda n: f"from {n} points")
 
 
 @command("interpcrv", aliases=("interpcurve",), space="any")

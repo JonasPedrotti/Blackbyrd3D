@@ -29,6 +29,11 @@
   or segment, as the whole object already did.
 - **The gumball's scale box stands at a clipping plane's slab.** Along the
   normal it sits on the slab's face and follows it while you drag.
+- **Curves of two points bend.** Curve and InterpCrv put control points
+  between the two ends, ready to be pulled.
+- **Control points on screen snap.** With the Point snap on, picks and
+  drags land on every control point that is showing, and a control point
+  dragged with the mouse takes every snap itself.
 
 ## 0.21.1
 

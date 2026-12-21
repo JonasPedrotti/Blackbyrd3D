@@ -300,8 +300,10 @@ class Gumball:
         snaps = getattr(vp, "snaps", None)
         if snaps is not None:
             hider = getattr(vp, "snap_hider", None)
+            shown = getattr(vp, "shown_control_points", None)
             snap = snaps.find(vp._eye(), px, py, vp.width(), vp.height(),
-                              hidden=hider() if hider else None)
+                              hidden=hider() if hider else None,
+                              shown_points=shown() if shown else None)
             vp._active_snap = snap
             if snap is not None:
                 at = np.asarray(snap[0], float)
@@ -2116,15 +2118,27 @@ class Gumball:
         return True
 
     def _snap_context(self):
-        """(ids, points) for snapping while this drag lasts: the objects it
+        """What snapping needs while this drag lasts: the objects it
         moves are left out, since a point cannot be snapped to itself, but
         what a held part leaves where it was is put back in, so a mesh's
-        corner can be dragged onto its neighbour."""
-        from ..core.snaps import _static_snap_points
+        corner can be dragged onto its neighbour. The control points on
+        screen that stay put come last."""
         d = self.drag
+        ids = set(d["originals"]) | set(d.get("riders") or ())
+        extra, points = self.still_points(d.get("cvs") or {},
+                                          d["originals"], ids)
+        return ids, extra, self._carried_meshes(), points
+
+    def still_points(self, cvs, originals, ids) -> tuple:
+        """(points, control points) to snap to while the control points
+        `cvs` ({object id: indices}) are dragged: what their shapes keep
+        where it was, and what is showing on objects not in `ids`."""
+        from ..core.snaps import _static_snap_points
+        shown = getattr(self.vp, "shown_control_points", None)
+        points = [shown(ids)] if shown else []
         extra = []
-        for oid, idxs in (d.get("cvs") or {}).items():
-            original = d["originals"].get(oid)
+        for oid, idxs in cvs.items():
+            original = originals.get(oid)
             obj = self.vp.scene.get(oid)
             if original is None or obj is None:
                 continue
@@ -2136,10 +2150,13 @@ class Gumball:
                 extra += [(p, kind) for p, kind
                           in _static_snap_points(original)
                           if tuple(np.round(p, 6)) not in moving]
+                still = [p for p in pts
+                         if tuple(np.round(p, 6)) not in moving]
+                if still:
+                    points.append(np.asarray(still, float))
             except (g.GeometryError, IndexError):
                 continue
-        return (set(d["originals"]) | set(d.get("riders") or ()), extra,
-                self._carried_meshes())
+        return extra, np.concatenate(points) if points else None
 
     def _carried_meshes(self) -> list:
         """The meshes of what a whole-object move carries, as they stood
@@ -2168,13 +2185,14 @@ class Gumball:
         context = self.drag.get("snap") if self.drag else None
         if snaps is None or context is None:
             return None
-        ids, extra, carried = context
+        ids, extra, carried, shown = context
         moving = (carried, free) if carried and free is not None else None
         hider = getattr(vp, "snap_hider", None)
         snap = snaps.find(vp._eye(), px, py, vp.width(), vp.height(),
                           exclude_ids=ids, extra_points=extra,
                           hidden=(hider(exclude_ids=ids, moving=moving)
-                                  if hider else None))
+                                  if hider else None),
+                          shown_points=shown)
         vp._active_snap = snap
         return None if snap is None else np.asarray(snap[0], float)
 
