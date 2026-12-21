@@ -712,8 +712,8 @@ def merged_display(mesh, merged: Merged):
 def on_common_planes(shape, angle: float = ANGLE):
     """`shape` with neighbouring faces that lie in one plane set on that
     plane, whatever surface carried them. Rhino keeps flat faces as NURBS,
-    which UnifySameDomain never takes for coplanar. The shape itself comes
-    back when there is nothing to do."""
+    which UnifySameDomain never takes for coplanar, nor does it planes a
+    hair apart. The shape itself comes back when there is nothing to do."""
     from OCP.BRepLib import BRepLib
     from OCP.BRepTools import BRepTools_ReShape
     from OCP.Geom import Geom_Plane
@@ -726,7 +726,7 @@ def on_common_planes(shape, angle: float = ANGLE):
     fmap = occ.map_shapes(shape, occ.FACE)
     faces = [TopoDS.Face_s(fmap.FindKey(i + 1)) for i in range(fmap.Extent())]
     flats = [_flat_side(face, linear) for face in faces]
-    if not any(flat and flat.freeform for flat in flats):
+    if sum(flat is not None for flat in flats) < 2:
         return shape
 
     owners = TopTools_IndexedDataMapOfShapeListOfShape()
@@ -759,12 +759,15 @@ def on_common_planes(shape, angle: float = ANGLE):
                 done.add(i)
                 group.append(i)
                 queue.append(i)
-        if len(group) < 2 or not any(flats[i].freeform for i in group):
+        if len(group) < 2 or not any(
+                flats[i].freeform or _strays(flats[i], at, normal)
+                for i in group):
             continue
         plane = Geom_Plane(occ.gp_Pnt(*at.tolist()),
                            occ.gp_Dir(*normal.tolist()))
         for i in group:
             reshape.Replace(faces[i], _laid_on(plane, faces[i]))
+            _reach_plane(faces[i], at, normal)
         changed = True
     if not changed:
         return shape
@@ -772,6 +775,12 @@ def on_common_planes(shape, angle: float = ANGLE):
     _keep_closed(shape, result)
     BRepLib.UpdateTolerances_s(result, False)
     return result
+
+
+def _strays(flat, at, normal) -> bool:
+    """Whether a plane is further off another than UnifySameDomain allows."""
+    return (abs((flat.origin - at) @ normal) > 1e-8
+            or np.linalg.norm(np.cross(flat.normal, normal)) > 1e-12)
 
 
 @dataclass
@@ -817,6 +826,22 @@ def _flat_side(face, linear) -> _Flat | None:
         normal = -normal
     return _Flat(np.array(plane.Location().Coord()), normal,
                  np.array(points), freeform)
+
+
+def _reach_plane(face, at, normal):
+    """Tell the edges of `face` how far they sit off the plane it is laid
+    on, where that is more than their tolerance."""
+    builder = BRep_Builder()
+    edges = TopExp_Explorer(face, occ.EDGE)
+    while edges.More():
+        edge = TopoDS.Edge_s(edges.Current())
+        edges.Next()
+        curve = occ.edge_adaptor(edge)
+        points = np.array([curve.Value(t).Coord() for t in np.linspace(
+            curve.FirstParameter(), curve.LastParameter(), 9).tolist()])
+        gap = float(np.abs((points - at) @ normal).max())
+        if gap > BRep_Tool.Tolerance_s(edge):
+            builder.UpdateEdge(edge, gap * 1.01)
 
 
 def _laid_on(plane, face):
