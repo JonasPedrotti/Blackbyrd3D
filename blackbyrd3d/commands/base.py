@@ -648,8 +648,9 @@ class CommandContext:
         shapes = [s for _id, s in self._moved_control_points(held, fn)]
         return geometry.make_compound(shapes) if shapes else None
 
-    def apply_to_control_points(self, held, fn) -> int:
-        """Put every held control point through `fn`; how many moved.
+    def apply_to_control_points(self, held, fn, refused=None) -> int:
+        """Put every held control point through `fn`; how many moved. Why
+        an object would not take it is added to the list `refused`.
 
         The points stay held afterwards. A command that ends by letting go of
         them would be a command you have to pick your way back into before
@@ -657,14 +658,14 @@ class CommandContext:
         again is most of what control point editing is.
         """
         moved = 0
-        for obj_id, shape in self._moved_control_points(held, fn):
+        for obj_id, shape in self._moved_control_points(held, fn, refused):
             self.scene.replace_shape(obj_id, shape)
             moved += len(held[obj_id])
         self.result_subobjects = [(oid, "cv", i)
                                   for oid, idxs in held.items() for i in idxs]
         return moved
 
-    def _moved_control_points(self, held, fn):
+    def _moved_control_points(self, held, fn, refused=None):
         """(obj_id, shape) for each object, its held points through `fn`.
 
         Every point is measured from the shape as it stands and put back one
@@ -687,7 +688,11 @@ class CommandContext:
                     shape = (geometry.move_surface_control_point(shape, i, p)
                              if surface
                              else geometry.move_control_point(shape, i, p))
-            except (geometry.GeometryError, IndexError):
+                if not surface:
+                    geometry.refuse_collapse(obj.shape, shape)
+            except (geometry.GeometryError, IndexError) as exc:
+                if refused is not None:
+                    refused.append(f"{obj.name}: {exc}")
                 continue
             yield obj_id, shape
 

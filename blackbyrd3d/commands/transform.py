@@ -506,8 +506,9 @@ def _do_to_parts(ctx, held, fn, verb, tail, action):
 
     cvs = held.get("cv")
     if cvs:
-        n = ctx.apply_to_control_points(cvs, fn)
-        done.append(f"{n} control point(s)")
+        n = ctx.apply_to_control_points(cvs, fn, refused)
+        if n:
+            done.append(f"{n} control point(s)")
 
     # a mesh's parts keep their numbers through any transform, so they stay
     # held, to be nudged again

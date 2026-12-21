@@ -34,6 +34,8 @@
 - **Control points on screen snap.** With the Point snap on, picks and
   drags land on every control point that is showing, and a control point
   dragged with the mouse takes every snap itself.
+- **No more segments without length.** A curve's point dropped exactly on
+  its neighbour is refused with a message, by gumball, mouse and commands.
 
 ## 0.21.1
 

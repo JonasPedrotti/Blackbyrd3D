@@ -6098,7 +6098,9 @@ def transform_segments(shape, indices, fn, vertices=()) -> TopoDS_Shape:
                 p = pnt_tuple(bs.Pole(j))
                 if any(_d3(p, t) <= tol() for t in targets):
                     bs.SetPole(j, moved(gp_Pnt(*p)))
-    return _curve_from_splines(splines)
+    out = _curve_from_splines(splines)
+    refuse_collapse(shape, out)
+    return out
 
 
 def move_segments(shape, indices, delta: Point) -> TopoDS_Shape:
