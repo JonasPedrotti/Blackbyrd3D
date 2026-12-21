@@ -984,9 +984,11 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None,
         obj = scene.add(shape, name=od["name"],
                         layer_id=id_map.get(od["layer"], "default"),
                         obj_id=od.get("id"))
-        if stored_mesh and od.get("display") is not None:
-            obj._mesh = stored_mesh(od["display"])
         box = od.get("bbox")
+        if stored_mesh and od.get("display") is not None:
+            mesh = stored_mesh(od["display"])
+            if not _mesh_off_its_shape(obj, mesh, box):
+                obj._mesh = mesh
         if box and len(box) == 6 and obj.shape_ready:
             obj._bounds = (obj.shape, (tuple(box[:3]), tuple(box[3:])))
         if od.get("id"):
@@ -1085,6 +1087,24 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None,
     scene.trajectories = list(doc.get("trajectories", []))
     scene.session = doc.get("session") or None
     _drop_unsaved_default(scene, doc, id_map)
+
+
+def _mesh_off_its_shape(obj, mesh, box) -> bool:
+    """Whether a solid's or a surface's stored mesh reaches out of the box
+    its shape was saved with. Such a mesh lies on its shape, so it cannot,
+    but one turned at survey coordinates by 0.21.0 or older was saved
+    millimetres beside it; it is meshed again."""
+    import numpy as np
+    if (mesh is None or obj.kind not in ("solid", "surface")
+            or not box or len(box) != 6):
+        return False
+    bounds = mesh.bounds()
+    if bounds is None:
+        return False
+    lo, hi = np.asarray(box[:3], float), np.asarray(box[3:], float)
+    slack = 1e-5 * float(np.linalg.norm(hi - lo)) + 1e-6
+    return bool((np.asarray(bounds[0]) < lo - slack).any()
+                or (np.asarray(bounds[1]) > hi + slack).any())
 
 
 def _stored_meshes(blobs):

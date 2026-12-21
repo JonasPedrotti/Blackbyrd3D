@@ -708,6 +708,7 @@ class Scene:
         if matrix.shape == (3,):
             matrix = np.eye(4)
             matrix[:3, 3] = by
+        matrix = geometry.applied_matrix(matrix)
         shift = (matrix[:3, 3]
                  if np.allclose(matrix[:3, :3], np.eye(3), atol=1e-12)
                  else None)

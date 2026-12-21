@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Turned solids stay true far from home.** At survey coordinates a
+  rotated solid was drawn a few millimetres beside itself; files saved
+  that way are drawn right again when opened.
+
 ## 0.21.0
 
 - **Crashes are easy to report.** After a crash, the next start shows
