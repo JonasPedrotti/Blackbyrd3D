@@ -105,6 +105,40 @@ def test_a_typed_factor_scales_the_slab(pane):
     assert _thickness(pane, oid) == pytest.approx(6.0)
 
 
+def _box_out(vp):
+    """How far from the plane the scale box along its normal stands."""
+    anchor, axes = vp.gumball.anchor_and_axes()
+    size = vp.gumball._size_world(anchor)
+    return vp.gumball.scale_reach(anchor, axes, size)[_normal_axis(vp)] * size
+
+
+def test_the_box_stands_at_the_slabs_face(pane):
+    _plane(pane, thickness=30.0)
+    assert _box_out(pane) == pytest.approx(15.0)
+
+
+def test_the_box_follows_the_slab_while_it_is_dragged(pane):
+    oid = _plane(pane, thickness=30.0)
+    _scale(pane, 2.0)
+
+    assert _thickness(pane, oid) == pytest.approx(60.0, rel=1e-3)
+    assert _box_out(pane) == pytest.approx(_thickness(pane, oid) / 2.0)
+
+
+def test_a_turned_planes_box_stands_at_the_slabs_face(pane):
+    oid = _plane(pane, thickness=30.0)
+    obj = pane.scene.get(oid)
+    pane.scene.replace_shape(oid, g.rotate(obj.shape, (0, 0, 0), (1, 0, 0), 30.0))
+    pane.selection.set([oid])
+    pane.gumball.set_align("object")
+    anchor, axes = pane.gumball.anchor_and_axes()
+    n = pane.gumball._plane_normal(pane.scene.get(oid).shape)
+    i = int(np.argmax(np.abs(np.asarray(axes, float) @ n)))
+    size = pane.gumball._size_world(anchor)
+    assert pane.gumball.scale_reach(anchor, axes, size)[i] * size \
+        == pytest.approx(15.0, rel=1e-3)
+
+
 def test_a_clipping_plane_offers_no_extrude(pane):
     _plane(pane)
     assert not any(kind == "ext" for kind, _i in pane.gumball.handles())
