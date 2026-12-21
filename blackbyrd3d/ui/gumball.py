@@ -2315,7 +2315,8 @@ class Gumball:
                 delta = np.asarray(axes[i] * value, float)
                 if not self._rebuild(
                         oid, orig, value,
-                        lambda v: g.move_edge(orig, eidx, tuple(delta))):
+                        lambda v: self._parts_moved(orig, (), (eidx,), (),
+                                                    delta)):
                     return d["last_label"]
                 d["offset"] = delta
                 label = "move edge " + vp.scene.format_length(float(value))
@@ -2325,8 +2326,8 @@ class Gumball:
                 delta = np.asarray(axes[i] * value, float)
                 if not self._rebuild(
                         oid, orig, value,
-                        lambda v: g.move_parts(orig, fidx, eidx, tuple(delta),
-                                               vertices=vidx)):
+                        lambda v: self._parts_moved(orig, fidx, eidx, vidx,
+                                                    delta)):
                     return d["last_label"]
                 d["offset"] = delta
                 label = "move parts " + vp.scene.format_length(float(value))
@@ -2750,9 +2751,8 @@ class Gumball:
             oid, fidx, eidx, vidx = d["parts"]
             self._rebuild(oid, d["originals"].get(oid),
                           float(np.linalg.norm(delta)),
-                          lambda v: g.move_parts(d["originals"][oid], fidx,
-                                                 eidx, tuple(delta),
-                                                 vertices=vidx))
+                          lambda v: self._parts_moved(
+                              d["originals"][oid], fidx, eidx, vidx, delta))
             return
         self._apply_points(lambda p: p + delta,
                            lambda s: g.translate(s, tuple(delta)))
@@ -2848,6 +2848,21 @@ class Gumball:
         return True
 
     @staticmethod
+    def _parts_moved(orig, faces, edges, vertices, delta):
+        """Held parts carried by `delta`, as the Move command does it: where
+        the exact rebuild cannot, as beside a curved face, the faces around
+        are stretched to follow."""
+        delta = tuple(float(v) for v in delta)
+        try:
+            if len(edges) == 1 and not len(faces) and not len(vertices):
+                return g.move_edge(orig, edges[0], delta)
+            return g.move_parts(orig, faces, edges, delta, vertices=vertices)
+        except g.GeometryError:
+            matrix = np.eye(4)[:3]
+            matrix[:, 3] = delta
+            return g.deform_parts(orig, faces, edges, vertices, matrix)
+
+    @staticmethod
     def _face_moved(orig, fidx, value, planar, grow):
         """The shape with one face carried `value` along its normal.
 
@@ -2877,10 +2892,7 @@ class Gumball:
             if g.shape_kind(orig) != "solid":
                 raise
         try:
-            # beside a curved face, the way the Move command does it
-            matrix = np.eye(4)[:3]
-            matrix[:, 3] = delta
-            return g.deform_parts(orig, [fidx], [], [], matrix)
+            return Gumball._parts_moved(orig, [fidx], [], [], delta)
         except g.GeometryError:
             return g.push_pull(orig, fidx, value)
 

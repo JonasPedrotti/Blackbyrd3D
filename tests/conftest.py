@@ -75,6 +75,14 @@ def _fresh_fillet_options():
         sticky.update(was)
 
 
+@pytest.fixture(autouse=True)
+def _no_curvature_left_on():
+    """A viewport showing curvature turns it on for every mesh made after,
+    for as long as the program runs."""
+    from blackbyrd3d.core import tessellate
+    tessellate.set_curvature_enabled(False)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _isolated_session_data(tmp_path_factory):
     """Journals, autosaves and cached attached files of the suite's own,

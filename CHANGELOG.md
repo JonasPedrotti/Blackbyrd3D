@@ -10,6 +10,9 @@
 - **Big groups move, scale, mirror and copy fluidly.** Floor plans of
   thousands of curves follow the cursor at once, without the wait of
   several seconds on picking, starting and letting go.
+- **Long edges are picked zoomed in.** An edge running past the camera
+  takes the click and Near snaps to it, and edges beside curved faces or
+  from Rhino files move.
 
 ## 0.21.1
 

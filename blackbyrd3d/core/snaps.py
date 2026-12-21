@@ -108,6 +108,27 @@ def _clipped_segments(a3, b3, clip):
     return a3, b3, keep
 
 
+def ahead_of_eye(a3, b3, camera, width, height):
+    """Segments (N, 3) to (N, 3) with an end behind a perspective eye cut
+    back to just before it. Zoomed in on a long edge, one end is behind
+    you while the rest is in plain view, and an end back there has no
+    place on screen to measure from."""
+    a3, b3 = np.array(a3, float), np.array(b3, float)
+    if (not len(a3)
+            or getattr(camera, "projection", "parallel") == "parallel"):
+        return a3, b3
+    za = np.asarray(camera.project(a3, width, height), float)[:, 2]
+    zb = np.asarray(camera.project(b3, width, height), float)[:, 2]
+    # depth runs evenly along the segment in space
+    near = 1e-3 * np.maximum(za, zb)
+    for end, z, other in ((a3, za, zb), (b3, zb, za)):
+        out = (z < near) & (other > 0)
+        if out.any():
+            t = ((near - z)[out] / (other - z)[out])[:, None]
+            end[out] += t * ((b3 if end is a3 else a3)[out] - end[out])
+    return a3, b3
+
+
 # Points along a curved cut, for Near to run along it.
 _SECTION_SAMPLES = 48
 
@@ -523,6 +544,7 @@ def _cursor_segments(objects, camera, px, py, width, height, radius_px,
             a3, b3, place = a3[cut], b3[cut], place[cut]
         if not len(a3):
             continue
+        a3, b3 = ahead_of_eye(a3, b3, camera, width, height)
         places.append(place)
         starts.append(a3)
         ends.append(b3)
@@ -1744,6 +1766,7 @@ class SnapIndex:
             cut = np.ones(len(a3), bool)
             if clip:
                 a3, b3, cut = _clipped_segments(a3, b3, clip)
+            a3, b3 = ahead_of_eye(a3, b3, camera, width, height)
             sa = camera.project(a3, width, height)
             sb = camera.project(b3, width, height)
             valid = (sa[:, 2] > 0) & (sb[:, 2] > 0) & cut
