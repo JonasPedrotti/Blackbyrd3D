@@ -6,9 +6,8 @@ that shows the problem is worth more than a patch.
 
 I design and test every change myself so that the program stays consistent.
 Reviewing code often takes me longer than writing it, so please open an
-issue before you start on a pull request. Small fixes, such as a typo or a
-clear bug with a test, are welcome without asking. Larger pull requests
-that were not discussed first may be closed, however good they are.
+issue before you start on a pull request. Pull requests that were not
+discussed first may be closed, however good they are.
 
 ## Dev setup
 
