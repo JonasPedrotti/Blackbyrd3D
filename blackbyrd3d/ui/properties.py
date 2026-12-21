@@ -3413,7 +3413,7 @@ class PropertiesPanel(QWidget):
         layer's. Only something solid leaves a face where it is cut, and
         only what a hidden-line detail draws has a width to plot."""
         layer = self.scene.layers.get(obj.layer_id)
-        plots = obj.kind not in ("point", "mesh", "pointcloud", "picture")
+        plots = obj.kind not in ("point", "pointcloud", "picture")
         self.form.setRowVisible(self.print_width_combo, plots)
         if plots:
             def text(width):

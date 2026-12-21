@@ -302,6 +302,7 @@ class LayoutView:
         self._drag_checkpoint: str | None = None
         self._fitted_for: str | None = None
         self._hlr_cache: dict = {}
+        self._shared_edges: dict = {}   # of the meshes drawn, by object id
         self._lines_cache: dict = {}    # detail id -> see _detail_lines
         self._dash_cache: dict = {}     # paper object id -> dashed segments
         self._sheet_batches: dict = {}  # (ink, lineweight) -> (arrays, GPU)
@@ -910,9 +911,12 @@ class LayoutView:
         from ..core.pointcloud import PointCloudShape
         left_out = detail.left_out(vp.scene)
         # A clipping plane is not drawn on a sheet, only what it cut.
-        objs = [o for o in vp.scene.visible_objects()
-                if not isinstance(o.shape, (MeshShape, PointCloudShape))
-                and o.id not in left_out and not o.clip_plane]
+        shown = [o for o in vp.scene.visible_objects()
+                 if o.id not in left_out and not o.clip_plane]
+        meshes = [o for o in shown if o.kind == "mesh"
+                  and isinstance(o.shape, MeshShape)]
+        objs = [o for o in shown
+                if not isinstance(o.shape, (MeshShape, PointCloudShape))]
         # A hatch is drawn by the sheet itself, in its colour and on its
         # background, under the linework (#91): a hidden-line pass has one
         # ink and no fills. Editable text is filled the same way, but over
@@ -946,8 +950,9 @@ class LayoutView:
         cut_regions = []
         cut_by_obj = []
         target = np.asarray(detail.target, float)
-        sectioned = (bool(shapes) and detail.section_offset is not None
-                     and not detail.perspective)
+        section = (detail.section_offset is not None
+                   and not detail.perspective)
+        sectioned = bool(shapes) and section
 
         def owned(owners, regions):
             # What each cut face is made of, carried out beside it: a cut
@@ -957,8 +962,8 @@ class LayoutView:
             cut_by_obj.extend((objs[i].id, vp.scene.hatch_of(objs[i]), region)
                               for i, region in zip(owners, regions))
 
-        planes = _caps.cap_planes(clips) if shapes else []
-        if planes:
+        planes = _caps.cap_planes(clips) if shapes or meshes else []
+        if planes and shapes:
             # The planes first, the way the GPU cuts every other view
             # (#94); a section of the detail's own then cuts what they
             # left, and their cut faces stop where it starts.
@@ -976,7 +981,7 @@ class LayoutView:
                 detail.section_offset)   # shapes 1:1 with input, keeps order
             owned(owners, regions)
 
-        if not shapes:
+        if not shapes and not meshes:
             data = {"visible": [], "hidden": [], "cut": cut_regions,
                     "cut_by_obj": cut_by_obj, "hatches": hatches,
                     "texts": texts, "text_frames": text_frames,
@@ -987,12 +992,25 @@ class LayoutView:
         # One HLR pass over everything (correct occlusion), visible edges split
         # per shape so each object keeps its own linetype even when hidden by
         # a solid in front of it.
-        res = hlr.hlr_project_safe(shapes, origin=detail.target,
-                                   view_dir=d, x_dir=right)
+        res = ({} if not shapes else
+               hlr.hlr_project_safe(shapes, origin=detail.target,
+                                    view_dir=d, x_dir=right,
+                                    in_3d=bool(meshes)))
         by_shape = res.get("visible_by_shape") or []
         by_obj = []                 # (object id, linetype name, polylines)
         entries = []                # (print width mm, linetype name, polylines)
-        if by_shape:
+        if meshes:
+            cuts = [(p.origin, p.normal) for p in planes]
+            if section:
+                cuts.append((target + d * float(detail.section_offset), d))
+            seen, hidden = self._lines_with_meshes(
+                objs, shapes, by_shape, res.get("hidden") or [], meshes, cuts,
+                (target, right, up, d))
+            for o, polys in seen:
+                name = vp._effective_linetype(o, layer_types)
+                by_obj.append((o.id, name, polys))
+                entries.append((vp.scene.print_width_of(o), name, polys))
+        elif by_shape:
             for i, obj in enumerate(objs):
                 name = lts[i] if i < len(lts) else "Continuous"
                 polys = hlr.edges_to_polylines(
@@ -1013,7 +1031,8 @@ class LayoutView:
              else lt_groups.setdefault(name, [])).extend(polys)
         from ..core.layout import merge_line_groups
         data = {"visible": visible,
-                "hidden": hlr.edges_to_polylines(res["hidden"]),
+                "hidden": (hidden if meshes
+                           else hlr.edges_to_polylines(res["hidden"])),
                 "cut": cut_regions,
                 "cut_by_obj": cut_by_obj,
                 "hatches": hatches,
@@ -1024,6 +1043,77 @@ class LayoutView:
                 "visible_groups": merge_line_groups(entries)}
         self._hlr_cache[detail.id] = (key, data, tuple(detail.target))
         return data
+
+    def _lines_with_meshes(self, objs, shapes, by_shape, hidden, meshes,
+                           cuts, frame) -> tuple:
+        """A detail's lines with meshes among what it shows:
+        ([(object, polylines seen)], [polylines hidden]).
+
+        The hidden-line pass has said what the other objects hide of each
+        other, its edges left in space; here they are held against the
+        meshes, and the meshes' own edges against everything. `cuts` are
+        (origin, normal) of planes that take away what is in front."""
+        from ..core import mesh_lines as ml
+        from ..core.tessellate import tessellate
+
+        def view(points):
+            return ml.to_view(points, *frame)
+
+        def triangles(dm):
+            if not dm.has_faces:
+                return np.zeros((0, 3, 3))
+            return view(dm.vertices)[np.asarray(dm.triangles, np.int64)]
+
+        held, self._shared_edges = self._shared_edges, {}
+        lines, faces = [], []
+        for o in meshes:
+            shared = held.get(o.id)
+            if shared is None or shared[0] is not o.shape:
+                mesh = ml.drawn_as(o.shape)
+                shared = (o.shape, mesh, mesh.feature_edges(),
+                          ml.shared_edges(mesh))
+            self._shared_edges[o.id] = shared
+            _shape, mesh, edges, smooth = shared
+            segs = np.concatenate([np.asarray(edges, float).reshape(-1, 2, 3),
+                                   ml.outline(mesh, frame[3], smooth)])
+            tris = o.shape.vertices[np.asarray(o.shape.triangles, np.int64)]
+            seams = []
+            for origin, normal in cuts:
+                segs = ml.cut_segments(segs, origin, normal)
+                seams = [ml.cut_segments(s, origin, normal) for s in seams]
+                tris, seam = ml.cut_triangles(tris, origin, normal)
+                seams.append(seam)
+            segs = view(np.concatenate([segs, *seams]))
+            # one seen end on is no line
+            lines.append(segs[(np.abs(segs[:, 1] - segs[:, 0])[:, :2]
+                               > 1e-9).any(axis=1)])
+            faces.append(view(tris))
+        solid = [triangles(o.mesh if shape is o.shape else tessellate(shape))
+                 for o, shape in zip(objs, shapes)
+                 if o.kind in ("solid", "surface", "compound")]
+        mesh_faces = np.concatenate(faces)
+        every = np.concatenate([mesh_faces, *solid])
+        extent = [np.ptp(pts.reshape(-1, 3), axis=0).max()
+                  for pts in (every, *lines) if len(pts)]
+        slack = 1e-5 * max(extent, default=1.0)
+
+        polys, owners = [], []
+        for i, edges in enumerate(by_shape):
+            for poly in hlr.edges_to_polylines(edges):
+                polys.append(view(poly))
+                owners.append(i)
+        seen, behind = ml.split_polylines(polys, mesh_faces, slack)
+        by_owner = [[] for _ in objs]
+        for i, poly in seen:
+            by_owner[owners[i]].append(poly)
+        out = list(zip(objs, by_owner))
+        unseen = [view(p) for p in hlr.edges_to_polylines(hidden)]
+        unseen += [poly for _i, poly in behind]
+        for o, segs in zip(meshes, lines):
+            shown, covered = ml.split(segs, every, slack)
+            out.append((o, list(ml.pieces(segs, shown))))
+            unseen += list(ml.pieces(segs, covered))
+        return out, unseen
 
     def _detail_lines(self, detail, data, s) -> tuple:
         """(hidden, [(print mm, ink, segments)]): a detail's lines as

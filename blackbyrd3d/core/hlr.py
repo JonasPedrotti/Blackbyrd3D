@@ -110,15 +110,19 @@ from ..utils import spawn as _spawn
 
 
 def project_by_shape(shapes: list, origin, view_dir, x_dir,
-                     include_hidden: bool = True) -> dict:
+                     include_hidden: bool = True, in_3d: bool = False) -> dict:
     """One HLR pass over every shape, visible edges kept per input shape.
 
     Everything goes into a single pass so hidden-line removal is correct
     across all of it, then the visible edges come back out *per input shape*
     via the HLRToShape per-shape overloads — that is what lets each object
     keep its own linetype while still being hidden by objects in front of it.
+
+    `in_3d` leaves the edges where they stand in the model instead of
+    flattening them, for what else has to be measured against their depth.
     """
-    from OCP.HLRBRep import HLRBRep_Algo, HLRBRep_HLRToShape
+    from OCP.HLRBRep import (HLRBRep_Algo, HLRBRep_HLRToShape,
+                             HLRBRep_TypeOfResultingEdge as _Type)
 
     def edges_for(method, arg):
         try:
@@ -134,6 +138,17 @@ def project_by_shape(shapes: list, origin, view_dir, x_dir,
     algo.Update()
     algo.Hide()
     conv = HLRBRep_HLRToShape(algo)
+    if in_3d:
+        types = (_Type.HLRBRep_Sharp, _Type.HLRBRep_OutLine,
+                 _Type.HLRBRep_Rg1Line)
+        by_shape = [[e for t in types for e in edges_for(
+            lambda s, t=t: conv.CompoundOfEdges(s, t, True, True), s)]
+            for s in shapes]
+        hidden = [e for t in types for e in edges_for(
+            lambda t: conv.CompoundOfEdges(t, False, True), t)] \
+            if include_hidden else []
+        return {"visible": [e for grp in by_shape for e in grp],
+                "outline": [], "hidden": hidden, "visible_by_shape": by_shape}
 
     by_shape = [edges_for(conv.VCompound, s)
                 + edges_for(conv.OutLineVCompound, s)
@@ -212,7 +227,8 @@ class _HlrWorker:
         self.proc = None
 
     def project(self, shapes: list, origin, view_dir, x_dir,
-                include_hidden: bool = True, timeout: float = 120.0) -> dict:
+                include_hidden: bool = True, timeout: float = 120.0,
+                in_3d: bool = False) -> dict:
         """Like hlr_project, but crash-isolated. Empty result on failure.
 
         Returns `visible_by_shape`: one visible-edge list per input shape, in
@@ -229,7 +245,7 @@ class _HlrWorker:
             # repaint while a print waits on the worker asked again.
             try:
                 return project_by_shape(shapes, origin, view_dir, x_dir,
-                                        include_hidden)
+                                        include_hidden, in_3d)
             except Exception:                                 # noqa: BLE001
                 return empty
         tmp = _tempfile.mkdtemp(prefix="serp_hlr_")
@@ -244,6 +260,7 @@ class _HlrWorker:
                 "view_dir": list(map(float, view_dir)),
                 "x_dir": list(map(float, x_dir)),
                 "include_hidden": include_hidden,
+                "in_3d": in_3d,
             })
             self.busy = True
             try:
@@ -282,12 +299,13 @@ _worker = _HlrWorker()
 
 
 def hlr_project_safe(shapes: list, origin, view_dir, x_dir,
-                     include_hidden: bool = True) -> dict:
+                     include_hidden: bool = True, in_3d: bool = False) -> dict:
     # A hatch is drawn as its fill, not round its edge, on a sheet as on
     # screen (#92): its lines go in, its boundary does not.
     from .hatch import HatchShape
     shapes = [s.drawn() if isinstance(s, HatchShape) else s for s in shapes]
-    return _worker.project(shapes, origin, view_dir, x_dir, include_hidden)
+    return _worker.project(shapes, origin, view_dir, x_dir, include_hidden,
+                           in_3d=in_3d)
 
 
 def _worker_streams():
@@ -328,7 +346,8 @@ def _worker_main():
                 it.Next()
 
             out = project_by_shape(inputs, req["origin"], req["view_dir"],
-                                   req["x_dir"], req["include_hidden"])
+                                   req["x_dir"], req["include_hidden"],
+                                   req.get("in_3d", False))
             for i, vis in enumerate(out["visible_by_shape"]):
                 if vis:
                     occ.brep_write(geometry.make_compound(vis),

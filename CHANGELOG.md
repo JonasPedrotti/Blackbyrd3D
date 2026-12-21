@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Meshes show in Technical details.** Their edges and outlines are drawn
+  on the sheet, in PDF and in DXF, hide what stands behind them, are cut
+  by sections and plot finer than other lines unless given a print width.
 - **Int snaps where edges go through faces.** Solids, surfaces and curves
   that run into each other snap at the points where an edge passes
   through a face, without a boolean first.

@@ -4778,7 +4778,7 @@ class Viewport(QOpenGLWidget):
                              and getattr(shape, "has_dots", False))):
                 locked = obj.locked or obj.layer_id in locked_layers
                 key = (tuple(obj.color or ()), obj.layer_id, obj.print_width,
-                       locked, obj.kind == "curve", gpu.tri_count > 0,
+                       locked, obj.kind, gpu.tri_count > 0,
                        lettering, hatch and bool(shape.solid),
                        hatch and repr(sorted((obj.hatch_style or {})
                                              .items())))
