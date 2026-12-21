@@ -28,8 +28,8 @@ https://github.com/user-attachments/assets/a65425a0-7c4d-4b4c-b75c-a25835626488
 
 <table>
   <tr><td><b>Model</b></td><td>Exact NURBS curves, surfaces and solids</td></tr>
-  <tr><td><b>Draw</b></td><td><a href="docs/howto/drawings.md">Sheets</a> from A4 to A0 with live details, dimensions and hatching, printed to vector PDF</td></tr>
-  <tr><td><b>Work as in Rhino</b></td><td>More than 200 <a href="docs/reference/commands.md">commands</a> with the names, aliases, snaps and gumball you know</td></tr>
+  <tr><td><b>Draw</b></td><td><a href="docs/howto/drawings.md">Sheets</a> in any size with live details, dimensions and hatching, out as PDF or DXF</td></tr>
+  <tr><td><b>Work as in Rhino</b></td><td>More than 200 <a href="docs/reference/commands.md">commands</a> with the names, shortcuts and tools you know</td></tr>
   <tr><td><b>Exchange</b></td><td><code>.3dm</code>, STEP, DXF, SVG, OBJ, FBX and STL in and out, <a href="docs/reference/file-formats.md">and more</a></td></tr>
   <tr><td><b>Assemble</b></td><td><a href="#assembly">Joints</a> that let the parts of a model move</td></tr>
   <tr><td><b>Automate</b></td><td><a href="#wyrm">Wyrm</a> node editor, <a href="docs/howto/scripting.md">Python scripts</a>, <a href="docs/howto/ai-mcp.md">AI assistants over MCP</a></td></tr>
@@ -41,7 +41,6 @@ https://github.com/user-attachments/assets/a65425a0-7c4d-4b4c-b75c-a25835626488
   <tr><td><b>Moving parts</b></td><td>Hinges and sliders built in, without plugin</td></tr>
   <tr><td><b>Far from the origin</b></td><td>Clean display at survey coordinates</td></tr>
   <tr><td><b>Smart symbols</b></td><td>Level marks, scale bars and north arrows</td></tr>
-  <tr><td><b>Free and cross-platform</b></td><td>Open source, no licence needed</td></tr>
   <tr><td><b>Better workflows</b></td><td>Many little quality-of-life features</td></tr>
   <tr><td><b>MeshToBrep</b></td><td>Meshes become solids with real holes and fillets</td></tr>
 </table>
@@ -92,7 +91,7 @@ Examples, so there is something to try before you draw a line.
 
 |                                                                                                                                                                 |                                                                                                                                                                   |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| <img src="assets/examples/quarter.png" alt="A city quarter, half in plaster colour and half ghosted, with a clipping plane cutting open a building">            | <img src="assets/examples/flange.png" alt="Workshop drawing of a flanged hub: front view with countersunk holes and keyway, section A-A hatched and dimensioned"> |
+| <img src="assets/examples/quarter.png" alt="A city quarter, half in plaster colour and half ghosted, with a clipping plane cutting open a building and the garage under it">            | <img src="assets/examples/flange.png" alt="Workshop drawing of a flanged hub: front view with countersunk holes and keyway, section A-A hatched and dimensioned"> |
 | **3D modelling** with solids, boolean operations, clipping planes, blocks, subobject transformation and display modes.                                          | **2D drafting** with lineweights, material hatches, dimensions, level marks and text.                                                                             |
 | <img src="assets/examples/arm-sheet.png" alt="Workshop drawing of an excavator arm: side view, top view and bucket linkage, with dimensions and a shaded view"> | <img src="assets/examples/scan.png" alt="Lidar point cloud of the mountain village Soglio on its terrace above the valley, coloured from the orthophoto">         |
 | **Workshop sheets** with live views of the solid model, import & export Layout and scale bars & north arrows.                                                   | **Point clouds** from E57 and PLY with millions of points, and JGW pictures, in real-world coordinates. Example © swisstopo.                                      |
