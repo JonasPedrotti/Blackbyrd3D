@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Extrude goes out of standing curves.** A flat curve extrudes along
+  its own normal, sideways when it stands; the new Direction option sets
+  another way by two points or an axis.
 - **Turned solids stay true far from home.** At survey coordinates a
   rotated solid was drawn a few millimetres beside itself; files saved
   that way are drawn right again when opened.
