@@ -777,6 +777,114 @@ def on_common_planes(shape, angle: float = ANGLE):
     return result
 
 
+def on_neighbours_surface(shape, angle: float = ANGLE):
+    """`shape` with every flat face that lies on the freeform surface of its
+    neighbour set on that surface. A big facade panel is often twisted by a
+    few centimetres, so the flat cap over a notch in it has no plane in
+    common with it, yet follows it well within the tolerance. The shape
+    itself comes back when there is nothing to do."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepLib import BRepLib
+    from OCP.BRepTools import BRepTools_ReShape
+    from OCP.GeomAbs import GeomAbs_SurfaceType
+    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
+
+    from .tolerance import tol
+    if not isinstance(shape, occ.TopoDS_Shape) or shape.IsNull():
+        return shape
+    linear = tol()
+    fmap = occ.map_shapes(shape, occ.FACE)
+    faces = [TopoDS.Face_s(fmap.FindKey(i + 1)) for i in range(fmap.Extent())]
+    freeform = (GeomAbs_SurfaceType.GeomAbs_BezierSurface,
+                GeomAbs_SurfaceType.GeomAbs_BSplineSurface)
+    free = [BRepAdaptor_Surface(face).GetType() in freeform for face in faces]
+    if len(faces) < 2 or not any(free):
+        return shape
+
+    owners = TopTools_IndexedDataMapOfShapeListOfShape()
+    TopExp.MapShapesAndAncestors_s(shape, occ.EDGE, occ.FACE, owners)
+    pairs = set()
+    for k in range(1, owners.Extent() + 1):
+        pair = {fmap.FindIndex(f) - 1 for f in owners.FindFromIndex(k)}
+        if len(pair) == 2:
+            a, b = pair
+            pairs |= {(i, j) for i, j in ((a, b), (b, a)) if free[j]}
+    flats = {}
+    square = float(np.cos(np.radians(angle)))
+    reshape = BRepTools_ReShape()
+    done = set()
+    for i, j in sorted(pairs):
+        for n in (i, j):
+            if n not in flats:
+                flats[n] = _flat_side(faces[n], linear)
+        # two flat ones are on_common_planes' business
+        if i in done or flats[i] is None or flats[j] is not None \
+                or not _follows(flats[i], faces[j], linear, square):
+            continue
+        laid = _laid_on_surface(faces[i], faces[j], linear)
+        if laid is not None:
+            reshape.Replace(faces[i], laid)
+            done.add(i)
+    if not done:
+        return shape
+    result = reshape.Apply(shape)
+    _keep_closed(shape, result)
+    BRepLib.UpdateTolerances_s(result, False)
+    return result
+
+
+def _follows(flat, face, linear, square) -> bool:
+    """Whether a flat face lies on the surface of `face` all over, looking
+    out the same way."""
+    from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf
+    from OCP.GeomLProp import GeomLProp_SLProps
+    from OCP.TopAbs import TopAbs_Orientation
+    surface = BRep_Tool.Surface_s(face)
+    out = (-1.0 if face.Orientation() == TopAbs_Orientation.TopAbs_REVERSED
+           else 1.0)
+    middle = flat.points.mean(axis=0)
+    for p in np.vstack([flat.points, (flat.points + middle) / 2, [middle]]):
+        near = GeomAPI_ProjectPointOnSurf(occ.gp_Pnt(*p.tolist()), surface)
+        if not near.NbPoints() or near.LowerDistance() > linear:
+            return False
+        there = GeomLProp_SLProps(surface, *near.LowerDistanceParameters(),
+                                  1, 1e-9)
+        if not there.IsNormalDefined() \
+                or out * (flat.normal @ there.Normal().Coord()) < square:
+            return False
+    return True
+
+
+def _laid_on_surface(face, onto, linear):
+    """`face` with its own wires on the surface of `onto`, or None when an
+    edge cannot be drawn there."""
+    from OCP.ShapeAnalysis import ShapeAnalysis_Edge
+    from OCP.ShapeFix import ShapeFix_Edge
+    from OCP.TopAbs import TopAbs_Orientation
+    from OCP.TopLoc import TopLoc_Location
+    place = TopLoc_Location()
+    surface = BRep_Tool.Surface_s(onto, place)
+    turned = onto.Orientation() == TopAbs_Orientation.TopAbs_REVERSED
+    laid = occ.TopoDS_Face()
+    builder = BRep_Builder()
+    builder.MakeFace(laid, surface, place, BRep_Tool.Tolerance_s(face))
+    wires = occ.TopoDS_Iterator(face)
+    while wires.More():
+        wire = wires.Value()
+        builder.Add(laid, wire.Reversed() if turned else wire)
+        wires.Next()
+    fix = ShapeFix_Edge()
+    edges = TopExp_Explorer(laid, occ.EDGE)
+    while edges.More():
+        edge = TopoDS.Edge_s(edges.Current())
+        edges.Next()
+        fix.FixAddPCurve(edge, laid, False, linear)
+        if not ShapeAnalysis_Edge().HasPCurve(edge, laid):
+            return None
+        fix.FixSameParameter(edge, laid)
+    return TopoDS.Face_s(laid.Reversed()) if turned else laid
+
+
 def _strays(flat, at, normal) -> bool:
     """Whether a plane is further off another than UnifySameDomain allows."""
     return (abs((flat.origin - at) @ normal) > 1e-8
