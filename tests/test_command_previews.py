@@ -14,6 +14,7 @@ from blackbyrd3d.core import geometry as g
 from blackbyrd3d.core.history import History
 from blackbyrd3d.core.scene import Scene
 from blackbyrd3d.core.selection import SelectionManager
+from tests.conftest import shown
 
 
 @pytest.fixture
@@ -35,7 +36,7 @@ def test_orient3pt_shows_where_the_objects_land(env):
     for p in ((0, 0, 0), (1, 0, 0), (0, 1, 0)):
         proc.provide(tuple(float(c) for c in p))
     assert "first target" in proc.request.prompt.lower()
-    ghost = proc.preview_for((10, 0, 0))
+    ghost = shown(proc, proc.preview_for((10, 0, 0)))
     assert ghost is not None, "no ghost while placing the first target point"
     lo, hi = g.bbox(ghost)
     assert lo[0] == pytest.approx(10, abs=1e-6), (

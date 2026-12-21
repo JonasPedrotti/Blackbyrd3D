@@ -13,14 +13,17 @@ from dataclasses import dataclass, field, fields, replace
 
 import numpy as np
 
-from . import geometry
+from . import blocks, geometry
 from ..utils import memory
 from .deferred import DeferredShape
+from .dimension import DimensionShape
 from .layers import (DEFAULT_CUT_LINE_WIDTH,
                      HATCH_BACKGROUND_NONE, HATCH_INK, LayerManager,
                      hatch_token_rgb, screen_width_for)
 from .layout import SectionFill
-from .tessellate import DisplayMesh, tessellate
+from .level import LevelShape
+from .tessellate import (
+    MAX_STRETCH, DisplayMesh, stretch_of, tessellate)
 
 
 def _rebuild_record(rec: dict, shapes: list):
@@ -311,6 +314,54 @@ def _swapped(old: SceneObject, moved: bool = False,
            for name, value in changes.items()):
         SceneObject.structure_epoch += 1
     return new
+
+
+def _carrier(by):
+    """(the 4x4 matrix the kernel applies for `by`, a shift or a matrix;
+    a function from an object to its shape, display mesh and box under it,
+    each of the last two None where it has to be made anew)."""
+    matrix = np.asarray(by, float)
+    if matrix.shape == (3,):
+        matrix = np.eye(4)
+        matrix[:3, 3] = by
+    matrix = geometry.applied_matrix(matrix)
+    linear = matrix[:3, :3]
+    shift = (matrix[:3, 3] if np.allclose(linear, np.eye(3), atol=1e-12)
+             else None)
+    rigid = blocks.rigid(matrix)
+    alike = geometry.is_similarity(matrix)
+    stretch = stretch_of(linear)
+    flattens = abs(np.linalg.det(linear)) < 1e-12
+    move = geometry.mover(matrix)
+    sx, sy, sz = matrix[:3, 3].tolist()
+
+    def stays_true(obj, mesh):
+        """Whether `mesh` mapped is what meshing the new shape would give."""
+        if mesh is None or mesh.is_cloud or obj.kind in ("picture",
+                                                         "pointcloud"):
+            return False
+        if rigid:
+            return True
+        if flattens or mesh.has_curvature:
+            return False
+        if isinstance(obj.shape, (DimensionShape, LevelShape)):
+            return False        # their marks keep a size of their own
+        return alike or (obj.kind == "curve" and (
+            mesh.stretched * stretch <= MAX_STRETCH
+            or geometry.runs_straight(obj.shape)))
+
+    def carry(obj):
+        shape, mesh, bounds = move(obj.shape), obj._mesh, None
+        if not stays_true(obj, mesh):
+            return shape, None, None
+        if shift is None:
+            return shape, mesh.turned(matrix, stretch), None
+        held = obj._bounds
+        if held is not None and held[0] is obj._shape:
+            bounds = (shape, tuple(
+                (c[0] + sx, c[1] + sy, c[2] + sz) for c in held[1]))
+        return shape, mesh.shifted(shift), bounds
+    return matrix, carry
 
 
 class Scene:
@@ -699,51 +750,47 @@ class Scene:
         return new
 
     def move(self, ids, by):
-        """Move the objects `ids` rigidly, `by` a shift or a 4x4 matrix that
-        only turns and moves, their meshes and boxes along with them, as
-        one change.
+        """Put the objects `ids` through `by`, a shift or a 4x4 matrix, as
+        one change, their meshes and boxes along with them. Raises
+        GeometryError, changing nothing, when one cannot take it.
 
         Letting go of a floor plan of sixteen thousand curves moved them
         one replacement at a time, meshed and measured anew, over seconds;
-        here each keeps its geometry under a new location, its mesh is
-        shifted or turned rather than made again, and what is the same for
-        all is worked out once."""
-        matrix = np.asarray(by, float)
-        if matrix.shape == (3,):
-            matrix = np.eye(4)
-            matrix[:3, 3] = by
-        matrix = geometry.applied_matrix(matrix)
-        shift = (matrix[:3, 3]
-                 if np.allclose(matrix[:3, :3], np.eye(3), atol=1e-12)
-                 else None)
-        move = geometry.mover(matrix)
+        here each keeps its geometry under a new location where a location
+        can hold the matrix, its mesh is mapped rather than made again
+        where it stays true, and what is the same for all is worked out
+        once."""
+        matrix, carry = _carrier(by)
         # for the session journal, which would otherwise work the move out
         # again from the two shapes
         how = tuple(matrix[:3].ravel().tolist())
         objects = self.objects
         with memory.held():
-            for oid in ids:
+            carried = [(oid, *carry(objects[oid])) for oid in ids]
+            for oid, shape, mesh, bounds in carried:
                 old = objects[oid]
-                shape = move(old.shape)
-                mesh = old._mesh
-                if (mesh is None or mesh.is_cloud
-                        or old.kind in ("picture", "pointcloud")):
-                    mesh = None
-                elif shift is None:
-                    mesh = mesh.turned(matrix)
-                else:
-                    mesh = mesh.shifted(shift)
                 new = _swapped(old, moved=True, _shape=shape, _mesh=mesh)
-                held = old._bounds
-                if (shift is not None and mesh is not None
-                        and held is not None and held[0] is old._shape):
-                    sx, sy, sz = how[3], how[7], how[11]
-                    new._bounds = (shape, tuple(
-                        (c[0] + sx, c[1] + sy, c[2] + sz) for c in held[1]))
+                if bounds is not None:
+                    new._bounds = bounds
                 new._came = (shape, id(old._shape), how)
                 objects[oid] = new
                 self._regenerate_dependents(oid)
         self.notify("objects")
+
+    def copy(self, objs, by=(0.0, 0.0, 0.0), regroup=None) -> list:
+        """Copies of `objs` put through `by` as `move` puts them, in groups
+        of their own (see `add_from`), as one change."""
+        _matrix, carry = _carrier(by)
+        regroup, made = {} if regroup is None else regroup, []
+        with memory.held(), self.batched():
+            carried = [(obj, *carry(obj)) for obj in objs]
+            for obj, shape, mesh, bounds in carried:
+                new = self.add_from(shape, obj, regroup)
+                new._mesh = mesh
+                if bounds is not None:
+                    new._bounds = bounds
+                made.append(new)
+        return made
 
     def add_record(self, op: str, inputs: list, output: str, **params):
         """Remember how an object was built (record history)."""

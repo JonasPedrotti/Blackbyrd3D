@@ -7,6 +7,9 @@
   within the tolerance.
 - **End faces of arches from Rhino move and scale.** Move, Scale1D and the
   gumball stretch the vault along instead of refusing or adding a block.
+- **Big groups move, scale, mirror and copy fluidly.** Floor plans of
+  thousands of curves follow the cursor at once, without the wait of
+  several seconds on picking, starting and letting go.
 
 ## 0.21.1
 

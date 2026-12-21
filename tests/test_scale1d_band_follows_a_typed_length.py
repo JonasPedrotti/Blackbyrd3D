@@ -64,8 +64,10 @@ def test_a_typed_factor_after_the_base_point_has_a_preview(window, command):
     window.processor.click_object(box.id)
     window.processor.finish_selection()
     window.processor.provide((0.0, 0.0, 0.0))
-    assert window.processor.preview_shape("2") is not None
-    assert window.processor.preview_shape("0") is None
+    window.processor.preview_shape("2")
+    assert window.selection.live_preview
+    window.processor.preview_shape("0")
+    assert not window.selection.live_preview
 
 
 @pytest.mark.parametrize("command", ["scale", "scale2d"])

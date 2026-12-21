@@ -24,6 +24,7 @@ from blackbyrd3d.core import geometry as g
 from blackbyrd3d.core.history import History
 from blackbyrd3d.core.scene import Scene
 from blackbyrd3d.core.selection import SelectionManager
+from tests.conftest import shown
 
 
 @pytest.fixture
@@ -103,7 +104,7 @@ def test_the_second_reference_point_previews_the_turn(env):
     _start(proc, obj)
     proc.provide_text("0,5,0")
 
-    ghost = proc.preview_for((0.0, 0.0, 5.0))
+    ghost = shown(proc, proc.preview_for((0.0, 0.0, 5.0)))
 
     assert ghost is not None, "no ghost while dragging the angle round"
     lo, hi = g.bbox(ghost)

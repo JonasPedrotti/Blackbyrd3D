@@ -671,6 +671,33 @@ def mover(matrix):
     return move
 
 
+def shift_matrix(offset):
+    """The 4x4 matrix that moves by `offset`."""
+    import numpy as np
+    matrix = np.eye(4)
+    matrix[:3, 3] = offset
+    return matrix
+
+
+def is_similarity(matrix) -> bool:
+    """Whether a 4x4 matrix keeps shapes in proportion: it moves, turns,
+    mirrors and scales alike every way."""
+    import numpy as np
+    return _similarity_of(np.asarray(matrix, float)) is not None
+
+
+def runs_straight(shape) -> bool:
+    """Whether `shape` is one edge made of straight lines, whose drawn
+    points stay exact under any linear map."""
+    if type(shape) not in _OCC_SHAPES or shape.ShapeType() != occ.EDGE:
+        return False
+    adaptor = occ.edge_adaptor(occ.to_edge(shape))
+    kind = adaptor.GetType()
+    return (kind == occ.GeomAbs_CurveType.GeomAbs_Line
+            or (kind == occ.GeomAbs_CurveType.GeomAbs_BSplineCurve
+                and adaptor.Degree() == 1))
+
+
 def placed(shape, matrix):
     """`shape` under `matrix`, its geometry shared under a new location
     when the matrix only turns and moves: for geometry nobody edits on its

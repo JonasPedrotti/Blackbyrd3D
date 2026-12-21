@@ -1630,8 +1630,16 @@ class CommandProcessor:
             return None
         ok, value = parse_value(req, text, self.ctx, prefer_number=True)
         if not ok:
+            self.put_back()
             return None
         return self.preview_for(typed_point(req, value))
+
+    def put_back(self):
+        """Show what a transform's preview carries where it is again, as the
+        text it was read from goes."""
+        carried = getattr(self.ctx, "carried", None)
+        if carried and self.ctx.selection.live_preview is carried:
+            self.ctx.selection.live_preview = None
 
     def preview_for(self, value):
         """Ghost shape for a candidate value (e.g. the mouse point)."""

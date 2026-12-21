@@ -903,3 +903,19 @@ def test_a_pick_held_past_the_keep_still_lets_go_into_a_batch(gl):
     after = _items(view)
     assert _uids(after) == before
     assert len(_batches(after)) == 1
+
+
+def test_a_drag_carries_the_picked_batches_themselves(gl):
+    """Built anew as a drag began, a plan's batches held up its first
+    frame for most of a second."""
+    view = _view(6)
+    ids = [o.id for o in view.scene.all()]
+    view.selection.set(ids)
+    picked = _batches(_items(view))
+    matrix = np.eye(4)
+    view.selection.live_preview = {i: matrix for i in ids}
+    carried = _batches(_items(view))
+    assert carried and [id(b) for b in carried] == [id(b) for b in picked]
+    assert all(b.look[7] and b.id in ids for b in carried)
+    view.selection.live_preview = None
+    assert all(not b.look[7] and b.id is None for b in _batches(_items(view)))

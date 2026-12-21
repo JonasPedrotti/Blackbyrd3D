@@ -21,8 +21,9 @@ import numpy as np
 from OpenGL import GL
 from PySide6.QtCore import Qt
 
-from ..core import blocks, clipping, geometry as g
+from ..core import clipping, geometry as g
 from ..core.scene import boxes_of, drawn_box
+from ..core.tessellate import span_along
 from ..utils.math3d import ray_line_parameter, ray_plane_any
 
 AXIS_COLORS = ((0.86, 0.33, 0.31), (0.42, 0.72, 0.35), (0.35, 0.55, 0.92))
@@ -1615,7 +1616,14 @@ class Gumball:
         elif np.allclose(axes, np.eye(3), atol=1e-9):
             spans = [self._picked_box(objects)]
         else:
-            spans = [self._span(o.id, o, axes) for o in objects]
+            # what is drawn says it to the meshing tolerance; measuring a
+            # plan's B-reps turned held up every pick and release for seconds
+            drawn = [o._mesh for o in objects if o._mesh is not None]
+            spans = [self._span(o.id, o, axes) for o in objects
+                     if o._mesh is None]
+            found = span_along(drawn, axes)
+            if found is not None:
+                spans.append(found)
             spans = [(np.min([sp[0] for sp in spans], axis=0),
                       np.max([sp[1] for sp in spans], axis=0))]
         self._held_kept = (state, spans)
@@ -2031,8 +2039,7 @@ class Gumball:
                 handle[0] in ("move", "pad", "rot", "scale", "center")
             self.vp.window_checkpoint("gumball " + handle[0])
             if copy_mode:
-                regroup = {}
-                new_objs = [self._copy_of(o, regroup) for o in objs]
+                new_objs = self._copies_of(objs)
                 copies = ([o.id for o in objs], [o.id for o in new_objs])
                 pivot = self._pivot()
                 vp.selection.set(copies[1])
@@ -2584,7 +2591,7 @@ class Gumball:
                 except g.GeometryError:
                     continue
                 if d.get("tf_copy"):
-                    oid = self._copy_of(obj, regroup).id
+                    oid = self._copies_of([obj], regroup)[0].id
                 vp.scene.replace_shape(oid, shape)
 
     def _commit_preview(self, d, apply: bool):
@@ -2990,17 +2997,19 @@ class Gumball:
             d["segment_mids"][obj_id] = mids
 
     def _apply(self, fn, matrix=None):
-        """Give every dragged object `fn` of its shape. A `matrix` that
-        only turns and moves what is still as the drag found it is one
-        Scene.move."""
+        """Give every dragged object `fn` of its shape. A `matrix` on what
+        is still as the drag found it is one Scene.move."""
         originals = self.drag["originals"]
         scene = self.vp.scene
         objects = scene.objects
-        if (matrix is not None and blocks.rigid(matrix)
-                and all(oid in objects and objects[oid]._shape is original
-                        for oid, original in originals.items())):
-            scene.move(list(originals), matrix)
-            return
+        if matrix is not None and all(
+                oid in objects and objects[oid]._shape is original
+                for oid, original in originals.items()):
+            try:
+                scene.move(list(originals), matrix)
+                return
+            except g.GeometryError:
+                pass            # one refuses it: the others go on their own
         with scene.batched():
             for obj_id, original in originals.items():
                 if scene.get(obj_id) is None:
@@ -3176,25 +3185,32 @@ class Gumball:
         self.vp.selection.set([])
         self.vp.selection.set_subobjects(held)
 
-    def _copy_of(self, obj, regroup: dict):
-        """An Alt-drag's copy of `obj`. A block instance's copy is another
+    def _copies_of(self, objs, regroup=None) -> list:
+        """An Alt-drag's copies of `objs`. A block instance's copy is another
         instance of the block, sharing its geometry, as in Rhino: copying
         the geometry itself took seconds on a detailed block and meshed it
         all again. Its pieces are held together in a group of their own,
         which is how an instance is told from its neighbours. A copy of a
         group is a group of its own too."""
         scene = self.vp.scene
-        if scene.instance_base(obj) is None:
-            return scene.add_from(g.copy_shape(obj.shape), obj, regroup)
-        copy = scene.add_from(obj.shape, obj, regroup)
-        return scene.update(copy.id, block_id=obj.block_id,
-                            block_member=obj.block_member)
+        regroup = {} if regroup is None else regroup
+        placed = {o.id for o in objs if scene.instance_base(o) is not None}
+        plain = iter(scene.copy([o for o in objs if o.id not in placed],
+                                regroup=regroup))
+        out = []
+        for obj in objs:
+            if obj.id not in placed:
+                out.append(next(plain))
+                continue
+            copy = scene.add_from(obj.shape, obj, regroup)
+            out.append(scene.update(copy.id, block_id=obj.block_id,
+                                    block_member=obj.block_member))
+        return out
 
     def _drop_copies(self, d):
         """Take an Alt-drag's copies away again and hold the originals."""
         held, made = d["copies"]
-        for obj_id in made:
-            self.vp.scene.remove(obj_id)
+        self.vp.scene.remove_many(made)
         self.vp.selection.set([i for i in held
                                if self.vp.scene.get(i) is not None])
 

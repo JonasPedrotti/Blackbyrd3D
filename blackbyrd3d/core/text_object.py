@@ -9,7 +9,7 @@ import struct
 import numpy as np
 from OCP.TopoDS import TopoDS_Compound
 
-from . import geometry, occ
+from . import blocks, geometry, occ
 
 
 TEXT_TAG = b"STXT\x01"
@@ -203,7 +203,9 @@ class TextShape(TopoDS_Compound):
         # The shape of the lettering has not changed, only where it is:
         # carry what was worked out from it rather than work it out again,
         # which made dragging text stutter.
-        if getattr(self, "_fill", None) is not None:
+        # Scaled or stretched, the fill is made again if it is asked for:
+        # mapping those of a plan's texts took seconds.
+        if getattr(self, "_fill", None) is not None and blocks.rigid(matrix):
             result._fill = _carried(self._fill, matrix)
         if hasattr(self, "_frame_box"):
             box = np.c_[self._frame_box, np.ones(len(self._frame_box))]
@@ -442,12 +444,8 @@ def _joined(parts):
 
 
 def _carried(shape, matrix):
-    """`shape` put through `matrix`: a move or turn only relocates it, which
-    keeps the triangulation it already has; anything else rebuilds it."""
-    a = matrix[:3, :3]
-    if not (np.allclose(a @ a.T, np.eye(3), atol=1e-9)
-            and np.linalg.det(a) > 0):
-        return geometry.apply_matrix(shape, matrix)
+    """`shape` moved or turned by the rigid `matrix`: relocated, which keeps
+    the triangulation it already has."""
     from OCP.TopLoc import TopLoc_Location
     from OCP.gp import gp_Trsf
     trsf = gp_Trsf()
