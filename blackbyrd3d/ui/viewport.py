@@ -2120,6 +2120,7 @@ class Viewport(QOpenGLWidget):
         self._hand_text = None              # (text, x, y) beside the cursor
         self._joint_kept = None             # (key, what is lit of a joint)
         self._part_hover = None             # what it found under the cursor
+        self._choice_part = None            # the part an open list points at
         self._part_dot = None               # and the point of it that counts
         self._part_mesh = None              # the mesh that index counts in
         self._part_drawn = None             # (mesh, part, its outline)
@@ -8423,7 +8424,13 @@ class Viewport(QOpenGLWidget):
         self._hand_text = None if text is None else (text, x, y)
 
     def _set_part_hover(self, part, dot=None):
-        """In every pane, for the reason set_choice_hover is."""
+        """In every pane, for the reason set_choice_hover is. A part an open
+        list points at stays lit, though the cursor has left the pane and
+        the keys are up."""
+        listed = next((view._choice_part for view in self._sibling_views()
+                       if view._choice_part is not None), None)
+        if listed is not None:
+            part, dot = listed, None
         obj = self.scene.get(part[0]) if part is not None else None
         mesh = obj.mesh.uid if obj is not None else None
         for view in self._sibling_views():
@@ -9622,6 +9629,9 @@ class Viewport(QOpenGLWidget):
             self._hover_point = (self._point_at_entry(hit)
                                  if which == "part" and kind == "vertex"
                                  else None)
+            self._choice_part = (hit if which == "part" and kind != "vertex"
+                                 else None)
+            self._set_part_hover(None)
             self.set_choice_hover(obj_id if which == "whole" else None)
             self.update()
 
@@ -9689,6 +9699,8 @@ class Viewport(QOpenGLWidget):
 
     def _chooser_closed(self):
         self._hover_point = None
+        self._choice_part = None
+        self._set_part_hover(None)
         self._chooser = None
         self.set_choice_hover(None)
 

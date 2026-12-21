@@ -25,6 +25,8 @@
   BooleanUnionMerge no longer leaves a bad surface across them.
 - **Closing a view or window while it is still working no longer crashes.**
   Meshing, measuring and the update check end quietly.
+- **Ctrl+Shift in a group lights the part its list points at.** Face, edge
+  or segment, as the whole object already did.
 
 ## 0.21.1
 

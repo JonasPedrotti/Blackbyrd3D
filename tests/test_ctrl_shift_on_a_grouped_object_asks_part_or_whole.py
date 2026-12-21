@@ -89,6 +89,29 @@ def test_choosing_the_part_holds_the_segment(pane):
     assert pane.selection.ids == []
 
 
+@pytest.mark.parametrize("at, kind", [((2.0, 1.5, 2.0), "face"),
+                                      ((2.0, 0.0, 2.0), "edge")])
+def test_pointing_at_the_part_s_row_lights_the_part(pane, at, kind):
+    box, _other = _grouped(pane.scene, g.make_box((0, 0, 0), 4, 3, 2),
+                           g.make_line((8, 0, 0), (9, 0, 0)))
+    pane.set_display_mode("shaded")
+    _click(pane, at)
+    menu = pane._chooser
+    menu.rowHovered.emit("part")
+    assert pane._part_hover[:2] == (box.id, kind)
+    pane.leaveEvent(QEvent(QEvent.Type.Leave))
+    pane.hold_part_chord(True)
+    pane.hold_part_chord(False)
+    assert pane._part_hover[:2] == (box.id, kind), "lit while the list is open"
+    menu.rowHovered.emit("whole")
+    assert pane._part_hover is None
+    assert pane._choice_hover == box.id
+    menu.rowHovered.emit("part")
+    assert pane._part_hover is not None and pane._choice_hover is None
+    menu.close()
+    assert pane._part_hover is None
+
+
 def test_a_one_segment_curve_is_taken_without_asking(pane):
     line, _other = _grouped(pane.scene, g.make_line((0, 0, 0), (4, 0, 0)),
                             g.make_line((8, 0, 0), (9, 0, 0)))
