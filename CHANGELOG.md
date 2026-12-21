@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.22.0
 
 - **MergeAllCoplanarFaces takes caps on twisted faces.** A cap over a notch
   in a slightly twisted face merges with it when it follows the face
