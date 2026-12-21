@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Double-click or Alt+click a curve to add a control point.** On a
+  curve showing its points, a marker follows the cursor with the distance
+  to the nearer neighbour and the snap it keeps to.
 - **Merge coplanar faces works beside round ones.** Flat faces a hair
   out of line stayed split when the solid also had a curved face.
 - **Extrude goes out of standing curves.** A flat curve extrudes along
