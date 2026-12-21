@@ -74,8 +74,8 @@ def test_moving_an_object_reuploads_its_buffers(monkeypatch):
     scene = Scene()
     sel = SelectionManager(scene)
     view = vp_mod.Viewport(scene, sel)
-    monkeypatch.setattr(vp_mod, "_GpuObject",
-                        lambda mesh, dash=None, dash_key=None, lazy=False:
+    monkeypatch.setattr(vp_mod._GpuObject, "lazy_for",
+                        lambda mesh, dash_key, group, said=None:
                         _StubGpu(mesh, dash_key))
     obj = scene.add(g.make_box((0, 0, 0), 1, 1, 1))
 
@@ -121,9 +121,6 @@ class _StubGpu:
         self.dash_key = dash_key
         self.tri_count = self.line_count = self.iso_count = 0
         self.released = False
-
-    def carried(self, mesh, dash_key):
-        return None                  # uploaded, so never carried over
 
     def release(self):
         self.released = True

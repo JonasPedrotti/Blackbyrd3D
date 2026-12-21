@@ -369,6 +369,51 @@ def test_moved_text_is_recorded_as_its_move_and_replays(rig):
     assert np.allclose(got, want, atol=1e-6)
 
 
+def _copied_kinds(scene):
+    from blackbyrd3d.core.text import TextShape
+    return [scene.add(g.make_line((0, 0, 0), (10, 0, 0))),
+            scene.add(TextShape("AB", 5.0)),
+            scene.add(g.make_box((0, 0, 0), 1, 2, 3))]
+
+
+@pytest.mark.parametrize("by", [(5.0, 2.0, 0.0),
+                                np.diag([1.5, 1.0, 1.0, 1.0])])
+def test_a_copy_is_recorded_as_whose_it_is_and_replays(rig, by):
+    """Written out whole, an Alt copy of a plan of sixteen thousand curves
+    took over a second to record."""
+    scene, sel, hist, ctx, proc, journal = rig
+    hist.checkpoint("things")
+    objs = _copied_kinds(scene)
+    journal.flush()
+    hist.checkpoint("gumball copy")
+    copies = scene.copy(objs, by)
+    journal.flush()
+    edit = [e for e in _events_open(journal) if e["ev"] == "edit"][-1]
+    assert [(m[0], m[2][0]) for m in edit["made"]] == [
+        (c.id, o.id) for c, o in zip(copies, objs)]
+    want = [g.bbox(o.shape) for o in scene.all()]
+    r = _replay(journal)
+    assert np.allclose([g.bbox(o.shape) for o in r.scene.all()], want,
+                       atol=1e-6)
+
+
+def test_a_copy_moved_on_and_its_source_changed_before_the_write(rig):
+    scene, sel, hist, ctx, proc, journal = rig
+    hist.checkpoint("things")
+    objs = _copied_kinds(scene)
+    journal.flush()
+    hist.checkpoint("gumball copy")
+    copies = scene.copy(objs)
+    scene.move([c.id for c in copies], (4.0, 0.0, 0.0))
+    scene.move([o.id for o in objs], (0.0, 9.0, 0.0))
+    scene.copy([scene.get(o.id) for o in objs], (0.0, 0.0, 6.0))
+    journal.flush()
+    want = [g.bbox(o.shape) for o in scene.all()]
+    r = _replay(journal)
+    assert np.allclose([g.bbox(o.shape) for o in r.scene.all()], want,
+                       atol=1e-6)
+
+
 def test_an_idle_edit_that_makes_and_removes_objects_replays(rig):
     """A gumball extrude births geometry outside any command, and a panel
     delete takes it away the same route; both travel as delta entries."""
