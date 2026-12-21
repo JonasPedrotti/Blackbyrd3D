@@ -24,7 +24,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from ..core import clipping as _clipping
 from ..core import linetype as _lt
 from ..core import spatial
-from ..core.scene import SceneObject, boxes_of, drawn_box, outer_group
+from ..core.scene import SceneObject, outer_group
 from ..core.tessellate import box_segments as _bbox_segments
 from ..core.tessellate import merged
 from ..utils import config as _cfg
@@ -1514,6 +1514,7 @@ class _MeshBuffers:
 
     def __init__(self, mesh, dash=None):
         self._share_group = _current_share_group()
+        self.light = None                # a batch's mesh without its arrays
         self.tri_vbo = self.tri_ebo = self.tri_count = 0
         self.line_vbo = self.line_count = 0
         self.thick_vbo = self.thick_ebo = self.thick_count = 0
@@ -1658,6 +1659,23 @@ class _GpuObject:
             return
         self._build(mesh, dash)
 
+    @classmethod
+    def lazy_for(cls, mesh, dash_key, group, said=None):
+        """What `_GpuObject(mesh, lazy=True)` makes in the share group
+        `group`, worked out once a mesh for all the viewports: letting go
+        of a floor plan made sixteen thousand of them in each. `said` is
+        that, once it is known, as the mesh keeps it."""
+        if said is None:
+            said = dict(cls(mesh, dash_key=dash_key, lazy=True).__dict__)
+            del said["_unbuilt"]        # it holds the mesh
+            said["_share_key"] = said["_share_key"][1]
+            mesh.__dict__["_lazy_gpu"] = said
+        out = object.__new__(cls)
+        out.__dict__.update(said)
+        out._unbuilt = (mesh, None)
+        out._share_key = (group, said["_share_key"], dash_key)
+        return out
+
     def __getattr__(self, name):
         # Reached only for what is not there yet: a lazy object's buffers.
         if (name in _GpuObject._BUILT_LATER
@@ -1676,25 +1694,6 @@ class _GpuObject:
                 GL.glBindBuffer(GL.GL_ARRAY_BUFFER, vbo)
             return getattr(self, name)
         raise AttributeError(name)
-
-    def carried(self, mesh, dash_key):
-        """This object, not uploaded yet, for `mesh` where it is this one's
-        mesh moved; else None. Letting go of a moved floor plan made sixteen
-        thousand of them anew."""
-        unbuilt = self.__dict__.get("_unbuilt")
-        came = mesh.__dict__.get("moved_from")
-        if (unbuilt is None or came is None or came[0] != self.mesh_key
-                or dash_key != self.dash_key):
-            return None
-        out = object.__new__(_GpuObject)
-        out.__dict__.update(self.__dict__)
-        out.mesh_key = mesh.uid
-        out._unbuilt = (mesh, unbuilt[1])
-        share_id = mesh.data_uid if mesh.far and mesh.data_uid else mesh.uid
-        out._share_key = (self._share_key[0], share_id, dash_key)
-        out.anchor = mesh_anchor(mesh)
-        out.anchor_xyz = _xyz(out.anchor)
-        return out
 
     def moved(self, move) -> "_GpuObject":
         """The same buffers drawn `move` further on: one more claim on them
@@ -1861,13 +1860,19 @@ class _Batch:
     id = None               # a carried run's first object (see _dress)
 
     def __init__(self, meshes, key, origin=None):
-        mesh = merged(meshes, origin)
         self.key = key
+        # another pane may have put the same run on the card already
+        up = gpu_share.held((_current_share_group(), key, None))
+        if up is not None and up.light is not None:
+            mesh = up.light
+        else:
+            mesh = merged(meshes, origin)
         self.gpu = _GpuObject(mesh, share_id=key)
         # Once it is on the card only its box is asked for, by `_cull`,
         # so the merged arrays go: kept, every small object in the file
         # would be held twice over.
         self.mesh = _Box(mesh.bounds())
+        self.gpu.buffers.light = mesh.emptied()
         self.look = None
         self.last_draw = 0
 
@@ -3650,6 +3655,8 @@ class Viewport(QOpenGLWidget):
         live = set()
         live_meshes = set()
         layer_types = key[2]
+        styles = {}
+        group = _current_share_group()
         for obj in self._gpu_candidates():
             live.add(obj.id)
             gpu = self._gpu.get(obj.id)
@@ -3660,24 +3667,33 @@ class Viewport(QOpenGLWidget):
                 if gpu is not None:
                     live_meshes.add(gpu.mesh_key)
                 continue
-            self._tess_pending.pop(obj.id, None)
-            live_meshes.add(obj.mesh.uid)
-            lt_name = self._effective_linetype(obj, layer_types)
+            if self._tess_pending:
+                self._tess_pending.pop(obj.id, None)
+            mesh = obj.mesh
+            live_meshes.add(mesh.uid)
+            style = (getattr(obj, "linetype", "ByLayer"), obj.layer_id)
+            lt_name = styles.get(style)
+            if lt_name is None:
+                lt_name = styles[style] = self._effective_linetype(
+                    obj, layer_types)
             stale = None
-            if gpu is not None and (gpu.mesh_key != obj.mesh.uid
+            if gpu is not None and (gpu.mesh_key != mesh.uid
                                     or gpu.dash_key != lt_name):
-                carried = gpu.carried(obj.mesh, lt_name)
-                if carried is not None:
-                    self._gpu[obj.id] = carried
-                    continue
                 stale, gpu = gpu, None
             if gpu is None:
-                dash = ((_lt.pattern_for(lt_name), 1.0)
-                        if lt_name != "Continuous" else None)
-                self._gpu[obj.id] = _GpuObject(
-                    obj.mesh, dash=dash, dash_key=lt_name,
-                    lazy=_batchable(obj.mesh, lt_name))
-                self._warm_pick_index(obj.mesh)
+                said = mesh.__dict__.get("_lazy_gpu")
+                known = (said is not None and said["mesh_key"] == mesh.uid
+                         and said["dash_key"] == lt_name)
+                if known or _batchable(mesh, lt_name):
+                    self._gpu[obj.id] = _GpuObject.lazy_for(
+                        mesh, lt_name, group, said if known else None)
+                else:
+                    dash = ((_lt.pattern_for(lt_name), 1.0)
+                            if lt_name != "Continuous" else None)
+                    self._gpu[obj.id] = _GpuObject(mesh, dash=dash,
+                                                   dash_key=lt_name)
+                if not known:
+                    self._warm_pick_index(mesh)
             if stale is not None:
                 # after: a moved copy takes over the buffers it shares
                 stale.release()
@@ -3816,7 +3832,7 @@ class Viewport(QOpenGLWidget):
         if self._cam_bounds_key == key:
             return
         self._cam_bounds_key = key
-        boxes = boxes_of(self.scene.visible_objects(), drawn_box)
+        boxes = self.scene.drawn_boxes()
         self.camera.object_boxes = boxes
         box = (None if not len(boxes) else
                (tuple(boxes[:, 0].min(axis=0)), tuple(boxes[:, 1].max(axis=0))))
@@ -5953,7 +5969,7 @@ class Viewport(QOpenGLWidget):
                len(scene.objects), scene.showing_only,
                tuple((layer.id, layer.lineweight, layer.screen_pinned,
                       layer.visible, layer.parent) for layer in layers))
-        cached = getattr(self, "_line_rank_cache", None)
+        cached = scene.line_ranks       # on the scene, for every pane
         if cached is not None and cached[0] == key:
             return cached[1]
         from ..core.dimension import DimensionShape
@@ -5964,7 +5980,7 @@ class Viewport(QOpenGLWidget):
         order = {k: i for i, k in enumerate(sorted(set(keys.values())))}
         ranks = {oid: min(order[k], MAX_LINE_RANK)
                  for oid, k in keys.items()}
-        self._line_rank_cache = (key, ranks)
+        scene.line_ranks = (key, ranks)
         return ranks
 
     def _nudge_curves(self, on, rank: int = 0):

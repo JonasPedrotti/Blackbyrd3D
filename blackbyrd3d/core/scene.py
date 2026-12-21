@@ -375,6 +375,8 @@ class Scene:
         self._batch_depth = 0           # see batched()
         self._batched_kinds: set[str] = set()
         self.revision = 0               # bumped on every change notification
+        self._drawn_boxes = None        # see drawn_boxes
+        self.line_ranks = None          # see Viewport._line_ranks
         # bumped on every one but a sheet's or the view's: what a detail
         # sees of the model does not change when a frame is zoomed or moved
         self.model_revision = 0
@@ -515,8 +517,8 @@ class Scene:
 
     def add(self, shape, name: str | None = None,
             layer_id: str | None = None,
-            obj_id: str | None = None) -> SceneObject:
-        """`obj_id` keeps the id an object was saved under, for what refers
+            obj_id: str | None = None, **looks) -> SceneObject:
+        """`looks` are other fields of the object. `obj_id` keeps the id an object was saved under, for what refers
         to it by id across a save and an open (a Wyrm graph does); taken
         already, the object gets a new one."""
         # A DeferredShape is geometry the file described and nothing has
@@ -533,6 +535,7 @@ class Scene:
             kind=kind,
             layer_id=layer_id or self.layers.current_id,
             _scene=self,
+            **looks,
         )
         self.objects[obj.id] = obj
         self._order.append(obj.id)
@@ -607,7 +610,6 @@ class Scene:
         (layer, colour, material, annotation, group) and its user text.
         A copy passes `regroup` (see copied_group) to sit in groups of its
         own rather than join the original's."""
-        obj = self.add(shape, layer_id=like.layer_id)
         fields = {}
         if like.color is not None:
             fields["color"] = like.color
@@ -626,9 +628,7 @@ class Scene:
             fields["hatch_style"] = dict(like.hatch_style)
         if like.user_text:
             fields["user_text"] = dict(like.user_text)
-        if fields:
-            obj = self.update(obj.id, **fields)
-        return obj
+        return self.add(shape, layer_id=like.layer_id, **fields)
 
     # -- converting what was only read (see core/deferred.py) --
 
@@ -780,12 +780,14 @@ class Scene:
     def copy(self, objs, by=(0.0, 0.0, 0.0), regroup=None) -> list:
         """Copies of `objs` put through `by` as `move` puts them, in groups
         of their own (see `add_from`), as one change."""
-        _matrix, carry = _carrier(by)
+        matrix, carry = _carrier(by)
+        how = tuple(matrix[:3].ravel().tolist())
         regroup, made = {} if regroup is None else regroup, []
         with memory.held(), self.batched():
             carried = [(obj, *carry(obj)) for obj in objs]
             for obj, shape, mesh, bounds in carried:
                 new = self.add_from(shape, obj, regroup)
+                new._came = (shape, id(obj._shape), how)
                 new._mesh = mesh
                 if bounds is not None:
                     new._bounds = bounds
@@ -955,6 +957,18 @@ class Scene:
                 if (o.visible or (self.showing_only is not None
                                   and o.id in self.showing_only))
                 and self.layers.is_visible(o.layer_id)]
+
+    def drawn_boxes(self) -> np.ndarray:
+        """`drawn_box` of every visible object, read once for all the panes
+        that aim their cameras by it."""
+        key = (self.revision, self.showing_only, SceneObject.look_epoch,
+               SceneObject.geometry_epoch,
+               tuple(la.id for la in self.layers.all()
+                     if self.layers.is_visible(la.id)))
+        if self._drawn_boxes is None or self._drawn_boxes[0] != key:
+            self._drawn_boxes = (key, boxes_of(self.visible_objects(),
+                                               drawn_box))
+        return self._drawn_boxes[1]
 
     def _in_sight(self, obj: SceneObject) -> bool:
         if self.showing_only is not None:

@@ -208,7 +208,14 @@ class Replayer:
 
     def _ev_edit(self, e, i):
         for oid, name, b64 in e.get("made", []):
-            shape = geometry.shape_from_bytes(base64.b64decode(b64))
+            if isinstance(b64, list):       # a copy: [whose, moved by]
+                like = self.scene.get(self.idmap.get(b64[0], b64[0]))
+                if like is None:
+                    raise ReplayError(f"desync at event {i}: the object "
+                                      f"{oid} copies is not there")
+                shape = geometry.apply_matrix(like.shape, _matrix(b64[1]))
+            else:
+                shape = geometry.shape_from_bytes(base64.b64decode(b64))
             self.idmap[oid] = self.scene.add(shape, name=name).id
         for oid, b64 in e.get("chg", []):
             x = self.idmap.get(oid, oid)
@@ -307,14 +314,20 @@ class Replayer:
                 (tuple(aim[0]), tuple(aim[1])) if aim else None)
 
 
+def _matrix(values):
+    """The 4x4 matrix whose upper three rows a journal wrote."""
+    import numpy as np
+    m = np.eye(4)
+    m[:3] = np.asarray(values, float).reshape(3, 4)
+    return m
+
+
 def _moved(shape, values):
     """`shape` moved as a journal's "mv" recorded: a kernel shape under
     that location, text and hatches transformed by it."""
     from OCP.gp import gp_Trsf
-    import numpy as np
     from . import blocks
-    m = np.eye(4)
-    m[:3] = np.asarray(values, float).reshape(3, 4)
+    m = _matrix(values)
     if not blocks.shareable(shape) or not blocks.rigid(m):
         return geometry.apply_matrix(shape, m)
     trsf = gp_Trsf()

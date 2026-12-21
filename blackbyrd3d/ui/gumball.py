@@ -108,8 +108,6 @@ class Gumball:
         self._sweep_axes: dict = {}
         self._memo: dict = {}          # sub-object targets, per scene state
         self._spans: dict = {}         # (state, axes, lo, hi) per shape
-        self._held_kept = None         # see _held_spans
-        self._picked_box_kept = None   # see _picked_box
         self._align = None             # only when there is no config to ask
         self._menu = None              # the alignment menu while it is open
         # While the pivot follows the cursor: where it was before, so
@@ -1590,12 +1588,14 @@ class Gumball:
         vp = self.vp
         state = (getattr(vp.scene, "revision", 0),
                  getattr(vp.selection, "generation", None))
-        kept = self._picked_box_kept
+        # on the selection, for the gumballs of every pane
+        measured = vp.selection.measured
+        kept = measured.get("box")
         if kept is not None and state[1] is not None and kept[0] == state:
             return kept[1]
         boxes = boxes_of(objects, drawn_box)
         box = (boxes[:, 0].min(axis=0), boxes[:, 1].max(axis=0))
-        self._picked_box_kept = (state, box)
+        measured["box"] = (state, box)
         return box
 
     def _objects_span(self, axes) -> list:
@@ -1606,10 +1606,13 @@ class Gumball:
         vp = self.vp
         frame = tuple(np.round(axes, 9).ravel())
         state = (getattr(vp.scene, "revision", 0),
-                 getattr(vp.selection, "generation", None), frame)
-        kept = self._held_kept
-        if kept is not None and state[1] is not None and kept[0] == state:
-            return kept[1]
+                 getattr(vp.selection, "generation", None))
+        measured = vp.selection.measured
+        kept = measured.get("spans")
+        if kept is None or state[1] is None or kept[0] != state:
+            kept = measured["spans"] = (state, {})
+        if frame in kept[1]:
+            return kept[1][frame]
         objects = vp.selection.objects()
         if not objects:
             spans = []
@@ -1626,7 +1629,7 @@ class Gumball:
                 spans.append(found)
             spans = [(np.min([sp[0] for sp in spans], axis=0),
                       np.max([sp[1] for sp in spans], axis=0))]
-        self._held_kept = (state, spans)
+        kept[1][frame] = spans
         return spans
 
     def _span(self, key, held, axes):

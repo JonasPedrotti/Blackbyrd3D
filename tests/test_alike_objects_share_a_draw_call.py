@@ -391,9 +391,9 @@ def test_a_moved_run_keeps_its_batches_without_uploading_again(gl):
         assert np.allclose(batch.gpu.anchor, anchor + (5.0, 0.0, 0.0))
 
 
-def test_a_moved_object_not_on_the_card_yet_is_carried_over(gl,
-                                                              monkeypatch):
-    """Letting go of a moved plan made every object's GPU entry anew."""
+def test_the_panes_share_what_a_moved_object_is_on_the_card(gl, monkeypatch):
+    """Letting go of a moved plan worked out every object's GPU entry anew
+    in each of the panes."""
     view = _view(40)
     _items(view)
     scene = view.scene
@@ -404,7 +404,10 @@ def test_a_moved_object_not_on_the_card_yet_is_carried_over(gl,
                         or real(self, *a, **k))
     scene.move([o.id for o in scene.all()], (5.0, 0.0, 0.0))
     _sync(view)
-    assert made == []
+    assert len(made) == 40
+    view._gpu, view._gpu_synced = {}, None      # as another pane starts
+    _sync(view)
+    assert len(made) == 40
     for obj in scene.all():
         gpu = view._gpu[obj.id]
         assert gpu.mesh_key == obj.mesh.uid

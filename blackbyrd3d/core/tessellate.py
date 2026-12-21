@@ -236,6 +236,14 @@ class DisplayMesh:
                             np.max(his, axis=0) + self.origin)
         return self._bounds
 
+    def emptied(self) -> "DisplayMesh":
+        """A mesh that says where this one is and how far it reaches, and
+        holds nothing."""
+        out = DisplayMesh()
+        out.origin, out._far, out._bounds = (self.origin, self._far,
+                                             self.bounds())
+        return out
+
     def shifted(self, move) -> "DisplayMesh":
         """This mesh moved by `move`, sharing its arrays and its picking
         indexes: only the origin is new, so nothing is measured, indexed

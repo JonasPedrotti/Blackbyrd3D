@@ -216,6 +216,7 @@ class StructurePanel(QWidget):
         self._signature = None
         self._quick = None                  # see _quick_signature
         self._nodes: dict[str, _Node] = {}
+        self._unfilled: set[str] = set()    # see _fill
         self._top_rows = None
 
         self.search = QLineEdit()
@@ -256,8 +257,7 @@ class StructurePanel(QWidget):
         self.tree.itemSelectionChanged.connect(self._picked_in_tree)
         self.tree.itemDoubleClicked.connect(self._double_clicked)
         ClickToRename(self.tree, _NAME_COL, self.edit_name)
-        self.tree.itemExpanded.connect(
-            lambda item: self._expanded.add(self._key(item)))
+        self.tree.itemExpanded.connect(self._unfolded)
         self.tree.itemCollapsed.connect(
             lambda item: self._expanded.discard(self._key(item)))
 
@@ -323,13 +323,13 @@ class StructurePanel(QWidget):
             self._quick = self._quick_signature()
             self.tree.clear()
             self._nodes = {}
+            self._unfilled = set()
             self._top_rows = None
-            for entry in build_tree(self.scene):
-                self._add_entry(entry, None)
-            for bid, kept in self.scene.unresolved_links.items():
-                self._add_missing(bid, kept)
-            for item in self._all_items():
-                item.setExpanded(self._key(item) in self._expanded)
+            rows = [self._entry_row(e) for e in build_tree(self.scene)]
+            rows += [self._missing_row(bid, kept) for bid, kept
+                     in self.scene.unresolved_links.items()]
+            self.tree.addTopLevelItems(rows)
+            self._unfold_kept(rows)
             self._show_selection()
             self._filter(self.search.text())
             self.tree.doItemsLayout()
@@ -337,16 +337,44 @@ class StructurePanel(QWidget):
         finally:
             self._updating = was_updating
 
-    def _row(self, key, label, objs, parent):
+    def _fill(self, item):
+        """Give a group's row the rows of what it holds. Only an unfolded
+        group has them, or one something inside is looked for: thirty
+        thousand rows nobody sees took over a second to make, after every
+        change of a big drawing."""
+        key = self._key(item)
+        if key not in self._unfilled:
+            return
+        self._unfilled.discard(key)
+        rows = [self._entry_row(e) for e in self._nodes[key].entries]
+        item.addChildren(rows)
+        item.setChildIndicatorPolicy(QTreeWidgetItem.ChildIndicatorPolicy
+                                     .DontShowIndicatorWhenChildless)
+        self._unfold_kept(rows)
+
+    def _unfold(self, item):
+        self._fill(item)
+        item.setExpanded(True)
+
+    def _unfold_kept(self, rows):
+        for item in rows:
+            if self._key(item) in self._expanded:
+                self._unfold(item)
+
+    def _unfolded(self, item):
+        self._expanded.add(self._key(item))
+        self._fill(item)
+
+    def unfold_all(self):
+        for item in self._all_items():
+            item.setExpanded(True)
+
+    def _row(self, key, label, objs):
         item = QTreeWidgetItem([label, "", ""])
         item.setData(_NAME_COL, _KEY_ROLE, key)
         item.setData(_NAME_COL, _COUNT_ROLE, len(objs))
         item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
         self._set_switches(item, objs)
-        if parent is None:
-            self.tree.addTopLevelItem(item)
-        else:
-            parent.addChild(item)
         return item
 
     def _set_switches(self, item, objs):
@@ -365,10 +393,12 @@ class StructurePanel(QWidget):
             item.setToolTip(column, on_tip if every else (
                 "Partly: click to set for all" if mixed else off_tip))
 
-    def _add_node(self, node, parent):
-        objs = node.all_objs()
-        item = self._row(node.key, node.label, objs, parent)
+    def _node_row(self, node):
+        item = self._row(node.key, node.label, node.all_objs())
         self._nodes[node.key] = node
+        self._unfilled.add(node.key)
+        item.setChildIndicatorPolicy(
+            QTreeWidgetItem.ChildIndicatorPolicy.ShowIndicator)
         item.setIcon(_NAME_COL, icons.kind_icon(
             "block" if node.block_id is not None else "group"))
         if node.block_id is not None:
@@ -381,11 +411,9 @@ class StructurePanel(QWidget):
                             if link else "Block: " + bd["name"])
         else:
             item.setToolTip(_NAME_COL, "Group")
-        for entry in node.entries:
-            self._add_entry(entry, item)
         return item
 
-    def _add_missing(self, bid, kept):
+    def _missing_row(self, bid, kept):
         """An attached file that was not found: nothing of it to show or
         pick, only the row to relink it from."""
         item = QTreeWidgetItem([f"{kept['def']['name']} (not found)", "", ""])
@@ -396,15 +424,14 @@ class StructurePanel(QWidget):
         item.setToolTip(_NAME_COL, "Attached file not found: "
                         f"{kept['def']['link'].get('path')}. Right-click "
                         "to relink it.")
-        self.tree.addTopLevelItem(item)
         return item
 
-    def _add_entry(self, entry, parent):
+    def _entry_row(self, entry):
         if isinstance(entry, _Node):
-            return self._add_node(entry, parent)
-        return self._add_object(entry, parent)
+            return self._node_row(entry)
+        return self._object_row(entry)
 
-    def _add_object(self, obj, parent):
+    def _object_row(self, obj):
         item = QTreeWidgetItem([_object_label(obj), "", ""])
         item.setData(_NAME_COL, _KEY_ROLE, "o:" + obj.id)
         # an object takes no drop: one lands above or below it
@@ -416,18 +443,17 @@ class StructurePanel(QWidget):
         self._set_switches(item, [obj])
         if not self.scene.layers.is_visible(obj.layer_id):
             item.setForeground(_NAME_COL, QColor(theme.TEXT_MUTED))
-        if parent is None:
-            self.tree.addTopLevelItem(item)
-        else:
-            parent.addChild(item)
         return item
 
-    def _all_items(self):
+    def _all_items(self, fill=True):
+        """Every row, or without `fill` every row made so far."""
         stack = [self.tree.topLevelItem(i)
                  for i in range(self.tree.topLevelItemCount())]
         out = []
         while stack:
             item = stack.pop()
+            if fill:
+                self._fill(item)
             out.append(item)
             stack.extend(item.child(i) for i in range(item.childCount()))
         return out
@@ -437,7 +463,16 @@ class StructurePanel(QWidget):
         them, so a match is seen where it sits."""
         needle = text.strip().lower()
 
+        def inside(node) -> bool:
+            return any(needle in (e.label if isinstance(e, _Node)
+                                  else _object_label(e)).lower()
+                       or (isinstance(e, _Node) and inside(e))
+                       for e in node.entries)
+
         def walk(item) -> bool:
+            key = self._key(item)
+            if needle and key in self._unfilled and inside(self._nodes[key]):
+                self._fill(item)
             kids = [walk(item.child(i)) for i in range(item.childCount())]
             hit = not needle or needle in item.text(_NAME_COL).lower()
             # a matching row shows all it holds
@@ -453,7 +488,7 @@ class StructurePanel(QWidget):
         for i in range(self.tree.topLevelItemCount()):
             walk(self.tree.topLevelItem(i))
         if not needle:
-            for item in self._all_items():
+            for item in self._all_items(fill=False):
                 item.setExpanded(self._key(item) in self._expanded)
 
     # -- what a row stands for --
@@ -521,6 +556,7 @@ class StructurePanel(QWidget):
                     first = item
                 return
             if ids & picked:
+                self._fill(item)
                 for i in range(item.childCount()):
                     walk(item.child(i))
 

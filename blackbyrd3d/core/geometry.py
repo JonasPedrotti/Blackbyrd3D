@@ -648,10 +648,20 @@ def mover(matrix):
         gt = gp_GTrsf()
         gt.SetVectorialPart(gp_Mat(*m[:3, :3].flatten()))
         gt.SetTranslationPart(gp_XYZ(*m[:3, 3]))
+        from OCP.BRepTools import BRepTools
+        clean = BRepTools.Clean_s
 
         def move(shape):
             if isinstance(shape, own_way):
                 return shape.transformed(m)
+            if type(shape) in _OCC_SHAPES and shape.ShapeType() == occ.EDGE:
+                # no face to lose its surface, which is what _gtransform
+                # asks about for longer than the transform takes
+                clean(shape)
+                result = BRepBuilderAPI_GTransform(shape, gt, True)
+                if not result.IsDone():
+                    raise GeometryError("Non-uniform transform failed")
+                return result.Shape()
             return _gtransform(shape, gt)
         return move
     trsf, rigid, location = found

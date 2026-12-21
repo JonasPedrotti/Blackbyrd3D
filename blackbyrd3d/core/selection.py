@@ -15,6 +15,7 @@ class SelectionManager:
         # selected. Order matters elsewhere, hence both.
         self._index: set[str] = set()
         self.generation = 0             # bumped whenever _ids is written
+        self.measured: dict = {}        # what the gumballs measured of it
         self.previous_ids: list[str] = []   # last non-empty selection
         self.subobjects: list = []     # [(obj_id, "edge"|"face", index)]
         # Points of point clouds, picked with Ctrl+Shift and a band: per
