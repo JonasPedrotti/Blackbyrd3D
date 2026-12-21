@@ -1342,7 +1342,7 @@ class SnapIndex:
     def find(self, camera, px: float, py: float, width: int, height: int,
              radius_px: float = SNAP_RADIUS_PX, base_point=None, pending_points=None,
              picked_points=None, clip=(), exclude_ids=None, extra_points=None,
-             on_curve=None, hidden=None, along=None):
+             on_curve=None, hidden=None, along=None, shown_points=None):
         """Best snap near the pixel. Returns (point, kind) or None.
 
         `on_curve` is a curve the point being picked has to lie on, as the
@@ -1361,7 +1361,10 @@ class SnapIndex:
         as the selected ones do.
 
         `along` is (base, direction), a line the point is held to: where it
-        crosses the edges near the cursor counts as an intersection too."""
+        crosses the edges near the cursor counts as an intersection too.
+
+        `shown_points` are control points on screen, as (N, 3). They are
+        drawn over the model, so nothing covers them or clips them away."""
         if not self.enabled:
             return None
         objects = self._snappable()
@@ -1472,6 +1475,13 @@ class SnapIndex:
                               np.asarray(pts, float).reshape(-1, 3)])
         kinds = np.concatenate([np.array(head_kinds, object), fixed_kinds,
                                 np.array(kinds, object)])
+        model_end = len(arr)
+        if (shown_points is not None and len(shown_points)
+                and self.types.get("point")):
+            # last, so an end at the same place still reads End first
+            arr = np.concatenate([arr, shown_points])
+            kinds = np.concatenate([kinds, np.full(len(shown_points), "point",
+                                                   object)])
         seen = {obj.id for obj in objects
                 if obj.id in getattr(hidden, "seen", ())}
         spared = []
@@ -1491,7 +1501,8 @@ class SnapIndex:
             d2 = (scr[:, 0] - px) ** 2 + (scr[:, 1] - py) ** 2
             d2[scr[:, 2] <= 0] = np.inf
             if clip:
-                d2[pending:][~in_sight(arr[pending:], clip)] = np.inf
+                model = slice(pending, model_end)
+                d2[model][~in_sight(arr[model], clip)] = np.inf
             reach = np.full(len(kinds), radius_px)
             for kind, factor in _REACH.items():
                 reach[kinds == kind] *= factor
@@ -1501,7 +1512,8 @@ class SnapIndex:
                 scr[i, 2]))
             for i in ranked:
                 # what is being drawn sits over the model, never behind it
-                if i >= pending and hidden is not None and covered(arr[i]):
+                if (pending <= i < model_end and hidden is not None
+                        and covered(arr[i])):
                     continue
                 best = SnapHit(tuple(arr[i]), kinds[i],
                                _kinds_at(arr, kinds, ranked, i))

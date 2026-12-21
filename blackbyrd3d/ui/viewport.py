@@ -2184,6 +2184,7 @@ class Viewport(QOpenGLWidget):
         self.prepare_held = False           # held, but buffers built meanwhile
         self.frames_drawn = 0
         self._cv_drag = None                # (obj_id, index, plane_pt, normal)
+        self._cv_snap = None                # (press, snap points, cv points)
         # Where a double-click or Alt+click adds a control point, as
         # (obj_id, Place, name of the snap it keeps to or None): what the cursor is on now, and what the first click was on.
         self._add_point = None
@@ -6161,9 +6162,10 @@ class Viewport(QOpenGLWidget):
 
     def _marked_snap(self):
         snap = self._snap_to_draw()
-        # a gumball being dragged lands where a pick would too
-        if (snap is None and getattr(getattr(self, "gumball", None), "drag",
-                                     None) is not None):
+        # a gumball or a control point being dragged lands where a pick would
+        if snap is None and (
+                getattr(getattr(self, "gumball", None), "drag", None)
+                is not None or getattr(self, "_cv_drag", None) is not None):
             snap = self._active_snap
         return snap
 
@@ -7264,7 +7266,8 @@ class Viewport(QOpenGLWidget):
                                pending_points=self.pending_points,
                                picked_points=self.picked_points,
                                clip=clip, on_curve=self.snap_on,
-                               hidden=self.snap_hider(clip))
+                               hidden=self.snap_hider(clip),
+                               shown_points=self.shown_control_points())
 
     def _locked_axis(self):
         """The held direction, if it still belongs to the point being picked.
@@ -7999,7 +8002,8 @@ class Viewport(QOpenGLWidget):
                                    on_curve=self.snap_on,
                                    hidden=self.snap_hider(
                                        self._clip_vectors(self.view_key)),
-                                   along=(base, unit))
+                                   along=(base, unit),
+                                   shown_points=self.shown_control_points())
             if snap is not None:
                 self._active_snap = snap
                 t = float(np.dot(np.asarray(snap[0], float) - base, unit))
@@ -9259,6 +9263,10 @@ class Viewport(QOpenGLWidget):
                 fwd = (self.camera.target - self.camera.position)
                 fwd = fwd / max(np.linalg.norm(fwd), 1e-12)
                 self._cv_drag = (obj_id, index, np.asarray(world), fwd)
+                self._cv_snap = (pos, *self.gumball.still_points(
+                    {obj_id: [index]},
+                    {obj_id: self.scene.get(obj_id).shape}, {obj_id}))
+                self._active_snap = None
                 self.cvEditBegan.emit()
                 return
             self._begin_hold(pos, ev.modifiers())
@@ -9346,7 +9354,9 @@ class Viewport(QOpenGLWidget):
             obj_id, index, plane_pt, normal = self._cv_drag
             origin, direction = self.camera.ray_through(
                 pos.x(), pos.y(), self.width(), self.height())
-            hit = ray_plane(origin, direction, plane_pt, normal)
+            hit = self._cv_drag_snap(pos)
+            if hit is None:
+                hit = ray_plane(origin, direction, plane_pt, normal)
             if hit is not None:
                 from ..core import geometry as _g
                 obj = self.scene.get(obj_id)
@@ -9358,10 +9368,13 @@ class Viewport(QOpenGLWidget):
                         else:
                             new_shape = _g.move_control_point(
                                 obj.shape, index, tuple(hit))
+                            _g.refuse_collapse(obj.shape, new_shape)
                         self.scene.replace_shape(obj_id, new_shape)
                         self._cv_drag = (obj_id, index, plane_pt, normal)
                     except _g.GeometryError:
                         pass
+            self._update_draw_readout()
+            self.update()
         elif (self._press_pos is not None
                 and ev.buttons() & Qt.MouseButton.LeftButton):
             self._track_band(pos)
@@ -9376,6 +9389,23 @@ class Viewport(QOpenGLWidget):
         self._show_add_point(
             self._add_point_at(pos.x(), pos.y())
             if not ev.buttons() and (alt or not ev.modifiers()) else None)
+
+    def _cv_drag_snap(self, pos):
+        """Where the dragged control point snaps to, or None. Not until the
+        mouse has really moved, so a shaky click leaves the point alone."""
+        press, extra, shown = self._cv_snap
+        if press is not None:
+            if ((pos - press).manhattanLength()
+                    < QApplication.startDragDistance()):
+                return None
+            self._cv_snap = (None, extra, shown)
+        ids = {self._cv_drag[0]}
+        clip = self._clip_vectors(self.view_key)
+        self._active_snap = self.snaps.find(
+            self.camera, pos.x(), pos.y(), self.width(), self.height(),
+            clip=clip, exclude_ids=ids, extra_points=extra,
+            hidden=self.snap_hider(clip, exclude_ids=ids), shown_points=shown)
+        return self._active_snap and self._active_snap[0]
 
     def _show_lock_readout(self, pt):
         """How far up the held axis the cursor has got, when nothing else says.
@@ -9789,7 +9819,9 @@ class Viewport(QOpenGLWidget):
             self._release_gumball(ev)
             return
         if self._cv_drag is not None:
-            self._cv_drag = None
+            self._cv_drag = self._cv_snap = self._active_snap = None
+            self._update_draw_readout()
+            self.update()
             return
         self._finish_pick(ev)
 
@@ -10502,6 +10534,20 @@ class Viewport(QOpenGLWidget):
             entry = (key, pts, grid)
             self._cv_cache[obj.id] = entry
         return (entry[1], entry[2])
+
+    def shown_control_points(self, exclude_ids=()) -> np.ndarray:
+        """The control points this pane is drawing, as (N, 3), but for
+        those of the objects in `exclude_ids`."""
+        found = []
+        if self.space == "model" and self.display_mode != "technical":
+            for obj_id in self.cv_enabled:
+                obj = self.scene.get(obj_id)
+                if obj is None or obj_id in exclude_ids:
+                    continue
+                pts = self._cv_points(obj)
+                if pts is not None and len(pts) >= 2:
+                    found.append(pts)
+        return np.concatenate(found) if found else np.zeros((0, 3))
 
     def _cv_hit(self, px, py):
         """(obj_id, index, world_pos) of a control point near the pixel.

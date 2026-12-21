@@ -6442,6 +6442,26 @@ def move_control_point(shape, index: int, new_point: Point) -> TopoDS_Shape:
     return _curve_from_splines(splines)
 
 
+def _collapsed_spans(shape) -> int:
+    """How many stretches of a curve have no length left."""
+    if not isinstance(shape, TopoDS_Shape) or shape.ShapeType() not in (
+            occ.EDGE, occ.WIRE):
+        return 0
+    count = 0
+    for bs in _control_point_map(shape)[0]:
+        poles = [pnt_tuple(bs.Pole(i)) for i in range(1, bs.NbPoles() + 1)]
+        same = [math.dist(a, b) < tight() for a, b in zip(poles, poles[1:])]
+        count += sum(same) if bs.Degree() == 1 else all(same)
+    return count
+
+
+def refuse_collapse(before, after):
+    """Raise when moving control points took the last length out of a
+    segment, as one dropped on its neighbour does."""
+    if _collapsed_spans(after) > _collapsed_spans(before):
+        raise GeometryError("Two neighbouring points can't share one place")
+
+
 def delete_control_points(shape, indices: list[int]):
     """What is left of a curve once the given control points (0-based) go.
 

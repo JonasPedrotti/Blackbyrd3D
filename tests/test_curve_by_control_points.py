@@ -120,13 +120,42 @@ def test_degree_defaults_to_three(env):
 
 
 def test_too_few_points_for_the_degree_still_draws(env):
-    """Two points at degree 3 is a straight line, not an error. Rhino drops
-    the degree to fit rather than refusing the curve."""
+    """Three points at degree 3 drop the degree to fit, as Rhino does."""
     scene, _sel, _hist, _ctx, proc = env
-    _draw(proc, "curve", ("0,0", "10,0"))
+    _draw(proc, "curve", ("0,0", "10,5", "20,0"))
     assert not proc.busy
     assert len(scene.all()) == 1
-    assert g.curve_degree(scene.all()[0].shape) == 1
+    assert g.curve_degree(scene.all()[0].shape) == 2
+
+
+@pytest.mark.parametrize("name", ["curve", "interpcrv"])
+def test_two_points_get_control_points_in_between(env, name):
+    scene, _sel, _hist, _ctx, proc = env
+    _draw(proc, name, ("0,0", "30,15"))
+    assert not proc.busy
+    shape = scene.all()[0].shape
+    assert g.curve_degree(shape) == 3
+    poles = g.get_control_points(shape)
+    assert len(poles) == 4
+    for got, want in zip(poles, [(0, 0, 0), (10, 5, 0), (20, 10, 0),
+                                 (30, 15, 0)]):
+        assert got == pytest.approx(want, abs=1e-9)
+
+
+@pytest.mark.parametrize("degree", [1, 2, 5])
+def test_two_points_follow_the_chosen_degree(env, degree):
+    scene, _sel, _hist, _ctx, proc = env
+    _draw(proc, "curve", ("degree", str(degree), "0,0", "10,0"))
+    shape = scene.all()[0].shape
+    assert g.curve_degree(shape) == degree
+    assert len(g.get_control_points(shape)) == degree + 1
+
+
+@pytest.mark.parametrize("name", ["curve", "interpcrv"])
+def test_two_points_on_one_spot_make_no_curve(env, name):
+    scene, _sel, _hist, _ctx, proc = env
+    _draw(proc, name, ("5,5", "5,5"))
+    assert not scene.all()
 
 
 # --- closing ---------------------------------------------------------------
