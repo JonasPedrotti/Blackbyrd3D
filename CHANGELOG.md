@@ -23,6 +23,8 @@
   with arcs take fillets after a move as well.
 - **BooleanUnion closes gaps and steps within the tolerance.**
   BooleanUnionMerge no longer leaves a bad surface across them.
+- **Closing a view or window while it is still working no longer crashes.**
+  Meshing, measuring and the update check end quietly.
 
 ## 0.21.1
 

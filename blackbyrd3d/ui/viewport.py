@@ -36,6 +36,7 @@ from . import section_caps as _caps
 from ..utils.math3d import (ANCHOR_NEAR, normalize,
                             ray_line_parameter, ray_plane, ray_plane_any,
                             ray_triangle_hits)
+from ..utils.ui_thread import poster
 from . import gpu_share, theme, vao_guard
 from .camera import (
     STANDARD_VIEWS,
@@ -2014,7 +2015,6 @@ class Viewport(QOpenGLWidget):
     layoutSelectionChanged = Signal()       # sheet items picked or dropped
     textEditRequested = Signal(str)          # editable model text, by id
     paperTextEditRequested = Signal(str)     # editable paper note, by id
-    _tessDone = Signal()                    # a background mesh finished
 
     # Ortho and the grid belong to the drawing like the object snaps do, so
     # they live on the shared SnapIndex and every pane sees one switch.
@@ -2226,8 +2226,6 @@ class Viewport(QOpenGLWidget):
         self._tess_epoch = 0
         # mesh uid -> centre of its bounds, for the translucency sort
         self._centre_cache: dict[str, np.ndarray] = {}
-        self._tessDone.connect(self._on_tess_done,
-                               Qt.ConnectionType.QueuedConnection)
         self._preview: _LineBatch | None = None
         self._markers: _LineBatch | None = None
         self._markers_key = None
@@ -3792,12 +3790,14 @@ class Viewport(QOpenGLWidget):
             return False
         self._tess_pending[obj.id] = (obj.shape, _bbox_segments(mn, mx))
 
+        post = poster(self)
+
         def work(target=obj):
             try:
                 target.mesh                # locks per shape, sets _mesh
             except Exception:              # noqa: BLE001
                 pass
-            self._tessDone.emit()
+            post(lambda view: view._on_tess_done())
 
         self._worker_pool().submit(work)
         return True

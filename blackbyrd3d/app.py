@@ -4506,7 +4506,9 @@ class MainWindow(QMainWindow):
         import platform
         import threading
         from . import __version__
+        from .utils.ui_thread import poster
         from .utils.updates import _fetch, check_for_update
+        post = poster(self)
 
         def worker():
             reached = []
@@ -4518,9 +4520,9 @@ class MainWindow(QMainWindow):
             rel = check_for_update(__version__, platform.system(),
                                    platform.machine(), fetch=fetch)
             if rel:
-                self.updateAvailable.emit(rel)
+                post(lambda window: window.updateAvailable.emit(rel))
             else:
-                self.updateUpToDate.emit(bool(reached))
+                post(lambda window: window.updateUpToDate.emit(bool(reached)))
 
         threading.Thread(target=worker, daemon=True).start()
 

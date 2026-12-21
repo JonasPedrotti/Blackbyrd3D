@@ -1339,7 +1339,6 @@ class PropertiesPanel(QWidget):
     # a button on the view page that picks in the model: the command to run
     viewCommandRequested = Signal(str)
     # (object id, scene revision, text) from a measurement made on a thread
-    _measuredApart = Signal(str, object, str)
 
     def __init__(self, scene, selection, history, parent=None,
                  viewport_source=None, panes_source=None,
@@ -1365,7 +1364,6 @@ class PropertiesPanel(QWidget):
         self._measuring: tuple | None = None      # (object id, revision)
         self._measure_pool = None
         self._measuring_apart: set = set()        # (object id, revision)
-        self._measuredApart.connect(self._landed_apart)
         self._live_text_id = None
         self._text_checkpoint_id = None
         self._text_edit_selection_id = None
@@ -4796,6 +4794,8 @@ class PropertiesPanel(QWidget):
             from concurrent.futures import ThreadPoolExecutor
             self._measure_pool = ThreadPoolExecutor(
                 max_workers=1, thread_name_prefix="byrd-measure")
+        from ..utils.ui_thread import poster
+        post = poster(self)
 
         def work():
             # Python hands the lock between threads every 5 ms by default,
@@ -4812,10 +4812,7 @@ class PropertiesPanel(QWidget):
                 text = ""                # the drawing changed; dropped below
             finally:
                 sys.setswitchinterval(interval)
-            try:
-                self._measuredApart.emit(obj.id, revision, text)
-            except RuntimeError:
-                pass                     # the panel went while it measured
+            post(lambda panel: panel._landed_apart(obj.id, revision, text))
         self._measure_pool.submit(work)
 
     def _landed_apart(self, obj_id, revision, text):
