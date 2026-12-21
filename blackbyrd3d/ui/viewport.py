@@ -1190,24 +1190,11 @@ def _plane_middles(objects) -> list:
     """`(clip_plane setting, origin, normal)` for each clipping plane whose
     geometry can be read, on the plane itself: the part of a frame that
     costs a trip into OpenCASCADE, and is the same whichever view asks."""
-    from ..core import geometry as g
     frames = []
     for obj in objects:
-        if not obj.clip_plane:
-            continue
-        try:
-            face = next(iter(g.faces_of(obj.shape)))
-            try:
-                n = np.asarray(g.face_normal(face), float)
-            except g.GeometryError:
-                # A plane an earlier build turned to NURBS by scaling it,
-                # saved that way: still flat, so it still cuts, read off
-                # the surface itself rather than dropped.
-                n = np.asarray(g.face_point_normal(face)[1], float)
-            o = np.asarray(g.centroid(obj.shape), float)
-        except Exception:                                  # noqa: BLE001
-            continue
-        frames.append((obj.clip_plane, tuple(o), tuple(n)))
+        at = _clipping.plane_of(obj) if obj.clip_plane else None
+        if at is not None:
+            frames.append((obj.clip_plane, *at))
     return frames
 
 
@@ -1269,7 +1256,9 @@ def clip_equation(origin, normal):
     """
     n = np.asarray(normal, float)
     o = np.asarray(origin, float)
-    return np.array([-n[0], -n[1], -n[2], float(np.dot(n, o))], np.float32)
+    # float64: rounded here, a plane at survey coordinates cut centimetres
+    # off before it was ever re-expressed around an anchor
+    return np.array([-n[0], -n[1], -n[2], float(np.dot(n, o))])
 
 
 def _sight_lines(camera, points):
@@ -2086,6 +2075,10 @@ class Viewport(QOpenGLWidget):
         # for, and kept when it is turned to another: the window names
         # its Top, Front and Right panes, and the first pane is this.
         self.view_key = "perspective"
+        self.section: str | None = None     # the section whose view this is
+        self._section_from = None           # the view to go back to from it
+        self._section_at = None             # (middle, normal) last faced
+        self._section_plane = None          # the CPlane it gave this pane
         self.layout_view = LayoutView(self)
         from .gumball import Gumball
         self.gumball = Gumball(self)
@@ -2299,6 +2292,7 @@ class Viewport(QOpenGLWidget):
         self._ao_caps = None
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        scene.add_listener(self._follow_section)
         scene.add_listener(self.update)
         selection.add_listener(self.update)
         from .align_bars import AlignBars
@@ -2588,6 +2582,8 @@ class Viewport(QOpenGLWidget):
         self._draw_shown_edges(mvp)
         self._draw_direction_arrows(mvp)
         self._draw_clip_normals(mvp)
+        if not self._capturing:       # its letters are not in one either
+            self._draw_section_lines(mvp)
         self.gumball.paint(mvp)
         GL.glDepthFunc(GL.GL_LESS)
         GL.glDisable(GL.GL_DEPTH_CLAMP)
@@ -2600,6 +2596,7 @@ class Viewport(QOpenGLWidget):
         self._update_gumball_readout()
         self._update_draw_readout()
         self._paint_dots(w, h)
+        self._paint_section_marks(w, h)
         self._paint_marker_labels(w, h)
         self._paint_gumball_hint(w, h)
 
@@ -2829,7 +2826,7 @@ class Viewport(QOpenGLWidget):
 
     def _paint_dots(self, w, h):
         """Annotation dots: screen-space label bubbles over their anchors."""
-        dots = [o for o in self.scene.visible_objects()
+        dots = [o for o in self._shown_here()
                 if o.annotation and len(o.mesh.points)]
         if not dots:
             return
@@ -2869,6 +2866,263 @@ class Viewport(QOpenGLWidget):
             painter.drawRoundedRect(rect, 4, 4)
             painter.setPen(QColor(235, 235, 235))
             painter.drawText(rect, 0x84, text)  # AlignHCenter | AlignVCenter
+        painter.end()
+        GL.glEnable(GL.GL_DEPTH_TEST)
+        self._reset_gl_state()      # QPainter bound its own program
+
+    def _put_by_sections(self) -> frozenset:
+        """The sections whose plane is not shown: in space each is a line
+        with its mark, and in an elevation it is not there at all, or it
+        would stand behind the sheets of glass the others are. One that is
+        picked is shown wherever it is."""
+        cam = self.camera
+        sections = [(p, n) for p, _o, n, _seen in self._clip_owners()[0]
+                    if _clipping.is_section(p)]
+        if not sections:
+            return frozenset()
+        if self._seen_in_space():
+            return frozenset(p.id for p, _n in sections
+                             if not self._looks_selected(p.id))
+        fwd = normalize(np.asarray(cam.target, float)
+                        - np.asarray(cam.position, float))
+        return frozenset(p.id for p, n in sections
+                         if not self._looks_selected(p.id)
+                         and not _clipping.seen_in_plan(fwd, np.asarray(n, float)))
+
+    def _seen_in_space(self) -> bool:
+        """Whether this pane shows the model at a slant, rather than in
+        plan or elevation."""
+        cam = self.camera
+        if self.space != "model":
+            return False
+        if cam.projection != "parallel":
+            return True
+        fwd = normalize(np.asarray(cam.target, float)
+                        - np.asarray(cam.position, float))
+        return 1e-3 < abs(float(fwd[2])) < 0.99999
+
+    def _lone_section(self) -> str | None:
+        """The section picked by itself in a view in space, which cuts the
+        model there for as long as it is."""
+        if self.section is not None or self._target is not None:
+            return None
+        ids = self.selection.ids
+        if len(ids) != 1:
+            return None
+        obj = self.scene.get(ids[0])
+        return ids[0] if (_clipping.is_section(obj)
+                          and obj.clip_plane.get("enabled")
+                          and self._seen_in_space()) else None
+
+    def _section_lines(self) -> list:
+        """(section, start, end, look) for each section to mark in space:
+        where it meets the height drawing starts from, or the nearest its
+        plane comes to that. A level one is marked along the side of it
+        toward the eye."""
+        if not self._seen_in_space():
+            return []
+        from ..core import geometry as g
+        live = self._live_preview()
+        eye = (np.asarray(self.camera.position, float)
+               - np.asarray(self.camera.target, float))
+        out, done = [], set()
+        for plane, o, n, seen in self._clip_owners()[0]:
+            if (not seen or plane.id in done or plane.id == self.section
+                    or not _clipping.is_section(plane)):
+                continue
+            done.add(plane.id)
+            n = normalize(np.asarray(n, float))
+            corners = np.asarray(g.vertex_points(plane.shape), float)
+            if live and plane.id in live:
+                m = np.asarray(live[plane.id], float)
+                corners = corners @ m[:3, :3].T + m[:3, 3]
+            o = corners.mean(axis=0)
+            along = np.cross((0.0, 0.0, 1.0), n)
+            if np.linalg.norm(along) < 1e-3:
+                sides = [(p, q) for i, p in enumerate(corners)
+                         for q in corners[i + 1:]]
+                # its four sides, not the two diagonals
+                sides = sorted(sides, key=lambda s: -float(np.linalg.norm(
+                    (s[0] + s[1]) / 2 - o)))[:4]
+                a, b = max(sides, key=lambda s: float(
+                    ((s[0] + s[1]) / 2 - o) @ eye))
+            else:
+                along = normalize(along)
+                rise = np.cross(n, along)
+                up = (corners - o) @ rise
+                t = float(np.clip(-o[2] / rise[2], up.min(), up.max()))
+                reach = (corners - o) @ along
+                a, b = (o + rise * t + along * r
+                        for r in (reach.min(), reach.max()))
+            if np.linalg.norm(b - a) > 1e-9:
+                out.append((plane, a, b, -n))
+        return out
+
+    def _pixel_at(self, point) -> float:
+        """What a pixel covers in the model at a point, 0 behind the eye."""
+        cam = self.camera
+        right, _up = cam.right_up()
+        step = max(float(cam.distance) * 1e-3, 1e-9)
+        two = cam.project(np.array([point, point + right * step]),
+                          self.width(), self.height())
+        if two[0, 2] <= 0:
+            return 0.0
+        apart = float(np.linalg.norm(two[1, :2] - two[0, :2]))
+        return step / apart if apart > 1e-9 else 0.0
+
+    def _section_color(self, plane) -> tuple:
+        if self._looks_selected(plane.id):
+            return tuple(self._selection_color(plane.id))[:3]
+        if self.display_mode in PLASTER_MODES:
+            return (0.15, 0.15, 0.16)
+        return tuple(self.scene.color_of(plane))[:3]
+
+    def _draw_section_lines(self, mvp):
+        """The sections' marks lying in the model, faint where something
+        stands before them."""
+        from . import section_mark
+        for plane, a, b, look in self._section_lines():
+            units = [self._pixel_at(p) for p in (a, b)]
+            if not any(units):
+                continue
+            ua, ub = (u or max(units) for u in units)
+            segs, tris = section_mark.space_parts(
+                a, b, look, section_mark.style_of(plane.clip_plane), ua, ub)
+            color = self._section_color(plane)
+            segs = rebased(segs, self._frame_anchor).reshape(-1, 2, 3)
+            tris = rebased(tris, self._frame_anchor).reshape(-1, 3)
+            GL.glDepthMask(GL.GL_FALSE)
+            GL.glEnable(GL.GL_BLEND)
+            GL.glDisable(GL.GL_CULL_FACE)
+            self._nudge_curves(True, 3)
+            for test, alpha in ((GL.GL_GREATER, 0.22), (GL.GL_LEQUAL, 1.0)):
+                GL.glDepthFunc(test)
+                self._draw_thick_segments(segs, mvp, (*color, alpha), 1.6)
+                if len(tris):
+                    self._draw_flat_triangles(tris, mvp, (*color, alpha))
+            self._nudge_curves(False)
+            GL.glDepthMask(GL.GL_TRUE)
+            GL.glDepthFunc(GL.GL_LEQUAL)
+
+    def _draw_flat_triangles(self, verts, mvp, color):
+        self._preview.update(np.ascontiguousarray(verts, np.float32))
+        self._use(self._line_prog)
+        GL.glUniformMatrix4fv(
+            GL.glGetUniformLocation(self._line_prog, "uMVP"), 1, GL.GL_TRUE,
+            np.asarray(mvp, np.float32))
+        GL.glUniform4f(GL.glGetUniformLocation(self._line_prog, "uColor"),
+                       *color)
+        GL.glBindVertexArray(self._preview.vao)
+        GL.glDrawArrays(GL.GL_TRIANGLES, 0, len(verts))
+
+    def _section_letters(self, w, h) -> list:
+        """(point, way out, letter, section) in pixels for both ends of
+        each section marked in space."""
+        from . import section_mark
+        out = []
+        for plane, a, b, _look in self._section_lines():
+            ends = self.camera.project(np.array([a, b]), w, h)
+            if (ends[:, 2] <= 0).any():
+                continue
+            p, q = ends[:, :2]
+            first, last = section_mark.letters(plane.name)
+            if p[0] > q[0]:
+                a, b, p, q = b, a, q, p     # the first letter at the left
+            out += [(p, p - q, first, plane, a), (q, q - p, last, plane, b)]
+        return out
+
+    def _sections_under(self, px, py, origin, direction) -> list:
+        """(depth, id) of the sections marked in space whose line or letter
+        is under a pixel."""
+        w, h = self.width(), self.height()
+        near = {}
+        lines = [line for line in self._section_lines()
+                 if self.scene.is_selectable(line[0].id)]
+        for plane, a, b, _look in lines:
+            pts = a + np.linspace(0, 1, 201)[:, None] * (b - a)
+            scr = self.camera.project(pts, w, h)
+            ahead = scr[:, 2] > 0
+            p, q = scr[:-1, :2], scr[1:, :2]
+            d = q - p
+            t = np.clip(((np.array([px, py]) - p) * d).sum(axis=1)
+                        / np.maximum((d * d).sum(axis=1), 1e-12), 0, 1)
+            off = np.linalg.norm(p + d * t[:, None] - (px, py), axis=1)
+            off[~(ahead[:-1] & ahead[1:])] = np.inf
+            i = int(off.argmin())
+            if off[i] <= PICK_RADIUS_PX:
+                near[plane.id] = float((pts[i] - origin) @ direction)
+        pickable = {line[0].id for line in lines}
+        for p, away, _text, plane, end in self._section_letters(w, h):
+            if plane.id not in pickable:
+                continue
+            size = float(np.linalg.norm(away))
+            spot = p + (away / size if size > 1e-6
+                        else np.array([0.0, -1.0])) * 24
+            if np.linalg.norm(spot - (px, py)) <= 14:
+                near.setdefault(plane.id,
+                                float((end - np.asarray(origin)) @ direction))
+        return [(depth, i) for i, depth in near.items()]
+
+    def _section_marks(self) -> list:
+        """(name, style, colour, [start, end], look) for each section seen
+        along its cut, in plan for one that stands."""
+        cam = self.camera
+        if cam.projection != "parallel":
+            return []
+        from ..core import geometry as g
+        from . import section_mark
+        fwd = normalize(np.asarray(cam.target, float)
+                        - np.asarray(cam.position, float))
+        live = self._live_preview()
+        marks, done = [], set()
+        for plane, o, n, seen in self._clip_owners()[0]:
+            if (not seen or plane.id in done or plane.id == self.section
+                    or not _clipping.is_section(plane)):
+                continue
+            done.add(plane.id)
+            style = section_mark.style_of(plane.clip_plane)
+            o, n = np.asarray(o, float), np.asarray(n, float)
+            if not _clipping.seen_in_plan(fwd, n):
+                continue
+            along = np.cross(fwd, n)
+            corners = np.asarray(g.vertex_points(plane.shape), float)
+            matrix = live.get(plane.id) if live else None
+            if matrix is not None:
+                m = np.asarray(matrix, float)
+                corners = corners @ m[:3, :3].T + m[:3, 3]
+            reach = (corners - o) @ along
+            marks.append((plane.name, style, self._section_color(plane),
+                          np.array([o + along * reach.min(),
+                                    o + along * reach.max()]), -n))
+        return marks
+
+    def _paint_section_marks(self, w, h):
+        marks = self._section_marks()
+        letters = self._section_letters(w, h)
+        if not marks and not letters:
+            return
+        hidden = self._cover_test(self.camera, self.display_mode,
+                                  self._clip_vectors()) if letters else None
+        from PySide6.QtGui import QColor, QPainter
+        from . import section_mark
+        GL.glBindVertexArray(0)
+        self._use(0)
+        GL.glDisable(GL.GL_DEPTH_TEST)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        right, up = self.camera.right_up()
+        for name, style, color, ends, look in marks:
+            a, b = self.camera.project(ends, w, h)[:, :2]
+            painter.save()
+            section_mark.paint(
+                painter, a, b, (float(look @ right), -float(look @ up)),
+                style, name, QColor.fromRgbF(*map(float, color)))
+            painter.restore()
+        for at, away, text, plane, point in letters:
+            color = QColor.fromRgbF(*map(float, self._section_color(plane)))
+            if hidden is not None and hidden(tuple(point)):
+                color.setAlphaF(0.35)
+            section_mark.paint_letter(painter, at, away, text, color)
         painter.end()
         GL.glEnable(GL.GL_DEPTH_TEST)
         self._reset_gl_state()      # QPainter bound its own program
@@ -3041,14 +3295,14 @@ class Viewport(QOpenGLWidget):
             GL.glDisable(GL.GL_DEPTH_TEST)
             return
 
-        key = (self.scene.revision, self.scene.showing_only,
+        key = (self.scene.revision, self.scene.showing_only, self.cut_key,
                round(cam.azimuth, 5), round(cam.elevation, 5),
                tuple(round(float(c), 4) for c in cam.target))
         cached = getattr(self, "_tech_cache", None)
         if cached is None or cached[0] != key:
             from ..core.mesh import MeshShape
             from ..core.pointcloud import PointCloudShape
-            shapes = [o.shape for o in self.scene.visible_objects()
+            shapes = [o.shape for o in self._shown_here()
                       if not isinstance(o.shape, (MeshShape, PointCloudShape))]
             if shapes:
                 fwd = cam.target - cam.position
@@ -3313,7 +3567,7 @@ class Viewport(QOpenGLWidget):
         """
         GL.glEnable(GL.GL_DEPTH_TEST)
         from ..core.picture import PictureShape
-        pictures = [obj.shape for obj in self.scene.visible_objects()
+        pictures = [obj.shape for obj in self._shown_here()
                     if obj.kind == "picture"]
         if self._ghost_picture is not None:
             pictures.append(PictureShape(self._ghost_picture))
@@ -3534,7 +3788,7 @@ class Viewport(QOpenGLWidget):
                 or self._target is not None or self._live_preview()):
             return None
         sel = self.selection
-        return (w, h, self.devicePixelRatioF(),
+        return (w, h, self.devicePixelRatioF(), self.cut_key,
                 np.asarray(mvp64, np.float64).tobytes(),
                 np.asarray(view, np.float64).tobytes(),
                 self.display_mode, self.grid_visible, self.grid_axes_visible,
@@ -3910,6 +4164,11 @@ class Viewport(QOpenGLWidget):
                 return (1, -order, 0)
             objects = sorted(shown, key=key)
             self._drawn_kept = (state, shown, list(objects))
+        elsewhere = self._elsewhere()
+        if self._target is None:
+            elsewhere = elsewhere | self._put_by_sections()
+        if elsewhere:
+            objects = [o for o in objects if o.id not in elsewhere]
         if hidden_layers:
             left_out = self.scene.layers.with_descendants(hidden_layers)
             objects = [o for o in objects if o.layer_id not in left_out]
@@ -3925,9 +4184,29 @@ class Viewport(QOpenGLWidget):
         detail = (self.layout_view._entered() if self.space != "model"
                   else None)
         if detail is None:
-            return objects
+            unseen = self._unseen(self.cut_key)
+            return [o for o in objects if o.id not in unseen] \
+                if unseen else objects
         out = detail.left_out(self.scene)
         return [o for o in objects if o.id not in out]
+
+    def _elsewhere(self, view: str | None = None) -> frozenset:
+        """The ids of what is drawn in sections that `view`, the one being
+        drawn unless named, does not show."""
+        view = self._view_drawn() if view is None else view
+        key = (self.scene.revision, SceneObject.look_epoch)
+        kept = getattr(self, "_elsewhere_kept", None)
+        if kept is None or kept[0] != key:
+            kept = self._elsewhere_kept = (key, {})
+        if view not in kept[1]:
+            kept[1][view] = _clipping.foreign_to(self.scene, view)
+        return kept[1][view]
+
+    def _unseen(self, view: str) -> frozenset:
+        """`_elsewhere`, and the section this pane looks through, which is
+        not drawn in its own view: nothing to pick or snap to."""
+        out = self._elsewhere(view) | self._put_by_sections()
+        return out if self.section is None else out | {self.section}
 
     def _draw_objects(self, mvp, view, mode_override=None,
                       light_background=False, hidden_layers=(),
@@ -4123,7 +4402,8 @@ class Viewport(QOpenGLWidget):
                 clips_dirty = bool(clips) and (obj.gpu.anchor is not None
                                                or obj.id is not None)
                 continue
-            if obj.clip_plane is not None and self._target is not None:
+            if obj.clip_plane is not None and (self._target is not None
+                                               or obj.id == self.section):
                 # A sheet shows what a plane cut, not the plane: it is a
                 # tool for the model, the way a section line is not drawn
                 # on the section it makes.
@@ -4239,7 +4519,11 @@ class Viewport(QOpenGLWidget):
             elif lettering or figures:
                 fill_alpha_obj = 1.0
             elif obj.clip_plane is not None:
-                fill_alpha_obj = 0.18
+                # a section is its outline until it is picked, or a plan of
+                # four would be seen through four panes of glass
+                fill_alpha_obj = (0.0 if _clipping.is_section(obj)
+                                  and not self._looks_selected(obj.id)
+                                  else 0.18)
             else:
                 fill_alpha_obj = fill_alpha
             if lettering and obj.shape.background:
@@ -4479,7 +4763,8 @@ class Viewport(QOpenGLWidget):
                 bool(getattr(selection, "held", False)),
                 frozenset(live), frozenset(self._flashes),
                 frozenset(locked_layers), frozenset(hidden_layers or ()),
-                frozenset(hidden_objects or ()),
+                frozenset(hidden_objects or ()), self.cut_key,
+                self._put_by_sections(),
                 tuple(self.scene.layers.all()),       # frozen, so whole
                 SceneObject.look_epoch)
 
@@ -6731,11 +7016,17 @@ class Viewport(QOpenGLWidget):
         """
         owners, per_view = self._clip_owners()
         view = self._view_drawn() if view is None else view
-        frames = per_view.get((view, shown))
+        lone = self._lone_section() if view == self.cut_key else None
+        frames = per_view.get((view, shown, lone))
         if frames is None:
-            frames = [(o, n, _clipping.cuts(plane.clip_plane, view))
-                      for plane, o, n, seen in owners if seen or not shown]
-            per_view[(view, shown)] = frames
+            if lone is not None:        # ahead of the four a view can take
+                owners = sorted(owners, key=lambda f: f[0].id != lone)
+            frames = [(o, n, plane.id == lone
+                       or _clipping.cuts_in(plane, view))
+                      for plane, o, n, seen in owners
+                      if not shown
+                      or seen and not _clipping.is_section(plane)]
+            per_view[(view, shown, lone)] = frames
         return frames
 
     def _clip_owners(self):
@@ -6778,7 +7069,7 @@ class Viewport(QOpenGLWidget):
         view = self._view_drawn() if view is None else view
         return [(p, o, n) for p, o, n, _seen in held[4]
                 if p.id in live and _clipping.thickness(p.clip_plane)
-                and _clipping.cuts(p.clip_plane, view)]
+                and _clipping.cuts_in(p, view)]
 
     def _own_clips(self, plane) -> list:
         """The clip equations this clipping plane object makes."""
@@ -6815,7 +7106,14 @@ class Viewport(QOpenGLWidget):
         target = self._target
         if target is not None and target.view is not None:
             return target.view
-        return self.view_key
+        return self.cut_key
+
+    @property
+    def cut_key(self) -> str:
+        """What this pane goes by to the clipping planes: the section it
+        shows, or else the pane itself."""
+        return self.view_key if self.section is None \
+            else _clipping.section_key(self.section)
 
     def pane_settings(self) -> dict:
         """What the drawing keeps of this pane (core/view_settings.py)."""
@@ -6828,7 +7126,8 @@ class Viewport(QOpenGLWidget):
                                  locked=self.camera.locked,
                                  position_locked=self.camera.position_locked,
                                  target_locked=self.camera.target_locked,
-                                 display_mode=self.display_mode)}
+                                 display_mode=self.display_mode,
+                                 section=self.section or "")}
 
     def apply_pane_settings(self, pane: dict, background=None):
         """Look the way a drawing kept this pane; what it did not keep goes
@@ -6842,7 +7141,7 @@ class Viewport(QOpenGLWidget):
         bg = background if background is not None else pane.get("background")
         self.background = bg.copy() if bg is not None else Background()
         if pane.get("camera"):
-            self.camera.restore(pane["camera"])
+            self.restore_view({**pane["camera"], "section": look.section})
         self.camera.locked = look.locked
         self.camera.position_locked = look.position_locked
         self.camera.target_locked = look.target_locked
@@ -6855,7 +7154,7 @@ class Viewport(QOpenGLWidget):
         pane: the pane's own in the model, the detail you are inside on a
         sheet, and on bare paper none at all."""
         if self.space == "model":
-            return self.view_key
+            return self.cut_key
         detail = self.layout_view._entered()
         return None if detail is None else detail.id
 
@@ -6864,7 +7163,8 @@ class Viewport(QOpenGLWidget):
         what the pane's title says, since a hidden plane cuts with nothing
         on screen to show it. A sheet's details are cut to be drawn so."""
         return self.space == "model" and any(
-            on for _o, _n, on in self._clip_frames(self.view_key))
+            _clipping.cuts_in(plane, self.cut_key)
+            for plane, *_where in self._clip_owners()[0])
 
     def _set_clip_uniforms(self, prog, clips):
         wanted, self._clips_wanted = self._clips_wanted, None
@@ -6872,13 +7172,25 @@ class Viewport(QOpenGLWidget):
         self._clips_wanted = wanted
         self._upload_clips(prog, clips)
 
+    def _clip_give(self) -> float:
+        """How far past a clipping plane the card still draws: the rounding
+        of its floats, or what is drawn in a slanted cut breaks up in it."""
+        box = self.camera.drawing_bounds
+        if box is None:
+            return 1e-6
+        lo, hi = (np.asarray(c, float) for c in box)
+        far = min(float(np.abs([lo, hi]).max()), ANCHOR_NEAR)
+        return 1e-6 + 4e-7 * (far + float(np.linalg.norm(hi - lo)))
+
     def _upload_clips(self, prog, clips):
         """Set the bound program's clip planes."""
         GL.glUniform1i(self._uloc(prog, "uClipCount"),
                        len(clips))
         if clips:
+            eqs = np.array(clips, float)
+            eqs[:, 3] += self._clip_give()
             GL.glUniform4fv(self._uloc(prog, "uClips"),
-                            len(clips), np.asarray(clips, np.float32))
+                            len(clips), eqs.astype(np.float32))
         self._clips_held[prog] = clips
 
     def _ghost_geometry(self):
@@ -7261,12 +7573,13 @@ class Viewport(QOpenGLWidget):
                                      self.height())
         if near is not None:
             return (self.snaps.guides[near], "guide")
-        clip = self._clip_vectors(self.view_key)
+        clip = self._clip_vectors(self.cut_key)
         return self.snaps.find(self.camera, px, py, self.width(),
                                self.height(), base_point=self.snap_base,
                                pending_points=self.pending_points,
                                picked_points=self.picked_points,
                                clip=clip, on_curve=self.snap_on,
+                               exclude_ids=self._unseen(self.cut_key),
                                hidden=self.snap_hider(clip),
                                shown_points=self.shown_control_points())
 
@@ -7475,7 +7788,13 @@ class Viewport(QOpenGLWidget):
         lv = self._zooms_the_sheet()
         if lv is not None and lv.zoom_extents():
             return
-        self.camera.zoom_extents(self.scene.bbox(), self._aspect())
+        box = self.scene.bbox()
+        if self._elsewhere(self.cut_key):
+            boxes = [o.bbox() for o in self._shown_here()]
+            box = (tuple(np.min([b[0] for b in boxes], axis=0)),
+                   tuple(np.max([b[1] for b in boxes], axis=0))) \
+                if boxes else None
+        self.camera.zoom_extents(box, self._aspect())
         self.update()
 
     def _subobject_points(self):
@@ -7565,11 +7884,148 @@ class Viewport(QOpenGLWidget):
     def set_view(self, name: str):
         if self.camera.locked or self.camera.position_locked:
             return
+        if self.section is not None:
+            self._drop_section()
         self.camera.set_standard_view(name)
         self._view_name = name
         self._take_the_views_plane(name)
         self.viewChanged.emit(name)
         self.update()
+
+    # -- section views --------------------------------------------------------
+
+    def view_title(self) -> str:
+        """The view this pane shows, as it is written out."""
+        section = self.scene.get(self.section) if self.section else None
+        return self._view_name.capitalize() if section is None \
+            else section.name
+
+    def view_state(self) -> dict:
+        """Where this pane looks from, and through which section."""
+        state = self.camera.state()
+        if self.section is not None:
+            state["section"] = self.section
+        return state
+
+    def restore_view(self, state: dict):
+        """Look as `view_state` found it; a section since deleted is just
+        the camera it was seen with."""
+        section = state.get("section") or None
+        if section != self.section:
+            if section is None or not self._enter_section(section):
+                self._drop_section()
+        self.camera.restore(state)
+        self.update()
+
+    def open_section(self, section_id: str) -> bool:
+        """Show a section's own view: looking square at it, cut by it and
+        drawing on it. False when the view is locked or there is none."""
+        cam = self.camera
+        if cam.locked or cam.position_locked or cam.target_locked:
+            return False
+        self._flight = None
+        self._flight_tick.stop()
+        if not self._enter_section(section_id):
+            return False
+        cam.azimuth, cam.elevation = _clipping.facing(self._section_at[1])
+        cam.projection = "parallel"
+        boxes = [o.bbox() for o in self.scene.visible_objects()
+                 if not o.clip_plane]
+        if not boxes:
+            boxes = [self.scene.get(section_id).bbox()]
+        lo = np.min([b[0] for b in boxes], axis=0)
+        hi = np.max([b[1] for b in boxes], axis=0)
+        cam.zoom_extents((tuple(lo), tuple(hi)), self._aspect())
+        self.viewChanged.emit(self.view_title())
+        self.update()
+        return True
+
+    def leave_section(self) -> bool:
+        """Back to the view the section was opened from, as it was."""
+        if self.section is None or self.camera.locked:
+            return False
+        state = self._section_from[0]
+        self._drop_section()
+        self.camera.restore(state)
+        self.viewChanged.emit(self.view_title())
+        self.update()
+        return True
+
+    def _enter_section(self, section_id: str) -> bool:
+        """Cut and draw as a section's view does; the camera stays."""
+        obj = self.scene.get(section_id)
+        middles = _plane_middles([obj]) if _clipping.is_section(obj) else []
+        if not middles:
+            return False
+        if self.section is None:
+            self._section_from = (self.camera.state(), self.cplane,
+                                  self._own_cplane)
+        self.section = section_id
+        self._section_at = middles[0][1:]
+        self._draw_on_the_section()
+        return True
+
+    def _drop_section(self):
+        if self.section is None:
+            return
+        _state, self.cplane, self._own_cplane = self._section_from
+        self.section = self._section_from = None
+        self._section_at = self._section_plane = None
+
+    def _draw_on_the_section(self):
+        """The construction plane in the cut, its axes across the view and
+        up it, its origin the world's, so heights read true."""
+        from ..core.cplane import CPlane
+        from .camera import Camera
+        middle, normal = (np.asarray(v, float) for v in self._section_at)
+        cam = Camera()
+        cam.azimuth, cam.elevation = _clipping.facing(normal)
+        self._section_plane = self.cplane = CPlane(
+            origin=normal * float(normal @ middle), normal=normal,
+            xdir=cam.right_up()[0], name="Section")
+
+    def _follow_section(self):
+        """Keep facing the section when it is moved or turned, and go back
+        to the view before when it is gone."""
+        if self.section is None:
+            return
+        obj = self.scene.get(self.section)
+        middles = _plane_middles([obj]) if _clipping.is_section(obj) else []
+        if not middles:
+            state = self._section_from[0]
+            self._drop_section()
+            self.camera.restore(state)
+            self.viewChanged.emit(self.view_title())
+            return
+        at = middles[0][1:]
+        if at == self._section_at:
+            return
+        from ..core.cplane import CPlane
+        was, now = self._section_at, at
+        cam = self.camera
+        target = np.asarray(cam.target, float)
+        n0, n1 = np.asarray(was[1], float), np.asarray(now[1], float)
+        if np.allclose(n0, n1, atol=1e-9):
+            cam.target = target + n1 * float(
+                n1 @ (np.asarray(now[0]) - np.asarray(was[0])))
+        else:
+            facing = np.allclose((cam.azimuth, cam.elevation), _clipping.facing(n0),
+                                 atol=1e-6)
+
+            def frame(middle, normal):
+                az = _clipping.facing(normal)[0]
+                return CPlane(origin=middle, normal=normal,
+                              xdir=(-math.sin(az), math.cos(az), 0.0))
+            cam.target = np.asarray(frame(now[0], n1).to_world(
+                *frame(was[0], n0).from_world(target)), float)
+            if facing:
+                cam.azimuth, cam.elevation = _clipping.facing(n1)
+        mine = self.cplane is self._section_plane
+        kept = self.cplane
+        self._section_at = at
+        self._draw_on_the_section()
+        if not mine:
+            self.cplane = kept
 
     def _take_the_views_plane(self, name: str):
         """Draw on the plane this view faces.
@@ -7792,7 +8248,21 @@ class Viewport(QOpenGLWidget):
         the Project height, unless it is picked along a held axis: a box's
         height flattened to the plane would be no height at all."""
         point = self._point_at(px, py)
+        if point is not None and self._drawing_in_the_section():
+            middle, normal = (np.asarray(v, float) for v in self._section_at)
+            p = np.asarray(point, float)
+            point = tuple(float(c) for c in
+                          p - normal * float(normal @ (p - middle)))
         return self.snaps.projected(point) if self._projecting() else point
+
+    def _drawing_in_the_section(self) -> bool:
+        """A point picked in a section's view lands in the cut, whatever
+        depth the thing it snapped to is at, unless it is held to an axis
+        or a plane of the command's own."""
+        return (self.section is not None and self.space == "model"
+                and (self._locked_axis() or self.point_axis) is None
+                and self.point_plane is None
+                and self.cplane is self._section_plane)
 
     def _projecting(self) -> bool:
         """Does Project move the point being picked now?"""
@@ -7827,7 +8297,7 @@ class Viewport(QOpenGLWidget):
         key = (self.scene.revision, self._tess_epoch, self._visible_layers(),
                self.scene.showing_only, self.space,
                id(self.layout_view._entered()) if self.space != "model"
-               else None)
+               else self.cut_key)
         held = getattr(self, "_occluders_held", None)
         if (held is None or held[0] != key
                 or any(o.mesh_ready for o in held[3])):
@@ -7950,6 +8420,7 @@ class Viewport(QOpenGLWidget):
                     pending_points=self.pending_points,
                     picked_points=self.picked_points,
                     clip=self._clip_vectors(entered.id),
+                    exclude_ids=self._elsewhere(entered.id),
                     on_curve=self.snap_on,
                     hidden=self.snap_hider(self._clip_vectors(entered.id)))
                 if snap is not None:
@@ -7999,11 +8470,12 @@ class Viewport(QOpenGLWidget):
                                    self.height(), base_point=self.snap_base,
                                    pending_points=self.pending_points,
                                    picked_points=self.picked_points,
-                                   clip=self._clip_vectors(self.view_key),
+                                   clip=self._clip_vectors(self.cut_key),
                                    on_curve=self.snap_on,
                                    hidden=self.snap_hider(
-                                       self._clip_vectors(self.view_key)),
+                                       self._clip_vectors(self.cut_key)),
                                    along=(base, unit),
+                                   exclude_ids=self._unseen(self.cut_key),
                                    shown_points=self.shown_control_points())
             if snap is not None:
                 self._active_snap = snap
@@ -8195,7 +8667,8 @@ class Viewport(QOpenGLWidget):
         it object by object was most of a click on forty thousand."""
         scene = self.scene
         shown = self._shown_here()
-        key = (scene.revision, scene.showing_only,
+        key = (scene.revision, scene.showing_only, self.cut_key,
+               self._put_by_sections() if self.space == "model" else None,
                tuple((la.id, la.visible, la.locked, la.parent)
                      for la in scene.layers.all()),
                SceneObject.look_epoch)
@@ -8482,7 +8955,7 @@ class Viewport(QOpenGLWidget):
         edge means, a picture having no edges of its own to pick."""
         from ..core import geometry as g, hlr
         best = None
-        for obj in self.scene.visible_objects():
+        for obj in self._shown_here():
             if obj.kind != "picture":
                 continue
             try:
@@ -8726,6 +9199,10 @@ class Viewport(QOpenGLWidget):
                         hit = True
             if hit:
                 found.append((depth, obj.id))
+        if allows("surface"):
+            there = {i for _depth, i in found}
+            found += [hit for hit in self._sections_under(
+                px, py, origin, direction) if hit[1] not in there]
         # by depth alone, so objects at the same distance keep scene order
         found.sort(key=lambda d: d[0])
         return found
@@ -9401,8 +9878,8 @@ class Viewport(QOpenGLWidget):
                     < QApplication.startDragDistance()):
                 return None
             self._cv_snap = (None, extra, shown)
-        ids = {self._cv_drag[0]}
-        clip = self._clip_vectors(self.view_key)
+        ids = {self._cv_drag[0]} | self._unseen(self.cut_key)
+        clip = self._clip_vectors(self.cut_key)
         self._active_snap = self.snaps.find(
             self.camera, pos.x(), pos.y(), self.width(), self.height(),
             clip=clip, exclude_ids=ids, extra_points=extra,
@@ -10121,6 +10598,16 @@ class Viewport(QOpenGLWidget):
             else:
                 if valid.all() and inside.all():
                     picked.append(obj.id)
+        for plane, a, b, _look in (self._section_lines()
+                                   if allows("surface") else ()):
+            scr = eye.project(a + np.linspace(0, 1, 201)[:, None] * (b - a),
+                              w, h)
+            inside = ((scr[:, 0] >= rect[0]) & (scr[:, 0] <= rect[2])
+                      & (scr[:, 1] >= rect[1]) & (scr[:, 1] <= rect[3])
+                      & (scr[:, 2] > 0))
+            if plane.id not in picked and self.scene.is_selectable(plane.id) \
+                    and (inside.any() if crossing else inside.all()):
+                picked.append(plane.id)
         return picked
 
     def band_touches_shape(self, shape, rect) -> bool:
@@ -10442,7 +10929,7 @@ class Viewport(QOpenGLWidget):
         did, so a change within VIEW_SETTLE of the last one carries on the
         entry already there, and only a change after a pause starts a new one.
         """
-        state = self.camera.state()
+        state = self.view_state()
         if state == self._view_last:
             return
         when = time.monotonic() if now is None else now
@@ -10455,7 +10942,10 @@ class Viewport(QOpenGLWidget):
     def _go_to_view_state(self, state) -> bool:
         if state is None:
             return False
-        self.camera.restore(state)
+        section = self.section
+        self.restore_view(state)
+        if section != self.section:
+            self.viewChanged.emit(self.view_title())
         # so the next paint does not read this as somewhere new you went,
         # and so the next real move is a step of its own however soon it is
         self.forget_view_moves()
@@ -10465,7 +10955,7 @@ class Viewport(QOpenGLWidget):
     def forget_view_moves(self):
         """Take where the view is now as where it already was, so the next
         paint records nothing and the next real move is a step of its own."""
-        self._view_last = self.camera.state()
+        self._view_last = self.view_state()
         self._view_moved_at = 0.0
 
     def start_view_history(self):
@@ -10477,12 +10967,12 @@ class Viewport(QOpenGLWidget):
     def undo_view(self) -> bool:
         """Back to the view before the last change. False if there is none."""
         return self._go_to_view_state(
-            self.view_history.undo(self.camera.state()))
+            self.view_history.undo(self.view_state()))
 
     def redo_view(self) -> bool:
         """Forward again, after an undo_view. False if there is none."""
         return self._go_to_view_state(
-            self.view_history.redo(self.camera.state()))
+            self.view_history.redo(self.view_state()))
 
     @property
     def dir_enabled(self) -> set:

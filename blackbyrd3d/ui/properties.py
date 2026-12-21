@@ -38,7 +38,7 @@ from ..core.layout import (DETAIL_MODES, DETAIL_VIEWS, LABEL_CORNERS,
                            SCALE_BAR_UNITS, SECTION_FILLS,
                            DetailView, NorthArrow, PaperObject, ScaleBar,
                            TextNote,
-                           detail_aimed_at, detail_for_north,
+                           detail_aimed_at, detail_at_section, detail_for_north,
                            detail_for_scale, detail_north,
                            detail_view_name, format_scale,
                            hatch_patterns_of, label_height_of,
@@ -829,7 +829,8 @@ class _DetailClips(QWidget):
         for obj, label in planes:
             setting = obj.clip_plane
             box = QCheckBox(label)
-            box.setChecked(clipping.chosen(setting, detail.id))
+            box.setChecked(clipping.chosen_in(obj, detail.id))
+            box.setEnabled(not clipping.owns(obj, detail.id))
             box.toggled.connect(lambda on, i=obj.id: self._switch(i, on))
             self._rows.addWidget(box)
             self._boxes.append((obj.id, box))
@@ -1453,6 +1454,7 @@ class PropertiesPanel(QWidget):
         self.detail_view_combo.addItems(["Custom", *DETAIL_VIEWS])
         self.detail_view_combo.model().item(0).setEnabled(False)
         self.detail_view_combo.setToolTip("View shown inside the selected detail")
+        self._detail_views_listed: list = []
         self.detail_view_combo.currentTextChanged.connect(self._change_detail_view)
 
         self.measure_label = QLabel("—")
@@ -1615,6 +1617,22 @@ class PropertiesPanel(QWidget):
         form.addRow("Clipped by", self.detail_clips)
         self.clip_views = _ClipViews(self._set_clip_view, self._pause_clip)
         form.addRow("Cuts", self.clip_views)
+        self.drawn_in = QComboBox()
+        self.drawn_in.setObjectName("drawn_in")
+        self.drawn_in.setToolTip("The section this is drawn in, shown there "
+                                 "alone, or Everywhere in the model")
+        self.drawn_in.activated.connect(lambda _i: self._set_drawn_in())
+        form.addRow("Shown in", self.drawn_in)
+        self.section_mark = _Segments("section_mark")
+        from . import section_mark
+        ink = QColor("#d6d7da")         # the strip is dark in any theme
+        self.section_mark.set_options([
+            (style, section_mark.icon(style, ink), name)
+            for style, name in section_mark.STYLES.items()])
+        for style in section_mark.STYLES:
+            self.section_mark.button(style).setIconSize(QSize(28, 28))
+        self.section_mark.changed.connect(self._set_section_mark)
+        form.addRow("Mark", self.section_mark)
         self.clip_thickness = QDoubleSpinBox()
         self.clip_thickness.setObjectName("clip_thickness")
         self.clip_thickness.setDecimals(3)
@@ -1947,7 +1965,7 @@ class PropertiesPanel(QWidget):
             scene, self.view_head, self._view_pane,
             viewports_source or (lambda: [p for p in [self._view_pane()]
                                           if p is not None]),
-            self.viewCommandRequested.emit)
+            self.viewCommandRequested.emit, history.checkpoint)
         self.pages = QStackedWidget()
         self.pages.addWidget(self.object_page)
         self.pages.addWidget(self.layer_page)
@@ -2801,6 +2819,49 @@ class PropertiesPanel(QWidget):
                                      self._detail_view_name,
                                      self.scene.units)
 
+    def _show_section_mark(self, obj):
+        shown = clipping.is_section(obj)
+        self.form.setRowVisible(self.section_mark, shown)
+        if shown:
+            from .section_mark import style_of
+            self.section_mark.set_value(style_of(obj.clip_plane))
+
+    def _set_section_mark(self, style: str):
+        obj = self._selected()
+        if not clipping.is_section(obj):
+            return
+        self.history.checkpoint("section mark")
+        self.scene.update(obj.id, clip_plane={**obj.clip_plane,
+                                              "mark": style})
+
+    def _show_drawn_in(self, obj):
+        """Offered to what is drawn in a section, and to what lies in the
+        one being looked at and could be."""
+        section = obj.in_section
+        if section is None and obj.clip_plane is None:
+            pane = self._view_pane()
+            here = self.scene.get(pane.section) \
+                if pane is not None and pane.section else None
+            at = clipping.plane_of(here) if here is not None else None
+            if (at is not None and clipping.is_drawing(obj.shape)
+                    and clipping.lies_in(obj, *at)):
+                section = here.id
+        home = self.scene.get(section) if section else None
+        self.form.setRowVisible(self.drawn_in, home is not None)
+        if home is not None:
+            self.drawn_in.clear()
+            self.drawn_in.addItem("Everywhere", None)
+            self.drawn_in.addItem(home.name, home.id)
+            self.drawn_in.setCurrentIndex(1 if obj.in_section else 0)
+
+    def _set_drawn_in(self):
+        obj = self._selected()
+        section = self.drawn_in.currentData()
+        if obj is None or obj.in_section == section:
+            return
+        self.history.checkpoint("shown in")
+        self.scene.update(obj.id, in_section=section)
+
     def _set_clip_view(self, view: str, on: bool):
         obj = self._selected()
         if obj is not None and obj.clip_plane:
@@ -3345,6 +3406,8 @@ class PropertiesPanel(QWidget):
         self.form.setRowVisible(self.detail_layers, False)
         self.form.setRowVisible(self.detail_clips, False)
         self.form.setRowVisible(self.clip_views, False)
+        self.form.setRowVisible(self.drawn_in, False)
+        self.form.setRowVisible(self.section_mark, False)
         self.form.setRowVisible(self.clip_thickness, False)
         # a model object's own, which _refresh_model shows when there is one
         self.form.setRowVisible(self.print_width_combo, False)
@@ -3403,6 +3466,8 @@ class PropertiesPanel(QWidget):
             self.color_reset.setEnabled(obj.color is not None)
             self._show_own_looks(obj)
             self._show_clip_views(obj)
+            self._show_drawn_in(obj)
+            self._show_section_mark(obj)
             self.form.setRowVisible(self.user_text, True)
             self.user_text.show_for(obj)
 
@@ -3608,7 +3673,21 @@ class PropertiesPanel(QWidget):
         self.scale_combo.setEditText(text)
 
     def _show_detail_view(self, detail: DetailView):
-        self.detail_view_combo.setCurrentText(self._detail_view_name(detail))
+        sections = clipping.section_choices(self.scene, DETAIL_VIEWS)
+        views = ["Custom", *DETAIL_VIEWS, *sections]
+        if views != self._detail_views_listed:
+            self._detail_views_listed = views
+            with QSignalBlocker(self.detail_view_combo):
+                self.detail_view_combo.clear()
+                self.detail_view_combo.addItems(views)
+                self.detail_view_combo.model().item(0).setEnabled(False)
+        shown = next((label for label, o in sections.items()
+                      if o.id == detail.section), None)
+        with QSignalBlocker(self.detail_view_combo):
+            self.detail_view_combo.setCurrentText(
+                shown or self._detail_view_name(detail))
+        self.detail_title.setPlaceholderText(
+            detail.section_name or "Text over the scale")
 
     def _show_detail_lock(self, detail: DetailView):
         """Ticked when locked, and then the view and scale it keeps are
@@ -3726,7 +3805,11 @@ class PropertiesPanel(QWidget):
         detail = self._detail_pick()
         if detail is None:
             return
-        fields = detail_aimed_at(detail, name, self.scene.bbox())
+        section = clipping.section_choices(self.scene, DETAIL_VIEWS).get(name)
+        fields = (detail_at_section(section) if section is not None
+                  else detail_aimed_at(detail, name, self.scene.bbox()))
+        if section is not None:
+            fields.update(locked=True)
         if fields:
             self._paper_edit("detail view", detail, **fields)
 

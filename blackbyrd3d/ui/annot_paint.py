@@ -55,14 +55,13 @@ def _line(painter, to_dev, a, b):
 LABEL_INK = QColor(90, 95, 105)
 
 
-def draw_detail_label(painter, to_dev, k, detail, units, extra="",
-                      min_px=1):
+def draw_detail_label(painter, to_dev, k, detail, units, min_px=1):
     """A detail's label, its title over its scale, on white when it asks
     for it. `k` is device units to the paper mm, `min_px` the smallest
     lettering worth drawing."""
     from PySide6.QtCore import QPointF, QRectF
     from ..core.layout import detail_label_placed, label_height_of
-    placed = detail_label_placed(detail, units, extra)
+    placed = detail_label_placed(detail, units)
     if not placed:
         return
     font = QFont("sans")

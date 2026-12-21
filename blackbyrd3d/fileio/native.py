@@ -22,7 +22,7 @@ from ..core.layers import (DEFAULT_CUT_LINE_WIDTH, DEFAULT_LAYER_ID,
 
 # The newest version this reader understands. Anything newer is refused
 # with the version it asks for, never a traceback.
-FORMAT_VERSION = 16
+FORMAT_VERSION = 17
 # What a document with none of the version-3 kinds is written as.
 PLAIN_VERSION = 2
 # The Blackbyrd3D release a version-3 file asks its reader to be.
@@ -382,6 +382,15 @@ def _save_scene(scene, path, thumbnail, progress, display_meshes=True):
     if any(bd.get("link") for bd in doc["block_defs"].values()):
         doc["version"] = 16
         doc["requires"] = "0.21.0"
+    # A release before sections drops which drawings and details are a
+    # section's, and cannot read a dimension that reads from behind.
+    if (any(od.get("in_section") for od in objects)
+            or any(d.section for lay in scene.layouts for d in lay.details)
+            or any(isinstance(shape, DimensionShape)
+                   and shape.style["from_normal"]
+                   for shape in new_shapes + in_blocks)):
+        doc["version"] = 17
+        doc["requires"] = "0.22.0"
     _write_container(doc, path, thumbnail, blobs, progress.part(0.4, 1.0))
 
 
@@ -455,6 +464,7 @@ def _object_to_json(obj, linked=None) -> dict:
                         if obj.hatch_style else None),
         "user_text": (dict(obj.user_text) if obj.user_text
                       else None),
+        **({"in_section": obj.in_section} if obj.in_section else {}),
         "group": obj.group_id,
         "block": obj.block_id,
         "brep": (None if obj.kind == "mesh" or placed is not None else
@@ -722,6 +732,10 @@ def merge_scene(scene, path: str, notes: list | None = None,
                    if getattr(source, f) != getattr(obj, f)}
         if carried:
             scene.update(obj.id, **carried)
+    for source in incoming.all():
+        if source.in_section in new_id:
+            scene.update(new_id[source.id],
+                         in_section=new_id[source.in_section])
     # History records rebuild objects from their inputs, so they follow the
     # objects to their new ids.
     for record in incoming.history_records:
@@ -1002,6 +1016,8 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None,
             updates["material"] = dict(od["material"])
         if od.get("clip_plane"):
             updates["clip_plane"] = dict(od["clip_plane"])
+        if od.get("in_section"):
+            updates["in_section"] = str(od["in_section"])
         if od.get("annotation"):
             updates["annotation"] = dict(od["annotation"])
         if od.get("linetype") and od["linetype"] != "ByLayer":

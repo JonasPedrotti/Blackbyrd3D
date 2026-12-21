@@ -11,16 +11,18 @@ from PySide6.QtCore import QEvent, QSignalBlocker, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QIcon
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
-    QHBoxLayout, QLabel, QListWidget, QMenu, QPushButton, QSizePolicy,
-    QToolButton, QVBoxLayout, QWidget,
+    QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QPushButton,
+    QSizePolicy, QToolButton, QVBoxLayout, QWidget,
 )
 
+from ..core import clipping
 from . import color_picker, icons, theme
 
 PROJECTIONS = (("Perspective", "perspective"), ("Parallel", "parallel"))
 WALLPAPER_FILTER = "Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp *.tif *.tiff)"
 _ROW_PX = 22            # a named view's row, which the list grows by
 _SWATCH = QSize(32, 20)
+_SECTION = Qt.ItemDataRole.UserRole      # a section's id, on its row
 
 _QSS = (
     "QToolButton#chip { padding: 1px 8px; border: 1px solid #3a3b40;"
@@ -171,13 +173,15 @@ class ViewPage(QWidget):
     """`viewport()` is the pane being worked in, `viewports()` every model
     pane, and `run(command)` runs a command, as the pick buttons do."""
 
-    def __init__(self, scene, header, viewport, viewports, run):
+    def __init__(self, scene, header, viewport, viewports, run,
+                 checkpoint=lambda _label: None):
         super().__init__()
         self.scene = scene
         self.head = header
         self._viewport = viewport
         self._viewports = viewports
         self._run = run
+        self._checkpoint = checkpoint
         self._updating = False
         self.setStyleSheet(_QSS)
 
@@ -374,14 +378,20 @@ class ViewPage(QWidget):
                 if isinstance(box, _Glyph):
                     box._show(on)
 
-            names = sorted(self.scene.named_views, key=str.lower)
-            if [self.views.item(i).text()
-                    for i in range(self.views.count())] != names:
+            # the sections first, each by its id, then the named views
+            rows = [(o.name, o.id) for o in clipping.sections_of(self.scene)]
+            rows += [(name, None) for name in
+                     sorted(self.scene.named_views, key=str.lower)]
+            items = map(self.views.item, range(self.views.count()))
+            if [(i.text(), i.data(_SECTION)) for i in items] != rows:
                 with QSignalBlocker(self.views):
                     self.views.clear()
-                    self.views.addItems(names)
-            self.views.setVisible(bool(names))
-            self.views.setFixedHeight(min(len(names), 8) * _ROW_PX + 4)
+                    for name, section in rows:
+                        item = QListWidgetItem(name)
+                        item.setData(_SECTION, section)
+                        self.views.addItem(item)
+            self.views.setVisible(bool(rows))
+            self.views.setFixedHeight(min(len(rows), 8) * _ROW_PX + 4)
         finally:
             self._updating = False
 
@@ -505,8 +515,14 @@ class ViewPage(QWidget):
     # ---------------------------------------------------------- named views
 
     def _picked_view(self) -> str | None:
+        """The named view picked in the list; None for a section."""
         item = self.views.currentItem()
-        return item.text() if item is not None else None
+        return item.text() if item is not None \
+            and item.data(_SECTION) is None else None
+
+    def _picked_section(self) -> str | None:
+        item = self.views.currentItem()
+        return item.data(_SECTION) if item is not None else None
 
     def ask_view_name(self) -> str:
         """The name to save the view under, asked in a popup; "" when
@@ -522,20 +538,25 @@ class ViewPage(QWidget):
         name = self.ask_view_name()
         if not name:
             return
-        self.scene.named_views[name] = vp.camera.state()
+        self.scene.named_views[name] = vp.view_state()
         self.scene.notify()
         self.refresh()
 
     def _restore_view(self):
         vp = self.pane()
+        section = self._picked_section()
+        if section is not None:
+            if vp is not None and vp.open_section(section):
+                self.refresh()
+            return
         name = self._picked_view()
         state = self.scene.named_views.get(name) if name else None
         cam = vp.camera if vp is not None else None
         if state is None or cam is None or (
                 cam.locked or cam.position_locked or cam.target_locked):
             return
-        vp.camera.restore(state)
-        vp.update()
+        vp.restore_view(state)
+        vp.viewChanged.emit(vp.view_title())
         self.refresh()
 
     def delete_view(self, name: str | None = None):
@@ -545,11 +566,29 @@ class ViewPage(QWidget):
         self.scene.notify()
         self.refresh()
 
+    def rename_section(self, section_id: str):
+        from PySide6.QtWidgets import QInputDialog
+        obj = self.scene.get(section_id)
+        if obj is None:
+            return
+        name, ok = QInputDialog.getText(self, "Rename section", "Name",
+                                        text=obj.name)
+        name = name.strip()
+        if ok and name and name != obj.name:
+            self._checkpoint("rename section")
+            self.scene.update(section_id, name=name)
+            self.refresh()
+
     def _view_menu(self, pos):
         item = self.views.itemAt(pos)
         if item is None:
             return
         menu = QMenu(self)
+        section = item.data(_SECTION)
+        if section is not None:
+            menu.addAction("Rename…", lambda: self.rename_section(section))
+            menu.exec(self.views.viewport().mapToGlobal(pos))
+            return
         menu.addAction("Delete", lambda name=item.text():
                        self.delete_view(name))
         menu.exec(self.views.viewport().mapToGlobal(pos))

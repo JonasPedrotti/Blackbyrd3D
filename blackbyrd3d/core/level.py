@@ -250,6 +250,12 @@ class LevelShape(TopoDS_Compound):
         self._fill = geometry.make_compound(filled) if filled else None
         return geometry.make_compound(lines + [symbol_lines] + letters)
 
+    def apart(self):
+        """(lines, figures), or None when it has no figures."""
+        if self._lettering is None or self._fill is None:
+            return None
+        return self._linework, self._lettering
+
     def drawn(self):
         """What a view draws: the lines, the symbol's filled parts and the
         figures filled as editable text is."""

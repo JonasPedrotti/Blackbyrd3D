@@ -1479,6 +1479,7 @@ class CommandProcessor:
                 drawn = [i for i in self.ctx.scene.objects if i not in before]
                 if drawn:
                     self.ctx.selection.previous_ids = drawn
+        self._keep_in_the_section()
         self._ids_before = None
         if was and was.mutates and not success:
             # nothing changed -> no undo entry; partial work stays undoable
@@ -1487,6 +1488,19 @@ class CommandProcessor:
         if not success and was:
             self.ctx.echo(f"{was.label} cancelled.")
         self._notify()
+
+    def _keep_in_the_section(self):
+        """What was drawn in a section's view belongs to the section."""
+        before = getattr(self, "_ids_before", None)
+        vp = self.ctx.viewport
+        if before is None or not hasattr(vp, "clip_view"):
+            return
+        from ..core import clipping
+        section = clipping.section_shown(self.ctx.scene, vp.clip_view())
+        if section is None:
+            return
+        clipping.claim(self.ctx.scene, [i for i in self.ctx.scene.objects
+                                        if i not in before], section)
 
     def cancel(self):
         if self.gen is not None and self.journal is not None:
@@ -1839,7 +1853,7 @@ class CommandProcessor:
             self._advance(keyword)
             return
         if text.lower() == "all":
-            matches = [o.id for o in self.ctx.scene.visible_objects()
+            matches = [o.id for o in self.ctx.scene.shown_objects()
                        if self._matching(o, req)]
             if not matches:
                 # 'all' of nothing used to empty the buffer and fall into

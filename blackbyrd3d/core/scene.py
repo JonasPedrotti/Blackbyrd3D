@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, fields, replace
 
 import numpy as np
 
-from . import blocks, geometry
+from . import blocks, clipping, geometry
 from ..utils import memory
 from .deferred import DeferredShape
 from .dimension import DimensionShape
@@ -161,6 +161,9 @@ class SceneObject:
     # {key: value}, Rhino's Attribute User Text, kept by its rules: see
     # core/user_text.py, and never edit it in place
     user_text: dict | None = None
+    # the section it is drawn in, by id: shown where that section cuts and
+    # nowhere else, and carried along when the section moves
+    in_section: str | None = None
     _mesh: DisplayMesh | None = field(default=None, repr=False, compare=False)
     _bounds: tuple | None = field(default=None, repr=False, compare=False)
     # The scene holding this object, so a bare `.shape` read on something
@@ -289,7 +292,7 @@ _OBJECT_FIELDS = tuple(f.name for f in fields(SceneObject))
 _LOOK_FIELDS = frozenset((
     "kind", "layer_id", "visible", "color", "locked", "print_width",
     "material", "clip_plane", "annotation", "draw_order", "linetype",
-    "hatch_style"))
+    "hatch_style", "in_section"))
 _GEOMETRY_FIELDS = frozenset(("_shape", "_mesh"))
 _STRUCTURE_FIELDS = frozenset((
     "id", "name", "kind", "group_id", "block_id", "visible", "locked",
@@ -368,6 +371,9 @@ class Scene:
     def __init__(self):
         self.objects: dict[str, SceneObject] = {}
         self._order: list[str] = []
+        # says which view is worked in, by the key clipping planes know it
+        self.working_view = None
+        self.placing_detail = None      # a detail a command is sizing
         self.layers = LayerManager()
         self.layers.on_shown = self.realise_layer
         self._counters = {}
@@ -505,6 +511,9 @@ class Scene:
         self._fire(kind)
 
     def _fire(self, kind: str):
+        if self.layouts and kind in ("all", "objects", "layouts"):
+            from .layout import follow_sections
+            follow_sections(self)
         for fn, kinds in self._listeners:
             if kinds is None or kind == "all" or kind in kinds:
                 fn()
@@ -628,6 +637,8 @@ class Scene:
             fields["hatch_style"] = dict(like.hatch_style)
         if like.user_text:
             fields["user_text"] = dict(like.user_text)
+        if like.in_section and clipping.is_drawing(shape):
+            fields["in_section"] = like.in_section
         return self.add(shape, layer_id=like.layer_id, **fields)
 
     # -- converting what was only read (see core/deferred.py) --
@@ -721,15 +732,16 @@ class Scene:
         return self.layers.remove(layer_id)
 
     def remove(self, obj_id: str):
-        if obj_id in self.objects:
-            del self.objects[obj_id]
-            self._order.remove(obj_id)
-            self.notify("objects")
+        self.remove_many([obj_id])
 
     def remove_many(self, ids) -> int:
         """Remove several objects with one notification and one pass over
-        the order, not one of each per object."""
+        the order, not one of each per object. A section takes what is
+        drawn in it along: nothing else would show it."""
         going = {i for i in ids if i in self.objects}
+        if any(clipping.is_section(self.objects[i]) for i in going):
+            going |= {o.id for o in self.objects.values()
+                      if o.in_section in going}
         if not going:
             return 0
         for obj_id in going:
@@ -744,8 +756,12 @@ class Scene:
         old = self.objects[obj_id]
         new = _swapped(old, _shape=shape, kind=geometry.shape_kind(shape),
                        _mesh=mesh)
+        if new.in_section and not clipping.is_drawing(shape):
+            new.in_section = None       # made into a part of the model
         self.objects[obj_id] = new
         self._regenerate_dependents(obj_id)
+        if clipping.is_section(new):
+            clipping.carry_drawings(self, old, new)
         self.notify("objects")
         return new
 
@@ -767,6 +783,7 @@ class Scene:
         objects = self.objects
         with memory.held():
             carried = [(oid, *carry(objects[oid])) for oid in ids]
+            turned = []
             for oid, shape, mesh, bounds in carried:
                 old = objects[oid]
                 new = _swapped(old, moved=True, _shape=shape, _mesh=mesh)
@@ -775,6 +792,10 @@ class Scene:
                 new._came = (shape, id(old._shape), how)
                 objects[oid] = new
                 self._regenerate_dependents(oid)
+                if clipping.is_section(new):
+                    turned.append((old, new))
+        for old, new in turned:
+            clipping.carry_drawings(self, old, new)
         self.notify("objects")
 
     def copy(self, objs, by=(0.0, 0.0, 0.0), regroup=None) -> list:
@@ -980,14 +1001,25 @@ class Scene:
         return obj.locked and not (self.showing_only is not None
                                    and obj.id in self.showing_only)
 
-    def selectable_objects(self) -> list[SceneObject]:
+    def _drawn_elsewhere(self, obj: SceneObject) -> bool:
+        """Drawn in a section the view being worked in does not show."""
+        return (obj.in_section is not None and self.working_view is not None
+                and clipping.drawn_elsewhere(self, obj, self.working_view()))
+
+    def shown_objects(self) -> list[SceneObject]:
+        """What is visible in the view being worked in."""
         return [o for o in self.visible_objects()
+                if not self._drawn_elsewhere(o)]
+
+    def selectable_objects(self) -> list[SceneObject]:
+        return [o for o in self.shown_objects()
                 if not self._held(o) and not self.layers.is_locked(o.layer_id)]
 
     def is_selectable(self, obj_id: str, locked: bool = False) -> bool:
         """Whether it can be picked; `locked` lets locked ones pass."""
         obj = self.get(obj_id)
         return (obj is not None and self._in_sight(obj)
+                and not self._drawn_elsewhere(obj)
                 and self.layers.is_visible(obj.layer_id)
                 and (locked or not self.is_locked(obj)))
 

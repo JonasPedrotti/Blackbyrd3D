@@ -213,7 +213,7 @@ def _run_of_curves(ctx, first) -> list:
     def ends(obj):
         return list(g.curve_endpoints(obj.shape))
 
-    loose = [(o, ends(o)) for o in ctx.scene.visible_objects()
+    loose = [(o, ends(o)) for o in ctx.scene.shown_objects()
              if o.kind == "curve" and ctx.scene.is_selectable(o.id)
              and not g.is_closed_curve(o.shape)]
     run, taken = [first], {first.id}

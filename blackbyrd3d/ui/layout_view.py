@@ -875,7 +875,8 @@ class LayoutView:
         else:
             d, _right, _up = detail_direction(detail)
             where = round(float(np.asarray(detail.target, float) @ d), 6)
-        key = (vp.scene.model_revision, round(detail.azimuth, 6),
+        key = (vp.scene.model_revision, detail.section,
+               round(detail.azimuth, 6),
                round(detail.elevation, 6), where,
                detail.perspective, detail.section_offset,
                tuple(detail.hidden_layers), tuple(detail.hidden_objects),
@@ -942,6 +943,24 @@ class LayoutView:
                                                     float)) @ axes
             for o in text_objs}
         shapes = [o.shape for o in objs]
+        # A dimension's or a level mark's figures go through on their own,
+        # to be drawn filled where their outlines turn out to be seen.
+        plain = len(objs)
+        for i, o in enumerate(objs[:plain]):
+            parts = o.shape.apart() if hasattr(o.shape, "apart") else None
+            if parts is not None and parts[0] is not None:
+                shapes[i] = parts[0]
+                objs.append(o)
+                shapes.append(parts[1])
+        # The section's own drawing lies exactly in the cut, where it would
+        # be cut away and hidden with it: held a hair before it instead.
+        own = [bool(detail.section) and o.in_section == detail.section
+               for o in objs]
+        if any(own):
+            from ..core import geometry as g
+            hair = d * 1e-4 * _reach(shapes, detail.target)
+            shapes = [g.translate(s, tuple(float(c) for c in hair)) if mine
+                      else s for s, mine in zip(shapes, own)]
         layer_types = vp._layer_linetypes()                 # once, not per object
         lts = [vp._effective_linetype(o, layer_types)
                for o in objs]                               # aligned to shapes
@@ -972,7 +991,7 @@ class LayoutView:
                 at = target + d * float(detail.section_offset)
                 also.append(_half_space(at, d, right, up, _reach(shapes, at)))
             shapes, regions, owners = _clip_cut(
-                shapes, [not o.clip_plane for o in objs], planes, target,
+                shapes, [not mine for mine in own], planes, target,
                 right, up, also)
             owned(owners, regions)
         if sectioned:
@@ -1024,6 +1043,12 @@ class LayoutView:
             polys = hlr.edges_to_polylines(res["visible"] + res["outline"])
             by_obj = [(None, "Continuous", polys)]
             entries = [(0.0, "Continuous", polys)]
+        if len(objs) > plain and len(by_obj) >= len(objs):
+            for (_id, _lt, polys), o in zip(by_obj[plain:len(objs)],
+                                            objs[plain:]):
+                if _mostly_seen(polys, o.shape.apart()[1], axes):
+                    texts.append(_flat_hatch(o, detail.target, right, up))
+            del by_obj[plain:len(objs)], entries[plain:len(objs)]
         visible = []
         lt_groups: dict = {}
         for _oid, name, polys in by_obj:
@@ -1258,11 +1283,14 @@ class LayoutView:
         self._paint_cut_fills(painter)
         # detail scale labels
         from .annot_paint import draw_detail_label
+        from .section_mark import paint_on_sheet
+        placing = [self.ghost_detail] if self.ghost_detail else []
+        for detail in [*lay.details, *placing]:
+            paint_on_sheet(painter, self.paper_to_screen, self.px_per_mm,
+                           self.vp.scene, detail)
         for detail in lay.details:
-            # its view's lock: the frame's own is shown by its fading
             draw_detail_label(painter, self.paper_to_screen, self.px_per_mm,
                               detail, self.vp.scene.units,
-                              "  [view locked]" if detail.locked else "",
                               min_px=7)
         self._paint_selection(painter)
         from . import annot_paint
@@ -1414,7 +1442,8 @@ class LayoutView:
                 out.append((None, None, False, 0.0))
                 continue
             ink = scene.print_color_of(obj) if printing else None
-            if isinstance(obj.shape, TextShape):
+            if isinstance(obj.shape, TextShape) or hasattr(obj.shape,
+                                                           "apart"):
                 out.append((ink, None, True, scene.print_width_of(obj)))
                 continue
             color, ground = scene.hatch_look_of(obj)
@@ -1431,12 +1460,18 @@ class LayoutView:
         hatches = data.get(key) or []
         if not hatches:
             return
-        floods, lines = detail_hatches(hatches,
-                                       self.hatch_looks(data, key,
-                                                        printing=True),
-                                       cx, cy, s, min_dot=self._min_dot(),
-                                       snap=self._snap_dot)
         picked = self.vp.selection.is_selected
+        looks = self.hatch_looks(data, key, printing=True)
+        if key == "texts":
+            # figures have no frame to go gold, so they do themselves
+            framed = data.get("text_frames") or {}
+            looks = [(theme.SELECTION_COLOR, *look[1:])
+                     if not isinstance(h[0], tuple) and h[0] not in framed
+                     and picked(h[0]) else look
+                     for h, look in zip(hatches, looks)]
+        floods, lines = detail_hatches(hatches, looks, cx, cy, s,
+                                       min_dot=self._min_dot(),
+                                       snap=self._snap_dot)
         gold = any(picked(oid) for oid, *_drawn in hatches)
         for color, tris in floods:
             flat = np.zeros((len(tris) * 3, 3), np.float32)
@@ -2041,6 +2076,18 @@ def _has_dots(definition) -> bool:
     return any(0.0 in ln.dashes for ln in getattr(definition, "lines", ()))
 
 
+def _mostly_seen(polys, outlines, axes) -> bool:
+    """Whether the lines seen of some figures are most of their outlines,
+    as a view along `axes` shows them."""
+    from ..core.tessellate import tessellate
+    segs = np.asarray(tessellate(outlines).edge_segments, float)
+    segs = segs.reshape(-1, 2, 3) @ axes
+    whole = float(np.linalg.norm(segs[:, 1] - segs[:, 0], axis=1).sum())
+    seen = sum(float(np.linalg.norm(np.diff(
+        np.asarray(p, float)[:, :2], axis=0), axis=1).sum()) for p in polys)
+    return seen > whole / 2 > 0
+
+
 def _flat_hatch(obj, target, right, up) -> tuple:
     """(object id, fill triangles, pattern lines, dots) of a hatch object
     in a detail's projector frame, model units: what the sheet draws of
@@ -2050,7 +2097,7 @@ def _flat_hatch(obj, target, right, up) -> tuple:
     hatch = obj.shape
     target = np.asarray(target, float)
     axes = np.stack([np.asarray(right, float), np.asarray(up, float)], 1)
-    lettering = isinstance(hatch, TextShape)
+    lettering = isinstance(hatch, TextShape) or hasattr(hatch, "apart")
     mesh = tessellate(hatch.fill() if lettering else hatch.region)
     tris = np.zeros((0, 3, 2))
     if mesh.has_faces and len(mesh.triangles):
