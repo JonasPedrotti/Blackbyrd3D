@@ -3316,6 +3316,23 @@ def flat_normal(shape) -> Point | None:
     return normal
 
 
+def curve_normal(shape) -> Point | None:
+    """The normal of the plane a curve lies in, or None for a straight one,
+    which lies in many, and for one that lies in none."""
+    own = getattr(shape, "plane_normal", None) or getattr(shape, "normal",
+                                                          None)
+    if own is not None:
+        return tuple(float(v) for v in own)
+    if not isinstance(shape, TopoDS_Shape):
+        return None
+    if shape.ShapeType() in (occ.EDGE, occ.WIRE) and _straight_run(shape):
+        return None
+    found = occ.BRepLib_FindSurface(shape, -1.0, True, False)
+    if not found.Found():
+        return None
+    return pnt_tuple(found.Surface().Pln().Axis().Direction())
+
+
 def _flat_freeform(face) -> bool:
     """A NURBS or Bezier face that lies flat, as Edge Surface makes from
     curves in one plane."""
