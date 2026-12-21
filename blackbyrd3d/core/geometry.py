@@ -2065,7 +2065,7 @@ def fillet_curves(edge_a, edge_b, radius: float, near: Point,
     # the diameter first, so it is asked both ways round and the arc kept
     # is the one that ends on both curves, then the one nearer a point just
     # inside the corner.
-    ka, kb, pick = ea, eb, at
+    ka, kb, pick = _without_location(ea), _without_location(eb), at
     twice = len(_shared_ends(ea, eb)) > 1
     if twice:
         ka, kb = _half_to(ea, at), _half_to(eb, at)
@@ -2142,6 +2142,18 @@ def _cut_back_to(edge, carrier, arc_end: Point, corner: Point):
     if np.linalg.norm(np.asarray(arc_end) - np.asarray(far)) <= tol():
         return None
     return _cut_to_corner(edge, carrier, arc_end, far)
+
+
+def _without_location(edge):
+    """`edge` with its curve where it is, not moved there by a location,
+    which the kernel's fillet does not look at."""
+    from OCP.BRep import BRep_Tool
+    if edge.Location().IsIdentity():
+        return edge
+    ad = occ.edge_adaptor(edge)
+    made = BRepBuilderAPI_MakeEdge(BRep_Tool.Curve_s(edge, 0.0, 0.0),
+                                   ad.FirstParameter(), ad.LastParameter())
+    return occ.to_edge(made.Edge().Oriented(edge.Orientation()))
 
 
 def _half_to(edge, corner: Point):
@@ -2589,6 +2601,12 @@ def _piece_end_tangent(edge, at_start: bool):
     return t if at_start else -t
 
 
+def _curve_in_place(adaptor):
+    """The curve of an edge's adaptor where the edge is. The edge's own
+    location does not tell: the curve in it may have another."""
+    return adaptor.Curve().Curve().Transformed(adaptor.Trsf())
+
+
 def _arc_parameter_at(edge, point: Point) -> float:
     """The parameter of `point` (a point on the arc) in the edge's own
     parameterization — the projector answers modulo the circle's period,
@@ -2596,7 +2614,7 @@ def _arc_parameter_at(edge, point: Point) -> float:
     from OCP.GeomAPI import GeomAPI_ProjectPointOnCurve
     ad = occ.edge_adaptor(edge)
     first = ad.FirstParameter()
-    proj = GeomAPI_ProjectPointOnCurve(_pnt(point), ad.Curve().Curve())
+    proj = GeomAPI_ProjectPointOnCurve(_pnt(point), _curve_in_place(ad))
     u = proj.LowerDistanceParameter()
     while u < first - 1e-12:
         u += 2 * math.pi
@@ -2619,7 +2637,7 @@ def _trimmed_arc_piece(edge, p_from: Point, p_to: Point,
             f"{label} {radius:g} is too large: the {what} overlap "
             f"on piece {piece + 1} of the polyline")
     from OCP.Geom import Geom_TrimmedCurve
-    base = occ.edge_adaptor(edge).Curve().Curve()
+    base = _curve_in_place(occ.edge_adaptor(edge))
     trimmed = Geom_TrimmedCurve(base, u_from, u_to)
     return BRepBuilderAPI_MakeEdge(trimmed).Edge()
 
@@ -5958,13 +5976,9 @@ def _bspline_of_edge(edge):
     if ad.GetType() == GeomAbs_CurveType.GeomAbs_BSplineCurve:
         bs = ad.BSpline().Copy()      # OCP returns the derived type directly
     else:
-        base = ad.Curve().Curve()
-        trimmed = Geom_TrimmedCurve(base, ad.FirstParameter(),
+        trimmed = Geom_TrimmedCurve(_curve_in_place(ad), ad.FirstParameter(),
                                     ad.LastParameter())
         bs = GeomConvert.CurveToBSplineCurve_s(trimmed)
-        loc = edge.Location()
-        if not loc.IsIdentity():
-            bs.Transform(loc.Transformation())
     return bs
 
 

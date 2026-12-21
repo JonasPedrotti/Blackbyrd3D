@@ -19,6 +19,8 @@
   faces left over from a flattened rounding merge like any other.
 - **Edges ending partway along a side move further.** The face below folds
   at that corner instead of refusing the move.
+- **Corners of some extruded and imported solids move again.** Polylines
+  with arcs take fillets after a move as well.
 
 ## 0.21.1
 
