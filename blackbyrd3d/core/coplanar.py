@@ -870,7 +870,7 @@ def _laid_on_surface(face, onto, linear):
     builder.MakeFace(laid, surface, place, BRep_Tool.Tolerance_s(face))
     wires = occ.TopoDS_Iterator(face)
     while wires.More():
-        wire = wires.Value()
+        wire = _without_points(wires.Value())
         builder.Add(laid, wire.Reversed() if turned else wire)
         wires.Next()
     fix = ShapeFix_Edge()
@@ -914,15 +914,21 @@ def _flat_side(face, linear) -> _Flat | None:
     else:
         plane = surface.Pln()
     points = []
+    seam = collapsed = False
     edges = TopExp_Explorer(face, occ.EDGE)
     while edges.More():
         edge = TopoDS.Edge_s(edges.Current())
         edges.Next()
         if BRep_Tool.Degenerated_s(edge):
-            return None
+            collapsed = True
+            continue
+        seam = seam or BRep_Tool.IsClosed_s(edge, face)
         curve = occ.edge_adaptor(edge)
         points += [curve.Value(t).Coord() for t in np.linspace(
             curve.FirstParameter(), curve.LastParameter(), 9).tolist()]
+    # a disc closing on its own pole has no outline without its seam
+    if seam and collapsed:
+        return None
     try:
         outward = face_point_normal(face)[1]
     except GeometryError:
@@ -944,6 +950,8 @@ def _reach_plane(face, at, normal):
     while edges.More():
         edge = TopoDS.Edge_s(edges.Current())
         edges.Next()
+        if BRep_Tool.Degenerated_s(edge):
+            continue
         curve = occ.edge_adaptor(edge)
         points = np.array([curve.Value(t).Coord() for t in np.linspace(
             curve.FirstParameter(), curve.LastParameter(), 9).tolist()])
@@ -959,6 +967,29 @@ def _laid_on(plane, face):
     builder.MakeFace(laid, plane, BRep_Tool.Tolerance_s(face))
     wires = occ.TopoDS_Iterator(face)
     while wires.More():
-        builder.Add(laid, wires.Value())
+        builder.Add(laid, _without_points(wires.Value()))
         wires.Next()
     return laid
+
+
+def _without_points(wire):
+    """`wire` without its edges of no length. They belong to the surface the
+    face had, and UnifySameDomain crashes on them once it is another."""
+    kept, dropped = [], False
+    edges = occ.TopoDS_Iterator(wire)
+    while edges.More():
+        edge = TopoDS.Edge_s(edges.Value())
+        edges.Next()
+        if BRep_Tool.Degenerated_s(edge):
+            dropped = True
+        else:
+            kept.append(edge)
+    if not dropped:
+        return wire
+    builder = BRep_Builder()
+    out = occ.TopoDS_Wire()
+    builder.MakeWire(out)
+    for edge in kept:
+        builder.Add(out, edge)
+    out.Closed(wire.Closed())
+    return out

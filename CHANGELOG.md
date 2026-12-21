@@ -15,6 +15,8 @@
 - **Long edges are picked zoomed in.** An edge running past the camera
   takes the click and Near snaps to it, and edges beside curved faces or
   from Rhino files move.
+- **BooleanUnionMerge no longer crashes on squashed round faces.** Flat
+  faces left over from a flattened rounding merge like any other.
 
 ## 0.21.1
 
