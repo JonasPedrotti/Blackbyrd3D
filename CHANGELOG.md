@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A maximised window works again after minimising.** With a second
+  monitor on the left it came back frozen and took no clicks.
 - **Double-click or Alt+click a curve to add a control point.** On a
   curve showing its points, a marker follows the cursor with the distance
   to the nearer neighbour and the snap it keeps to.
