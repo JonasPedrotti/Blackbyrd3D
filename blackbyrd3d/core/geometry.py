@@ -9184,8 +9184,8 @@ def _tps_kernel(r):
         return np.where(r > 0, r * r * np.log(r), 0.0)
 
 
-_BENT_GRID = 16
-_BENT_STEPS = 20
+_BENT_GRID = 32
+_BENT_STEPS = 40
 
 
 def _bent_plan(near, flat, edge_plans):
@@ -9428,6 +9428,12 @@ def _apply_freeform_plan(plan, kind, matrix):
         spread = [pnt_tuple(bs.Pole(i)) for i in range(1, bs.NbPoles() + 1)]
         if max(math.dist(spread[0], p) for p in spread) < tight():
             raise GeometryError("This would collapse an edge")
+        # imported edges stop a hair short of their corners, more than the
+        # kernel lets a new edge do
+        for key_, i in ((step["start"], 1), (step["end"], bs.NbPoles())):
+            at = BRep_Tool.Pnt_s(_corner(key_))
+            if tight() / 1000 < bs.Pole(i).Distance(at) <= tol():
+                bs.SetPole(i, at)
         mk = BRepBuilderAPI_MakeEdge(bs, _corner(step["start"]),
                                      _corner(step["end"]),
                                      step["first"], step["last"])

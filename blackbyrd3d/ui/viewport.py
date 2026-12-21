@@ -8548,14 +8548,15 @@ class Viewport(QOpenGLWidget):
             t[np.flatnonzero(hit)[~seen]] = np.inf
         return t
 
-    @staticmethod
-    def _cut_segments(pts, clip):
-        """World segment ends (2N, 3) cut back to what is in sight, and a
-        mask of the segments with anything left."""
-        if not clip:
-            return pts, np.ones(len(pts) // 2, bool)
-        from ..core.snaps import _clipped_segments
-        a, b, keep = _clipped_segments(pts[0::2], pts[1::2], clip)
+    def _cut_segments(self, pts, clip, eye):
+        """World segment ends (2N, 3) cut back to what is in sight, by the
+        clipping planes and before the eye, and a mask of the segments with
+        anything left."""
+        from ..core.snaps import _clipped_segments, ahead_of_eye
+        a, b, keep = pts[0::2], pts[1::2], np.ones(len(pts) // 2, bool)
+        if clip:
+            a, b, keep = _clipped_segments(a, b, clip)
+        a, b = ahead_of_eye(a, b, eye, self.width(), self.height())
         out = np.empty((2 * len(a), 3))
         out[0::2], out[1::2] = a, b
         return out, keep
@@ -8653,14 +8654,17 @@ class Viewport(QOpenGLWidget):
                 segs, _ = self._near_segments_local(mesh, px - r, py - r,
                                                     px + r, py + r, w, h)
                 pts, kept = self._cut_segments(
-                    mesh.to_world(segs.reshape(-1, 3)).astype(float), cut)
+                    mesh.to_world(segs.reshape(-1, 3)).astype(float), cut,
+                    eye)
                 scr = eye.project(pts, w, h)
                 a, b = scr[0::2], scr[1::2]
                 d2 = _point_segment_dist2(np.array([px, py]), a[:, :2],
                                           b[:, :2])
-                near = (d2 < PICK_RADIUS_PX ** 2) & kept
+                near = ((d2 < PICK_RADIUS_PX ** 2) & kept
+                        & (a[:, 2] > 0) & (b[:, 2] > 0))
                 if near.any():
-                    seg_depth = np.minimum(a[near, 2], b[near, 2]).min()
+                    seg_depth = _depth_under(eye, px, py, a[near],
+                                             b[near]).min()
                     if seg_depth > 0:
                         # small bias so curves on surfaces stay selectable
                         seg_depth *= 0.999
@@ -8712,16 +8716,11 @@ class Viewport(QOpenGLWidget):
         if not len(segs):
             return None
         pts, kept = self._cut_segments(
-            mesh.to_world(segs.reshape(-1, 3)).astype(float), cut)
+            mesh.to_world(segs.reshape(-1, 3)).astype(float), cut, eye)
         scr = eye.project(pts, w, h)
         a, b = scr[0::2], scr[1::2]
-        ab = b[:, :2] - a[:, :2]
-        span = (ab ** 2).sum(axis=1)
-        t = np.clip(((np.array([px, py]) - a[:, :2]) * ab).sum(axis=1)
-                    / np.where(span > 0, span, 1.0), 0.0, 1.0)
-        foot = a[:, :2] + ab * t[:, None]
-        d2 = ((foot - np.array([px, py])) ** 2).sum(axis=1)
-        z = a[:, 2] + (b[:, 2] - a[:, 2]) * t
+        d2 = _point_segment_dist2(np.array([px, py]), a[:, :2], b[:, :2])
+        z = _depth_under(eye, px, py, a, b)
         near = (d2 < r * r) & kept & (a[:, 2] > 0) & (b[:, 2] > 0)
         if not near.any():
             return None
@@ -8732,17 +8731,18 @@ class Viewport(QOpenGLWidget):
         """Depth of the isocurve nearest the cursor within the pick
         radius, or None when none is that close."""
         pts, kept = self._cut_segments(
-            mesh.to_world(mesh.local_isos.reshape(-1, 3)).astype(float), cut)
+            mesh.to_world(mesh.local_isos.reshape(-1, 3)).astype(float), cut,
+            eye)
         if not len(pts):
             return None
         scr = eye.project(pts, w, h)
         a, b = scr[0::2], scr[1::2]
         d2 = _point_segment_dist2(np.array([px, py]), a[:, :2], b[:, :2])
-        near = (d2 < PICK_RADIUS_PX ** 2) & kept
+        near = ((d2 < PICK_RADIUS_PX ** 2) & kept
+                & (a[:, 2] > 0) & (b[:, 2] > 0))
         if not near.any():
             return None
-        depth = float(np.minimum(a[near, 2], b[near, 2]).min())
-        return depth if depth > 0 else None
+        return float(_depth_under(eye, px, py, a[near], b[near]).min())
 
     # How many of a cloud's points a click or a band projects: enough that
     # a wall of points has one under the cursor, few enough to be instant.
@@ -8877,19 +8877,27 @@ class Viewport(QOpenGLWidget):
 
     def edge_point_at(self, obj_id: str, index: int, px: float, py: float):
         """The point of an edge nearest a pixel."""
+        from ..core.snaps import _world_param
         mesh = self.scene.get(obj_id).mesh
         segs = np.asarray(mesh.to_world(mesh.local_edges[
             np.asarray(mesh.edge_of_segment) == index]), float)
         if not len(segs):
             return None
-        scr = self._eye().project(segs.reshape(-1, 3), self.width(),
-                                  self.height())[:, :2]
+        eye = self._eye()
+        segs = self._cut_segments(segs.reshape(-1, 3), (), eye)[0]
+        scr = eye.project(segs, self.width(), self.height())
+        depth = scr[:, 2].reshape(-1, 2)
+        # one wholly behind the eye is nowhere near the pixel
+        scr = np.where(scr[:, 2:] > 0, scr[:, :2], 1e9)
+        segs = segs.reshape(-1, 2, 3)
         a, b = scr[0::2], scr[1::2]
         i = int(np.argmin(_point_segment_dist2(np.array([px, py]), a, b)))
         along = b[i] - a[i]
         size = float(along @ along)
         t = (0.0 if size < 1e-12 else float(np.clip(
             (np.array([px, py]) - a[i]) @ along / size, 0.0, 1.0)))
+        t = float(_world_param(t, *depth[i], getattr(
+            eye, "projection", "parallel") == "parallel"))
         return tuple(float(c) for c in segs[i, 0]
                      + t * (segs[i, 1] - segs[i, 0]))
 
@@ -8929,7 +8937,7 @@ class Viewport(QOpenGLWidget):
             if not len(segs):
                 continue
             pts, kept = self._cut_segments(segs.reshape(-1, 3).astype(float),
-                                           self._pick_clip(obj))
+                                           self._pick_clip(obj), eye)
             scr = eye.project(pts, w, h)
             a, b = scr[0::2], scr[1::2]
             d2 = _point_segment_dist2(np.array([px, py]), a[:, :2],
@@ -10017,7 +10025,8 @@ class Viewport(QOpenGLWidget):
                 continue
             if len(mesh.local_edges):
                 pts, kept = self._cut_segments(
-                    mesh.edge_segments.reshape(-1, 3).astype(float), cut)
+                    mesh.edge_segments.reshape(-1, 3).astype(float), cut,
+                    eye)
                 pts = pts.reshape(-1, 2, 3)[kept].reshape(-1, 3)
             elif len(mesh.points):
                 # A point has no edge to cross and no triangle to fall
@@ -10072,7 +10081,7 @@ class Viewport(QOpenGLWidget):
             segs, _ = self._near_segments(mesh, *rect, w, h)
             if len(segs):
                 pts, kept = self._cut_segments(
-                    segs.reshape(-1, 3).astype(float), clip)
+                    segs.reshape(-1, 3).astype(float), clip, eye)
                 scr = eye.project(pts, w, h).reshape(-1, 2, 3)
                 ok = (scr[:, :, 2] > 0).all(axis=1) & kept
                 if (ok & _segments_touch_rect(scr[:, 0, :2], scr[:, 1, :2],
@@ -10279,8 +10288,9 @@ class Viewport(QOpenGLWidget):
                 segs, sub = self._near_segments(mesh, *rect, w, h)
                 owner = (mesh.edge_of_segment if sub is None
                          else mesh.edge_of_segment[sub])
-                scr = eye.project(segs.reshape(-1, 3).astype(float),
-                                  w, h).reshape(-1, 2, 3)
+                pts, _kept = self._cut_segments(
+                    segs.reshape(-1, 3).astype(float), (), eye)
+                scr = eye.project(pts, w, h).reshape(-1, 2, 3)
                 ok = (scr[:, :, 2] > 0).all(axis=1)
                 ends_in = _inside_rect(scr[:, :, :2], rect)
                 if crossing:
