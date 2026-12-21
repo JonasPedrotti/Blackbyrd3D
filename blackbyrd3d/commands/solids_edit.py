@@ -704,8 +704,9 @@ def cmd_merge_all_coplanar_faces(ctx):
     """Fuse coplanar neighbouring faces of each selected polysurface.
 
     Rhino's MergeAllCoplanarFaces. A union that left a side split along a
-    seam reads back as one face. An object with nothing to merge is left
-    alone, so running this on a clean box does nothing and says so.
+    seam reads back as one face, and so does a flat cap over a notch in a
+    slightly twisted face. An object with nothing to merge is left alone,
+    so running this on a clean box does nothing and says so.
     """
     objs = yield SelectReq("Select solids or surfaces to merge coplanar faces",
                            kinds=("solid", "surface", "compound"))

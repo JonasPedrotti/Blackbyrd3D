@@ -616,9 +616,9 @@ def unify_same_domain(shape) -> TopoDS_Shape:
     """merge_coplanar_faces the slow way, for faces of any surface."""
     from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 
-    from .coplanar import on_common_planes
-    up = ShapeUpgrade_UnifySameDomain(on_common_planes(shape),
-                                      True, True, False)
+    from .coplanar import on_common_planes, on_neighbours_surface
+    laid = on_neighbours_surface(on_common_planes(shape))
+    up = ShapeUpgrade_UnifySameDomain(laid, True, True, False)
     up.Build()
     return up.Shape()
 
