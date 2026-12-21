@@ -503,7 +503,7 @@ def _cursor_segments(objects, camera, px, py, width, height, radius_px,
     """
     cursor = np.array([float(px), float(py)])
     r2 = float(radius_px) ** 2
-    starts, ends, owners, names = [], [], [], []
+    starts, ends, owners, names, places = [], [], [], [], []
     for obj in objects:
         mesh = getattr(obj, "mesh", None)
         edges = getattr(mesh, "edge_segments", None)
@@ -517,11 +517,13 @@ def _cursor_segments(objects, camera, px, py, width, height, radius_px,
             continue
         e = np.asarray(edges, float)
         a3, b3 = e[:, 0, :], e[:, 1, :]
+        place = np.arange(len(a3))
         if clip:
             a3, b3, cut = _clipped_segments(a3, b3, clip)
-            a3, b3 = a3[cut], b3[cut]
+            a3, b3, place = a3[cut], b3[cut], place[cut]
         if not len(a3):
             continue
+        places.append(place)
         starts.append(a3)
         ends.append(b3)
         owners.append(np.full(len(a3), len(names)))
@@ -530,6 +532,7 @@ def _cursor_segments(objects, camera, px, py, width, height, radius_px,
         return []
     a3, b3 = np.concatenate(starts), np.concatenate(ends)
     owner = np.concatenate(owners)
+    place = np.concatenate(places)
     both = camera.project(np.concatenate([a3, b3]), width, height)
     sa, sb = both[:len(a3)], both[len(a3):]
     ab = sb[:, :2] - sa[:, :2]
@@ -541,7 +544,8 @@ def _cursor_segments(objects, camera, px, py, width, height, radius_px,
     keep = ((sa[:, 2] > 0) & (sb[:, 2] > 0)
             & (np.einsum("ij,ij->i", d, d) <= r2))
     chosen = np.nonzero(keep)[0][:_APPARENT_LIMIT]
-    return [(a3[i], b3[i], sa[i], sb[i], names[owner[i]]) for i in chosen]
+    return [(a3[i], b3[i], sa[i], sb[i], names[owner[i]], int(place[i]))
+            for i in chosen]
 
 
 def _apparent_crossings(objects, camera, px, py, width, height,
@@ -596,7 +600,7 @@ def _crossings_along(along, objects, camera, px, py, width, height,
     flat = getattr(camera, "projection", "") == "parallel"
     d = sq[:2] - sp[:2]
     out = []
-    for _a3, _b3, sa, sb, _owner in segs:
+    for _a3, _b3, sa, sb, *_ in segs:
         e = sb[:2] - sa[:2]
         den = d[0] * e[1] - d[1] * e[0]
         if abs(den) < 1e-9 * (np.hypot(*d) * np.hypot(*e) + 1.0):
@@ -684,6 +688,84 @@ def _line_pierces(obj, base, unit) -> list[tuple]:
     return out
 
 
+# How many segment and triangle pairs one mouse move tests for edges going
+# through faces, and how many of those it asks the kernel about. Zoomed out
+# over a dense model there are more, and no telling which one is meant.
+_PIERCE_PAIRS = 100_000
+_PIERCE_SOLVES = 48
+
+
+def _triangles_near(mesh, camera, px, py, width, height,
+                    radius_px) -> np.ndarray:
+    """Which of a mesh's triangles come within `radius_px` of the cursor
+    on screen, going by their boxes."""
+    index = mesh.triangle_index()
+    if index is None:
+        sub = np.arange(len(mesh.triangles))
+    else:
+        boxes = np.stack([index.mins, index.maxs], axis=1) + mesh.origin
+        sub = np.asarray(index.gather(_boxes_reaching(
+            boxes, camera, px, py, width, height, radius_px)))
+    if not len(sub):
+        return sub
+    corners, back = np.unique(mesh.triangles[sub], return_inverse=True)
+    scr = camera.project(mesh.to_world(mesh.local[corners]), width, height)
+    scr = np.asarray(scr, float)[back.reshape(-1)].reshape(-1, 3, 3)
+    behind = ((scr[:, :, 2] <= 0).any(axis=1)
+              & (getattr(camera, "projection", None) != "parallel"))
+    lo, hi = scr[:, :, :2].min(axis=1), scr[:, :, :2].max(axis=1)
+    cursor = np.array([px, py], float)
+    over = ((lo <= cursor + radius_px) & (hi >= cursor - radius_px)).all(axis=1)
+    return sub[behind | over]
+
+
+def _segments_through(a, b, v0, v1, v2, slack) -> tuple:
+    """Every segment against every triangle: which pairs meet, as segment
+    and triangle indices, and where. `slack` widens both, as a fraction."""
+    e1, e2 = v1 - v0, v2 - v0
+    n = np.cross(e1, e2)
+    d = (b - a)[:, None, :]
+    w = a[:, None, :] - v0[None, :, :]
+    den = -np.einsum("skj,kj->sk", np.broadcast_to(d, w.shape), n)
+    size = np.linalg.norm(b - a, axis=1)[:, None] * np.linalg.norm(n, axis=1)
+    live = np.abs(den) > 1e-9 * size
+    safe = np.where(live, den, 1.0)
+    t = np.einsum("skj,kj->sk", w, n) / safe
+    q = np.cross(w, d)
+    u = np.einsum("skj,kj->sk", q, e2) / safe
+    v = -np.einsum("skj,kj->sk", q, e1) / safe
+    live &= ((t >= -slack) & (t <= 1 + slack) & (u >= -slack)
+             & (v >= -slack) & (u + v <= 1 + slack))
+    si, ti = np.nonzero(live)
+    return si, ti, a[si] + (b[si] - a[si]) * t[si, ti][:, None]
+
+
+def _edge_through_face(edge, face) -> list[tuple]:
+    """Where an edge passes through or ends on a face, off the kernel."""
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepIntCurveSurface import BRepIntCurveSurface_Inter
+    from OCP.GeomAdaptor import GeomAdaptor_Curve
+    tol = 1e-6
+    out = []
+    try:
+        ad = occ.edge_adaptor(edge)
+        t0, t1 = ad.FirstParameter(), ad.LastParameter()
+        inter = BRepIntCurveSurface_Inter()
+        if ad.GetType() == occ.GeomAbs_CurveType.GeomAbs_Line:
+            inter.Init(face, ad.Line(), tol)
+        else:
+            curve = BRep_Tool.Curve_s(edge, 0.0, 1.0)
+            inter.Init(face, GeomAdaptor_Curve(curve, t0, t1), tol)
+        while inter.More():
+            if t0 - tol <= inter.W() <= t1 + tol:
+                p = inter.Pnt()
+                out.append((p.X(), p.Y(), p.Z()))
+            inter.Next()
+    except Exception:                                      # noqa: BLE001
+        return []
+    return out
+
+
 def _crossings_on_screen(segs, camera, touching: bool) -> list[tuple]:
     """Where segments of different objects cross on screen: those that
     meet in depth as well when `touching`, those that pass apart if not."""
@@ -763,6 +845,8 @@ class SnapIndex:
         self._cloud_cache = {}
         self._cut_cache = {}
         self._pierce_cache: dict = {}
+        self._through_cache: dict = {}
+        self._topology_cache: dict = {}
         self._edge_parts: dict[str, tuple] = {}
         self._warm_queue = None
         self.enabled = True
@@ -1012,6 +1096,100 @@ class SnapIndex:
             pts.extend(entry[1])
         return pts
 
+    def _edges_through_faces(self, objects, camera, px, py, width, height,
+                             radius_px, clip=()) -> list:
+        """Where the edges under the cursor pass through the faces of
+        another object: the corners of where two solids run into each
+        other, the point a curve goes through a surface.
+
+        The display meshes say which edge and which face, the kernel says
+        where, and its answer is kept while both objects stay as they are."""
+        from OCP.TopoDS import TopoDS_Shape
+        objects = [obj for obj in objects if not obj.clip_plane]
+        targets = [obj for obj in objects
+                   if obj.kind in ("solid", "surface", "compound", "mesh")
+                   and obj.mesh.has_faces]
+        if not targets or len(objects) < 2:
+            return []
+        edged = {obj.id: obj for obj in objects
+                 if obj.kind in ("curve", "solid", "surface", "compound")
+                 and isinstance(obj.shape, TopoDS_Shape)}
+        segs = _cursor_segments(edged.values(), camera, px, py, width,
+                                height, radius_px, clip)
+        # with this many under the cursor there is no telling which is meant
+        if not segs or len(segs) >= _APPARENT_LIMIT:
+            return []
+        a = np.array([s[0] for s in segs], float)
+        b = np.array([s[1] for s in segs], float)
+        owner = np.array([s[4] for s in segs], object)
+        out, solves, pairs = [], 0, 0
+        for obj in targets:
+            mesh = obj.mesh
+            mine = np.flatnonzero(owner != obj.id)
+            low_high = _box(obj)
+            if len(mine) and low_high is not None:
+                lo, hi = (np.asarray(c, float) for c in low_high)
+                pad = 1e-3 * float(np.linalg.norm(hi - lo)) + 1e-6
+                mine = mine[((np.minimum(a[mine], b[mine]) <= hi + pad)
+                             & (np.maximum(a[mine], b[mine]) >= lo - pad)
+                             ).all(axis=1)]
+            if not len(mine):
+                continue
+            tris = _triangles_near(mesh, camera, px, py, width, height,
+                                   radius_px)
+            pairs += len(mine) * len(tris)
+            if pairs > _PIERCE_PAIRS:
+                break
+            if not len(tris):
+                continue
+            corners = mesh.local[mesh.triangles[tris]].astype(float)
+            exact = isinstance(obj.shape, TopoDS_Shape)
+            si, ti, at = _segments_through(
+                a[mine] - mesh.origin, b[mine] - mesh.origin,
+                corners[:, 0], corners[:, 1], corners[:, 2],
+                0.02 if exact else 1e-6)
+            if not exact:
+                out.extend(map(tuple, at + mesh.origin))
+                continue
+            if not len(mesh.face_of_triangle):
+                continue
+            met = {(segs[mine[s]][4], segs[mine[s]][5],
+                    int(mesh.face_of_triangle[tris[t]]))
+                   for s, t in zip(si, ti)}
+            for name, seg, face in met:
+                other = edged[name]
+                lines = other.mesh.edge_of_segment
+                if seg >= len(lines):
+                    continue
+                edge = int(lines[seg])
+                key = (name, other.mesh.uid, edge, obj.id, mesh.uid, face)
+                found = self._through_cache.get(key)
+                if found is None:
+                    if solves >= _PIERCE_SOLVES:
+                        continue
+                    solves += 1
+                    edges, faces = self._topology(other)[0], \
+                        self._topology(obj)[1]
+                    found = (_edge_through_face(edges[edge], faces[face])
+                             if edge < len(edges) and face < len(faces)
+                             else [])
+                    if len(self._through_cache) > 4096:
+                        self._through_cache.clear()
+                    self._through_cache[key] = found
+                out.extend(found)
+        return out
+
+    def _topology(self, obj) -> tuple:
+        """The object's edges and faces, kept while its shape stays."""
+        held = self._topology_cache.get(obj.id)
+        if held is None or held[0] != obj.mesh.uid:
+            if len(self._topology_cache) > 64:
+                self._topology_cache.clear()
+            held = (obj.mesh.uid, geometry.edges_of(obj.shape),
+                    geometry.faces_of(obj.shape))
+            self._topology_cache[obj.id] = held
+        return held[1], held[2]
+
     def _sections(self, objects, clip) -> tuple:
         """The outlines the clipping planes cut out of the solids and
         surfaces near the cursor: their snap points and their segments,
@@ -1208,6 +1386,12 @@ class SnapIndex:
                       else self._crossings_of(on_curve, close)):
                 pts.append(p)
                 kinds.append("int")
+            if on_curve is None:
+                for p in self._edges_through_faces(close, camera, px, py,
+                                                   width, height, radius_px,
+                                                   clip):
+                    pts.append(p)
+                    kinds.append("int")
             if along is not None:
                 for p in _crossings_along(along, close, camera, px, py, width,
                                           height, radius_px, clip):
