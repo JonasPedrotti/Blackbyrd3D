@@ -17,6 +17,8 @@
   from Rhino files move.
 - **BooleanUnionMerge no longer crashes on squashed round faces.** Flat
   faces left over from a flattened rounding merge like any other.
+- **Edges ending partway along a side move further.** The face below folds
+  at that corner instead of refusing the move.
 
 ## 0.21.1
 
