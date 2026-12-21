@@ -21,6 +21,8 @@
   at that corner instead of refusing the move.
 - **Corners of some extruded and imported solids move again.** Polylines
   with arcs take fillets after a move as well.
+- **BooleanUnion closes gaps and steps within the tolerance.**
+  BooleanUnionMerge no longer leaves a bad surface across them.
 
 ## 0.21.1
 

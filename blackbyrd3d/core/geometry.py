@@ -613,14 +613,30 @@ def merge_coplanar_faces(shape) -> TopoDS_Shape:
 
 
 def unify_same_domain(shape) -> TopoDS_Shape:
-    """merge_coplanar_faces the slow way, for faces of any surface."""
+    """merge_coplanar_faces the slow way, for faces of any surface. Faces
+    that would only make a broken one together stay apart."""
     from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 
     from .coplanar import on_common_planes, on_neighbours_surface
     laid = on_neighbours_surface(on_common_planes(shape))
     up = ShapeUpgrade_UnifySameDomain(laid, True, True, False)
     up.Build()
-    return up.Shape()
+    out = up.Shape()
+    if is_valid(out) or not is_valid(shape):
+        return out
+    check = BRepCheck_Analyzer(out)
+    broken = occ.TopTools_IndexedMapOfShape()
+    for face in faces_of(out):
+        if not check.IsValid(face):
+            broken.Add(face)
+    apart = ShapeUpgrade_UnifySameDomain(laid, True, True, False)
+    for face in faces_of(laid):
+        if any(broken.Contains(f) for f in up.History().Modified(face)):
+            for edge in edges_of(face):
+                apart.KeepShape(edge)
+    apart.Build()
+    out = apart.Shape()
+    return out if is_valid(out) else shape
 
 
 def apply_matrix(shape, matrix):
@@ -7058,7 +7074,7 @@ def make_torus(center: Point, major_radius: float, minor_radius: float,
 
 # --- booleans ---------------------------------------------------------------
 
-def _boolean(op_cls, a, b, name: str) -> TopoDS_Shape:
+def _boolean(op_cls, a, b, name: str, reach: float = 0.0) -> TopoDS_Shape:
     from OCP.TopTools import TopTools_ListOfShape
     op = op_cls()
     for shape, hand in ((a, op.SetArguments), (b, op.SetTools)):
@@ -7067,6 +7083,8 @@ def _boolean(op_cls, a, b, name: str) -> TopoDS_Shape:
         hand(one)
     # or the kernel widens the tolerances of the shapes in the drawing
     op.SetNonDestructive(True)
+    if reach:
+        op.SetFuzzyValue(reach)
     op.Build()
     if not op.IsDone():
         raise GeometryError(f"Boolean {name} failed")
@@ -7076,8 +7094,9 @@ def _boolean(op_cls, a, b, name: str) -> TopoDS_Shape:
     return result
 
 
-def boolean_union(a, b) -> TopoDS_Shape:
-    return _boolean(BRepAlgoAPI_Fuse, a, b, "union")
+def boolean_union(a, b, reach: float = 0.0) -> TopoDS_Shape:
+    """`a` and `b` as one, sides no further than `reach` apart as touching."""
+    return _boolean(BRepAlgoAPI_Fuse, a, b, "union", reach)
 
 
 def union_all(shapes: list) -> TopoDS_Shape:
@@ -7087,14 +7106,8 @@ def union_all(shapes: list) -> TopoDS_Shape:
     shapes = list(shapes)
     if len(shapes) < 2:
         return shapes[0]
-    try:
-        out, why = reduce(boolean_union, shapes), None
-    except GeometryError as exc:
-        out, why = None, exc
     if any(shape_kind(s) != "solid" for s in shapes):
-        if why is not None:
-            raise why
-        return out
+        return reduce(boolean_union, shapes)
     sizes = [abs(volume(s)) for s in shapes]
     sound = all(is_valid(s) for s in shapes)
     # an edge may be called met by a tolerance half a metre wide, and the
@@ -7107,8 +7120,15 @@ def union_all(shapes: list) -> TopoDS_Shape:
                 and _widest_tolerance(shape) <= loose
                 and (is_valid(shape) or not sound))
 
-    if out is not None and _whole(out):
-        return unwrap_compound(out)
+    # sides within the tolerance of each other count as touching, or a
+    # step or crack of that hair stays in the solid
+    for reach in (tol(), 0.0):
+        try:
+            out = reduce(lambda a, b: boolean_union(a, b, reach), shapes)
+        except GeometryError:
+            out = None
+        if out is not None and _whole(out):
+            return unwrap_compound(out)
     try:
         sewn = _touching_union(shapes, sum(sizes))
     except Exception:                                      # noqa: BLE001
