@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.1
 
 - **Meshes show in Technical details.** Their edges and outlines are drawn
   on the sheet, in PDF and in DXF, hide what stands behind them, are cut
