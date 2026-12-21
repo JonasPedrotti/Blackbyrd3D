@@ -8876,10 +8876,24 @@ def _corners_of(sub) -> list:
     return out
 
 
+def _pointlike(edge) -> bool:
+    """Whether an edge is only a surface's side shrunk to a point: it has
+    no curve in space, just its one corner."""
+    from OCP.BRep import BRep_Tool
+    return BRep_Tool.Degenerated_s(occ.to_edge(edge))
+
+
 def _setpt_reach(shape, faces, edges, vertices=()):
-    """Which corners a held-parts transform moves, and how far a point
-    between moving and fixed boundaries follows them: the share it lies
-    nearer the moving boundary than the fixed one, for (N, 3) points."""
+    """Which corners a held-parts transform moves, how a point between
+    moving and fixed boundaries follows them, and whether evenly.
+
+    How is a function giving, for (N, 3) points, the share of the move each
+    takes and the place whose move that is. Where one even slope runs from
+    the fixed boundaries to the moving ones, as from one end of a beam or
+    an arch to the other, the share is that slope and the place is across
+    on the moving end, so what lies between is truly stretched. Elsewhere
+    it is the share a point lies nearer the moving boundary than the fixed
+    one, of its own move."""
     import numpy as np
     from OCP.BRep import BRep_Tool
     flist, elist = faces_of(shape), edges_of(shape)
@@ -8898,7 +8912,7 @@ def _setpt_reach(shape, faces, edges, vertices=()):
     for edge in elist:
         corners = _corners_of(edge)
         ends = {hash(v) for v in corners}
-        if ends <= moving or not ends & moving:
+        if not _pointlike(edge) and (ends <= moving or not ends & moving):
             curve = occ.edge_adaptor(edge)
             t0, t1 = curve.FirstParameter(), curve.LastParameter()
             (moving_pts if ends <= moving else fixed_pts).extend(
@@ -8918,25 +8932,43 @@ def _setpt_reach(shape, faces, edges, vertices=()):
             best = np.minimum(best, d.min(axis=1))
         return best
 
+    slope = None
+    if fix is not None and len(mov):
+        ends = np.vstack([mov, fix])
+        middle = ends.mean(axis=0)
+        wanted = np.concatenate([np.ones(len(mov)), np.zeros(len(fix))])
+        system = np.column_stack([ends - middle, np.ones(len(ends))])
+        found = np.linalg.lstsq(system, wanted, rcond=1e-9)[0]
+        rise = float(np.linalg.norm(found[:3]))
+        if rise > 0 and (np.abs(system @ found - wanted).max()
+                         <= tol() / 10 * rise):
+            slope = found
+
     def shares_at(points):
         points = np.asarray(points, float).reshape(-1, 3)
         if fix is None or not len(points):
-            return np.ones(len(points))
+            return np.ones(len(points)), points
         dm, df = _nearest(points, mov), _nearest(points, fix)
+        if slope is not None:
+            out = (points - middle) @ slope[:3] + slope[3]
+            out[df < tight()] = 0.0
+            out[dm < tight()] = 1.0
+            across = slope[:3] / float(slope[:3] @ slope[:3])
+            return out, points + (1.0 - out)[:, None] * across
         total = dm + df
         out = np.ones(len(points))
         apart = total >= tight()
         out[apart] = df[apart] / total[apart]
-        return out
+        return out, points
 
-    return moving, shares_at
+    return moving, shares_at, slope is not None
 
 
 def setpt_moving_corners(shape, faces, edges, vertices=()):
     """The corners a held-parts transform moves, as an (N, 3) array."""
     import numpy as np
     from OCP.BRep import BRep_Tool
-    moving, _shares = _setpt_reach(shape, faces, edges, vertices)
+    moving, _shares, _even = _setpt_reach(shape, faces, edges, vertices)
     seen, out = set(), []
     for edge in edges_of(shape):
         for v in _corners_of(edge):
@@ -8951,14 +8983,15 @@ def setpt_edge_shares(shape, faces, edges, points, point_edges,
     """For a SetPt draft drawn as edges alone: how far each point of the
     edge polylines follows the target, 1 on edges whose corners all move,
     0 on edges none of whose corners do, and in between where a moving
-    corner pulls an edge from a fixed one. `points` is (..., 3) and
-    `point_edges` gives each point's edge index."""
+    corner pulls an edge from a fixed one; and the place whose move each
+    takes that share of. `points` is (..., 3) and `point_edges` gives each
+    point's edge index."""
     import numpy as np
-    moving, shares_at = _setpt_reach(shape, faces, edges, vertices)
+    moving, shares_at, _even = _setpt_reach(shape, faces, edges, vertices)
     points = np.asarray(points, float)
     flat = points.reshape(-1, 3)
     owner = np.asarray(point_edges).reshape(-1)
-    out = np.zeros(len(flat))
+    out, places = np.zeros(len(flat)), flat.copy()
     for index, edge in enumerate(edges_of(shape)):
         ends = {hash(v) for v in _corners_of(edge)}
         if not ends & moving:
@@ -8967,8 +9000,8 @@ def setpt_edge_shares(shape, faces, edges, points, point_edges,
         if ends <= moving:
             out[mask] = 1.0
         elif mask.any():
-            out[mask] = shares_at(flat[mask])
-    return out.reshape(points.shape[:-1])
+            out[mask], places[mask] = shares_at(flat[mask])
+    return out.reshape(points.shape[:-1]), places.reshape(points.shape)
 
 
 def _make_freeform_plan(shape, faces, edges, vertices=()):
@@ -8994,10 +9027,17 @@ def _make_freeform_plan(shape, faces, edges, vertices=()):
             exp.Next()
         return out
 
-    moving, shares_at = _setpt_reach(shape, faces, edges, vertices)
+    moving, shares_at, even = _setpt_reach(shape, faces, edges, vertices)
 
-    def _share(p):
-        return float(shares_at(np.asarray([p], float))[0])
+    def _follows(pole, on, full):
+        """The share a control point takes of a move, and of which place's;
+        `on` is where on its curve or surface it has most say."""
+        if full:
+            return 1.0, pnt_tuple(pole)
+        if even:
+            share, place = shares_at([pnt_tuple(pole)])
+            return float(share[0]), tuple(place[0].tolist())
+        return float(shares_at([pnt_tuple(on)])[0][0]), pnt_tuple(pole)
 
     def _greville(seq, degree, count):
         knots = [seq.Value(i) for i in range(seq.Lower(), seq.Upper() + 1)]
@@ -9013,8 +9053,12 @@ def _make_freeform_plan(shape, faces, edges, vertices=()):
                     pnt_tuple(BRep_Tool.Pnt_s(occ.to_vertex(v))),
                     occ.to_vertex(v.Oriented(forward_of)))
 
+    # A side shrunk to a point stays out of the rebuild: a plane has no use
+    # for it, and ShapeFix puts it back on a surface that does.
     edge_plans = {}
     for edge in nedges:
+        if _pointlike(edge):
+            continue
         ends = {hash(v) for v in _vertices(edge)}
         if not ends & moving:
             edge_plans[hash(edge)] = {"keep": edge}
@@ -9035,8 +9079,8 @@ def _make_freeform_plan(shape, faces, edges, vertices=()):
         edge_plans[hash(edge)] = {
             "curve": bs,
             "first": bs.FirstParameter(), "last": bs.LastParameter(),
-            "shares": [1.0 if full else _share(pnt_tuple(bs.Value(t)))
-                       for t in at],
+            "shares": [_follows(bs.Pole(i), bs.Value(t), full)
+                       for i, t in enumerate(at, start=1)],
             "start": hash(start), "end": hash(end),
             "old": edge,
         }
@@ -9053,8 +9097,8 @@ def _make_freeform_plan(shape, faces, edges, vertices=()):
         full = index in held_f
         us = _greville(bs.UKnotSequence(), bs.UDegree(), bs.NbUPoles())
         vs = _greville(bs.VKnotSequence(), bs.VDegree(), bs.NbVPoles())
-        shares = {(i, j): 1.0 if full else _share(
-                      pnt_tuple(bs.Value(us[i - 1], vs[j - 1])))
+        shares = {(i, j): _follows(bs.Pole(i, j),
+                                   bs.Value(us[i - 1], vs[j - 1]), full)
                   for i in range(1, bs.NbUPoles() + 1)
                   for j in range(1, bs.NbVPoles() + 1)}
         outer = BRepTools.OuterWire_s(forward)
@@ -9071,9 +9115,10 @@ def _make_freeform_plan(shape, faces, edges, vertices=()):
             walk = BRepTools_WireExplorer(wire, forward)
             while walk.More():
                 current = walk.Current()
-                loop.append((hash(current.Oriented(forward_of)),
-                             current.Orientation(),
-                             hash(walk.CurrentVertex())))
+                if not _pointlike(current):
+                    loop.append((hash(current.Oriented(forward_of)),
+                                 current.Orientation(),
+                                 hash(walk.CurrentVertex())))
                 walk.Next()
             loops.append(loop)
         own = ShapeAnalysis_ShapeTolerance().Tolerance(face, 1)
@@ -9131,6 +9176,9 @@ def _bent_plan(near, flat, edge_plans):
     walk = TopExp_Explorer(near, occ.EDGE)
     while walk.More():
         edge = occ.to_edge(walk.Current())
+        if _pointlike(edge):
+            walk.Next()
+            continue
         keys.append(hash(edge.Oriented(forward_of)))
         curve = occ.edge_adaptor(edge)
         t0, t1 = curve.FirstParameter(), curve.LastParameter()
@@ -9271,11 +9319,10 @@ def deform_parts(shape, faces, edges, vertices, matrix):
     A held face has every control point mapped, which is exact since the
     map is affine, so a curved face is carried as well as a flat one. A
     neighbour meeting both moving and fixed boundaries is stretched between
-    them: each control point moves by the share its Greville point lies
-    nearer the moving boundary than the fixed one. Where that cannot meet
-    the new boundary, the boundary's displacement is spread smoothly
-    across the face, and a flat straight-edged face can fall back to planar
-    triangles. Works the same however far from the origin.
+    them, each control point following as _setpt_reach says. Where that
+    cannot meet the new boundary, the boundary's displacement is spread
+    smoothly across the face, and a flat straight-edged face can fall back
+    to planar triangles. Works the same however far from the origin.
     """
     split = _each_body(shape, faces, edges, vertices,
                        lambda c, f, e, v: deform_parts(c, f, e, v, matrix))
@@ -9327,10 +9374,10 @@ def _apply_freeform_plan(plan, kind, matrix):
     def _set(p):
         return tuple(float(c) for c in linear @ np.asarray(p, float) + shift)
 
-    def _moved(pole, share):
-        p = pnt_tuple(pole)
-        q = _set(p)
-        return _pnt(tuple(a + share * (b - a) for a, b in zip(p, q)))
+    def _moved(pole, follows):
+        share, place = follows
+        return _pnt(tuple(a + share * (c - b) for a, b, c in zip(
+            pnt_tuple(pole), place, _set(place))))
 
     # Edges meet at shared corners, as in the original, so every wire stays
     # closed in either orientation of its face.
@@ -9449,26 +9496,30 @@ def _apply_freeform_plan(plan, kind, matrix):
             return _made(BRepBuilderAPI_MakeFace(bs, wires[0], True),
                          wires[1:])
 
+        # a rebuild that had to loosen the tolerance to close the face has
+        # bent it out of shape; a twisting neighbour gets a little leeway
+        exact = 1.001 * max(tol(), step["own"])
+        loose = 1.001 * max(tol() if full else tol() * 10, step["own"])
         builds = []
         if not full and step["flat"]:
             # a flat neighbour stays flat when its new boundary allows it,
             # and a plane always reaches the whole of that boundary
-            builds.append(_on_plane)
+            builds.append((_on_plane, loose))
         if not full:
-            builds.append(lambda: _bent(step, _copies()))
-        builds.append(_on_surface)
-        # a rebuild that had to loosen the tolerance to close the face has
-        # bent it out of shape; a twisting neighbour gets a little leeway
-        loose = 1.001 * max(tol() if full else tol() * 10, step["own"])
+            # its own surface, stretched, where that meets the boundary: a
+            # vault stays the vault it was, which the fitted one only nears
+            builds.append((_on_surface, exact))
+            builds.append((lambda: _bent(step, _copies()), loose))
+        builds.append((_on_surface, loose))
         new_face = None
-        for build in builds:
+        for build, within in builds:
             try:
                 made = build()
             except Exception:                      # noqa: BLE001
                 continue
             if (made is not None and is_valid(made)
                     and ShapeAnalysis_ShapeTolerance().Tolerance(made, 1)
-                    <= loose):
+                    <= within):
                 new_face = made
                 break
         if new_face is None:
