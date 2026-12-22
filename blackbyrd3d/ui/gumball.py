@@ -488,6 +488,23 @@ class Gumball:
             return None
         return self._remembered(("tf", tuple(subs)), self._tf_target_of)
 
+    def _one_flat_face(self) -> bool:
+        """Whether one flat face of a solid or surface is all that is held:
+        then the transform gumball carries the box that extrudes it too,
+        on the axis straight out of the face."""
+        subs = list(getattr(self.vp.selection, "subobjects", ()))
+        if len(subs) != 1 or subs[0][1] != "face" or self.vp.selection.ids:
+            return False
+        oid, _kind, idx = subs[0]
+        obj = self.vp.scene.get(oid)
+        if obj is None or obj.kind not in ("surface", "solid"):
+            return False
+        try:
+            face = g.faces_of(obj.shape)[int(idx)]
+            return g.flat_normal(face) is not None or g._trimmed_flat(face)
+        except (g.GeometryError, IndexError, AttributeError):
+            return False
+
     def _tf_target_of(self):
         subs = list(getattr(self.vp.selection, "subobjects", ()))
         names = {"face": 0, "edge": 1, "vertex": 2}
@@ -939,8 +956,15 @@ class Gumball:
         d = self.drag
         if (d is not None and d.get("tf") is not None) or (
                 d is None and self._tf_target() is not None):
-            return ({(kind, i) for kind in ("move", "pad", "rot", "scale")
-                     for i in range(3)} | {("center", 0)})
+            out = ({(kind, i) for kind in ("move", "pad", "rot", "scale")
+                    for i in range(3)} | {("center", 0)})
+            state = self.anchor_and_axes()
+            if (d is None and state is not None
+                    and self._remembered(("one flat face",),
+                                         self._one_flat_face)):
+                # the arrow moves the face, the box extrudes it
+                out |= {("ext", i) for i in self._along_normal(state[1])}
+            return out
         if d is not None and d.get("pp"):
             return self._face_handles(bool(d.get("pp_planar", True)),
                                       d["axes"])
@@ -1170,7 +1194,16 @@ class Gumball:
                 d["axes"]
         tf = self._tf_target() if d is None else None
         if tf is not None:                   # held parts: a whole gumball
-            return self._aligned(self._with_riders(tf[1], tf[0]))
+            anchor, axes = self._aligned(self._with_riders(tf[1], tf[0]))
+            if (not self._along_normal(axes)
+                    and self._remembered(("one flat face",),
+                                         self._one_flat_face)):
+                # a face lying askew: one arrow straight out of it, so
+                # its box can extrude it
+                pp = self._pushpull_target()
+                if pp is not None:
+                    axes = tuple(np.asarray(a, float) for a in pp[3])
+            return anchor, axes
         if self.drag is None:
             cv = self._cv_target()
             if cv is not None:               # a held control point comes first
@@ -1938,7 +1971,10 @@ class Gumball:
             if np.linalg.norm(vec) < 1e-9:
                 return False
             ref = vec / np.linalg.norm(vec)
-        tf = None if _ctrl_held(modifiers) else self._tf_target()
+        # the box on a held face extrudes it, whichever gumball shows it
+        tf = (None if _ctrl_held(modifiers)
+              or (kind == "ext" and self._one_flat_face())
+              else self._tf_target())
         if _ctrl_held(modifiers) and self._tf_target_of() is not None:
             # On held parts Ctrl is what brought up this gumball, so it is
             # not also asking to grow: the filled box extrudes, the arrow
@@ -2922,8 +2958,8 @@ class Gumball:
         stays a chamfer and a leaning wall keeps leaning; when the kernel
         cannot manage that for a flat face, as on a surface or beside a
         face lying flat next to it, the faces beside it follow its corners
-        the way a mesh modeller's would. Only a solid falls back to new
-        walls after that. A curved face only knows how to offset.
+        the way a mesh modeller's would. Where nothing can follow it, it
+        stays. A curved face only knows how to offset.
         """
         if not planar:
             return g.offset_face(orig, fidx, value)
@@ -2942,10 +2978,8 @@ class Gumball:
             # square's job; a solid keeps its old way out
             if g.shape_kind(orig) != "solid":
                 raise
-        try:
-            return Gumball._parts_moved(orig, [fidx], [], [], delta)
-        except g.GeometryError:
-            return g.push_pull(orig, fidx, value)
+        # The arrow moves and never extrudes: that is the square's job.
+        return Gumball._parts_moved(orig, [fidx], [], [], delta)
 
     def _face_slid(self, orig, fidx, delta):
         """A held face carried by a pad's vector: out along its normal

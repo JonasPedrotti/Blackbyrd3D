@@ -72,7 +72,9 @@ def test_a_held_face_gets_every_handle_and_a_hint(pane):
     gb = pane.gumball
     assert gb.active()
     kinds = {kind for kind, _i in gb.handles()}
-    assert kinds == {"move", "pad", "rot", "scale", "center"}
+    # the box straight out of the face extrudes it; the arrow only moves it
+    assert kinds == {"move", "pad", "rot", "scale", "center", "ext"}
+    assert {h for h in gb.handles() if h[0] == "ext"} == {("ext", 2)}
     anchor, _axes = gb.anchor_and_axes()
     assert np.allclose(anchor, (pane.offset + 5, pane.offset + 3, 10))
     assert gb.alternative_hint() == "Hold Ctrl for the push/pull gumball"

@@ -1,5 +1,6 @@
 """Solid editing: edge fillets/chamfers, capping, intersection, contours."""
 
+import math
 from functools import reduce
 
 from ..core import geometry as g
@@ -812,6 +813,139 @@ def cmd_pushpull(ctx):
     if done:
         ctx.echo(f"Push/pulled {done} face(s) by "
                  f"{ctx.scene.format_length(dist)}.")
+
+
+def _pick_face(ctx, prompt):
+    """(object, face index) of the face clicked, or None."""
+    picked = yield SelectReq(prompt, kinds=("solid", "surface"), max_count=1,
+                             allow_preselected=False, want_face=True)
+    obj = picked[0]
+    idx = ctx.pick_faces.get(obj.id)
+    if idx is None:
+        ctx.echo("Click on the face itself.")
+        return None
+    return obj, idx
+
+
+@command("splitface", aliases=("sf",))
+def cmd_splitface(ctx):
+    """Split one face of a solid or polysurface into several, the object
+    staying whole: click the face, then pick cutting curves, or press
+    Enter and draw a line across it. When one line does not part the
+    face yet, a ring say, draw the next until it does. Curves off the face are projected
+    onto it. A cut must cross the face from edge to edge or close on it.
+    Curves selected beforehand are the cutting curves, so only the face is
+    asked for."""
+    from .base import PointReq
+    held = [o for o in ctx.selection.objects() if o.kind == "curve"]
+    picked = yield from _pick_face(ctx, "Select the face to split")
+    if picked is None:
+        return
+    obj, idx = picked
+    face = g.faces_of(obj.shape)[idx]
+    cutters = held or (yield SelectReq(
+        "Select cutting curves (Enter to draw a line)", kinds=("curve",),
+        allow_preselected=False, min_count=0, gumball=False))
+    if cutters:
+        try:
+            out = g.split_face(obj.shape, idx, [c.shape for c in cutters])
+        except g.GeometryError as exc:
+            ctx.echo(f"{obj.name}: {exc}.")
+            return
+    else:
+        out = yield from _split_by_lines(ctx, obj, idx, face)
+        if out is None:
+            return
+    made = len(g.faces_of(out)) - len(g.faces_of(obj.shape)) + 1
+    ctx.scene.replace_shape(obj.id, out)
+    ctx.selection.clear()
+    ctx.echo(f"Split the face into {made} faces.")
+
+
+def _split_by_lines(ctx, obj, idx, face):
+    """The object with the face split by lines drawn across it, or None.
+    A ring needs a cut on each side before it comes apart, so lines are
+    asked for until the ones drawn so far part the face."""
+    from ..core.tessellate import tessellate
+    from .base import PointReq
+    normal = g.flat_normal(face)
+    plane = (g.face_point_normal(face)[0], normal) if normal else None
+    lines = []
+    while True:
+        drawn = tessellate(g.make_compound(lines)) if lines else None
+        p1 = yield PointReq(
+            "Start of the cutting line" if not lines else
+            "Start of the next cutting line, the face is not apart yet "
+            "(Enter to stop)",
+            pick_plane=plane, allow_empty=bool(lines), standing_ghost=drawn)
+        if p1 is None:
+            ctx.echo("Nothing split.")
+            return None
+        p2 = yield PointReq("End of the cutting line", rubber_from=p1,
+                            pick_plane=plane, standing_ghost=drawn)
+        if math.dist(p1, p2) < 1e-9:
+            ctx.echo("Both ends are the same point, draw the line again.")
+            continue
+        lines.append(g.make_line(p1, p2))
+        try:
+            return g.split_face(obj.shape, idx, lines)
+        except g.GeometryError as exc:
+            ctx.echo(f"{obj.name}: {exc}.")
+
+
+_INSET_STICKY = {"distance": None}
+
+
+@command("insetface", aliases=("inset",))
+def cmd_insetface(ctx):
+    """Inset a flat face: a smaller copy of it is cut into the face, its
+    outline the same distance inside all round, holes grown by as much.
+    Straight outlines are joined to it at the corners, so the ring parts
+    into trapezoids and the arrow lifts the inner face into a frustum.
+    Drag inside the face or type the distance. The object stays whole,
+    and pushpull then raises or sinks the inner face."""
+    from .base import PointReq
+    picked = yield from _pick_face(ctx, "Select the face to inset")
+    if picked is None:
+        return
+    obj, idx = picked
+    face = g.faces_of(obj.shape)[idx]
+    normal = g.flat_normal(face)
+    if normal is None:
+        ctx.echo("Only a flat face can be inset.")
+        return
+    rim = g.make_compound(g.edges_of(face))
+
+    def _distance(p):
+        if isinstance(p, float):
+            return p
+        return g.distance_point_to_shape(rim, p)
+
+    def _ghost(p):
+        try:
+            return g.inset_outline(face, _distance(p))
+        except (g.GeometryError, TypeError, ValueError):
+            return None
+
+    last = _INSET_STICKY["distance"]
+    p = yield PointReq(
+        "Inset distance (drag inside the face, or type a number)"
+        + (f" <{ctx.scene.format_length(last)}>" if last else ""),
+        pick_plane=(g.face_point_normal(face)[0], normal),
+        allow_number=True, allow_empty=last is not None,
+        preview_fn=_ghost,
+        readout_fn=lambda p: ctx.scene.format_length(_distance(p)))
+    d = last if p is None else _distance(p)
+    try:
+        out = g.inset_face(obj.shape, idx, d)
+    except g.GeometryError as exc:
+        ctx.echo(f"{obj.name}: {exc}.")
+        return
+    _INSET_STICKY["distance"] = d
+    ctx.scene.replace_shape(obj.id, out)
+    ctx.selection.clear()
+    ctx.echo(f"Inset the face by {ctx.scene.format_length(d)}. Pushpull "
+             "the inner face to raise or sink it.")
 
 
 def _pick_holes(ctx, verb):
