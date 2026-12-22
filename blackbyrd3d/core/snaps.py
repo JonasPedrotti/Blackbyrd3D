@@ -997,7 +997,7 @@ class SnapIndex:
             if obj is None or not obj.shape_ready:
                 continue
             try:
-                obj.bbox()
+                _box(obj)
                 if obj.kind == "curve":
                     self._points(obj)
                     self._edges_by_kind(obj)

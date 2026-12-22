@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Pose: live collisions, chain on right-click, faster.** Parts turn red
+  while dragged, in milliseconds; right-click on Pose pulls the whole chain;
+  Home and grabbing again are quick, and files save without meshes inside.
+
 - **Motors and Shift+drag in Pose.** A joint can run at a speed or follow a
   function, started with Play; Shift+drag in Pose pulls the whole chain.
 - **Gears and racks.** Gear lets one joint drive another at a ratio, read

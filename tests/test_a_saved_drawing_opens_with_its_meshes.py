@@ -174,3 +174,21 @@ def test_without_qt_no_meshes_are_kept(tmp_path, monkeypatch):
     monkeypatch.setattr(QGuiApplication, "instance", staticmethod(lambda: None))
     path = _saved(tmp_path)
     assert not any(obj.mesh_ready for obj in _opened(path).all())
+
+
+def test_the_shapes_leave_their_triangles_to_the_meshes(tmp_path):
+    import base64
+
+    from OCP.BRep import BRep_Tool
+    from OCP.TopLoc import TopLoc_Location
+
+    path = _saved(tmp_path)
+    with zipfile.ZipFile(path) as z:
+        doc = json.loads(z.read("document.json"))
+    ball = next(od for od in doc["objects"] if od["name"] == "Ball")
+    shape = g.shape_from_bytes(base64.b64decode(ball["brep"]))
+    faces = g.faces_of(shape)
+    assert faces
+    assert all(BRep_Tool.Triangulation_s(f, TopLoc_Location()) is None
+               for f in faces)
+    assert all(obj.mesh_ready for obj in _opened(path).all())

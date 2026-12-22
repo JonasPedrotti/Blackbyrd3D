@@ -8280,7 +8280,7 @@ _MESH_ORIGIN_TAG = b"SMSH\x02"
 _CLOUD_TAG = b"SPCL\x01"
 
 
-def shape_to_bytes(shape) -> bytes:
+def shape_to_bytes(shape, triangles: bool = True) -> bytes:
     from .text_object import TextShape
     from .hatch import HatchShape
     from .dimension import DimensionShape
@@ -8307,7 +8307,7 @@ def shape_to_bytes(shape) -> bytes:
         return (_MESH_ORIGIN_TAG + struct.pack("<II", len(v), len(t))
                 + np.ascontiguousarray(origin, "<f8").tobytes()
                 + v.tobytes() + t.tobytes())
-    return occ.brep_to_bytes(shape)
+    return occ.brep_to_bytes(shape, triangles)
 
 
 def _cloud_pack(cloud) -> bytes:

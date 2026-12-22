@@ -214,6 +214,18 @@ class DisplayMesh:
             self._seg_index = build_index(self.local_edges) or _UNINDEXED
         return None if self._seg_index is _UNINDEXED else self._seg_index
 
+    def drawn_edges(self) -> np.ndarray:
+        """The edge segments to draw: for faces, no finer than the faces
+        are meshed (see thinned_edges)."""
+        if (not self.has_faces or len(self.local_edges) < 2
+                or getattr(self, "edges_drawn", False)):
+            return self.local_edges
+        box = self.bounds()
+        if box is None:
+            return self.local_edges
+        return thinned_edges(self.local_edges, self.edge_of_segment,
+                             deflection_for_box(box))
+
     def bounds(self) -> tuple | None:
         """Cached (min_xyz, max_xyz) over vertices, edge and point data.
 
@@ -560,6 +572,40 @@ def npz_arrays(data: bytes) -> dict | None:
     return out if out else None
 
 
+def thinned_edges(segments, edge_ids, min_len: float) -> np.ndarray:
+    """`segments` (n, 2, 3) with the points of each run of joined ones of
+    one edge kept only where its length since the run began passes another
+    `min_len`: a curved edge is sampled by angle, so a bolt hole of four
+    millimetres had as many segments as a flange, and drawing a robot's
+    edges was most of every frame. The ends of every run stay."""
+    segments = np.asarray(segments)
+    n = len(segments)
+    if n < 2 or min_len <= 0:
+        return segments
+    a = segments[:, 0].astype(np.float64)
+    b = segments[:, 1].astype(np.float64)
+    ids = np.asarray(edge_ids)
+    begins = np.ones(n, bool)
+    begins[1:] = ((ids[1:] != ids[:-1]) if len(ids) == n else True) | (
+        np.abs(a[1:] - b[:-1]).max(axis=1) > 1e-9 * (1.0 + np.abs(b).max()))
+    run = np.cumsum(begins) - 1
+    length = np.linalg.norm(b - a, axis=1)
+    done = np.cumsum(length)
+    since = done - (done - length)[begins][run]
+    ends = np.ones(n, bool)
+    ends[:-1] = begins[1:]
+    step = np.floor(since / min_len)
+    keep = ends.copy()
+    keep[:-1] |= step[:-1] != step[1:]
+    kept = np.flatnonzero(keep)
+    before = np.concatenate([[0], kept[:-1]])
+    fresh = np.ones(len(kept), bool)
+    fresh[1:] = run[kept[1:]] != run[kept[:-1]]
+    first = np.flatnonzero(begins)[run[kept]]
+    start = np.where(fresh[:, None], a[first], b[before])
+    return np.stack([start, b[kept]], axis=1).astype(segments.dtype)
+
+
 def deflection_for_box(box) -> float:
     (mn, mx) = box
     diag = float(np.linalg.norm(np.subtract(mx, mn)))
@@ -629,10 +675,12 @@ def merged(meshes, origin=None) -> DisplayMesh:
             [m.curvature if len(m.curvature) == len(m.local)
              else np.zeros(len(m.local), np.float32) for m in faced])
     for name in ("local_edges", "local_isos"):
-        parts = [moved(m, getattr(m, name)) for m in meshes
+        parts = [moved(m, m.drawn_edges() if name == "local_edges"
+                       else getattr(m, name)) for m in meshes
                  if len(getattr(m, name))]
         if parts:
             setattr(mesh, name, np.concatenate(parts))
+    mesh.edges_drawn = True             # each thinned by its own size
     return mesh
 
 
