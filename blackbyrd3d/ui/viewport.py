@@ -7800,9 +7800,10 @@ class Viewport(QOpenGLWidget):
     def _subobject_points(self):
         """World positions of the held sub-objects, or None.
 
-        A held control point, edge or face is a selection the way a whole
-        object is, and Zoom Selected used to answer "Nothing selected"
-        over the top of a gumball standing on one. Control points follow
+        A held control point, point, edge or face, and points picked out
+        of a scan, are a selection the way a whole object is, and Zoom
+        Selected used to answer "Nothing selected" over the top of a
+        gumball standing on one. Control points follow
         the gumball's rule: only points a pane is showing count, because
         PointsOff leaves the selection as it found it.
         """
@@ -7817,6 +7818,10 @@ class Viewport(QOpenGLWidget):
                 pts = self._cv_points(obj)
                 if pts is not None and 0 <= idx < len(pts):
                     out.append(np.asarray(pts[idx], float).reshape(1, 3))
+            elif kind == "vertex":
+                pts = self.held_points(obj)
+                if 0 <= idx < len(pts):
+                    out.append(np.asarray(pts[idx], float).reshape(1, 3))
             elif kind == "edge":
                 mask = obj.mesh.edge_of_segment == idx
                 if mask.any():
@@ -7827,6 +7832,14 @@ class Viewport(QOpenGLWidget):
                 if len(tris):
                     out.append(np.asarray(
                         obj.mesh.vertices[tris.ravel()], float))
+        for oid, picked in getattr(self.selection, "cloud_points",
+                                   {}).items():
+            obj = self.scene.get(oid)
+            if obj is None or not len(picked):
+                continue
+            local = obj.shape.local[picked]
+            out.append(obj.shape.to_world(
+                np.array([local.min(axis=0), local.max(axis=0)], float)))
         return np.concatenate(out) if out else None
 
     def selected_bbox(self):

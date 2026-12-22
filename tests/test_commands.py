@@ -739,6 +739,35 @@ def test_zoom_selected_math():
     assert np.allclose(vp.camera.target, (5, 5, 0), atol=0.01)
 
 
+def test_zoom_selected_points():
+    """A point object, a held point and points of a scan all frame."""
+    import numpy as np
+    from blackbyrd3d.core.pointcloud import PointCloudShape
+    from blackbyrd3d.core.scene import Scene
+    from blackbyrd3d.core.selection import SelectionManager
+    from blackbyrd3d.ui.viewport import Viewport
+    scene = Scene()
+    sel = SelectionManager(scene)
+    vp = Viewport(scene, sel)
+    pt = scene.add(g.make_point((100, 50, 20)))
+    sel.set([pt.id])
+    assert vp.zoom_selected()
+    assert np.allclose(vp.camera.target, (100, 50, 20))
+
+    box = scene.add(g.make_box((200, 0, 0), 5, 5, 5))
+    sel.clear()
+    sel.set_subobjects([(box.id, "vertex", 3)])
+    assert vp.zoom_selected()
+    assert np.allclose(vp.camera.target, vp.held_points(box)[3])
+
+    cloud = scene.add(PointCloudShape(np.array(
+        [(0, 0, 0), (-40, 0, 0), (-60, 10, 0), (-50, 30, 4)], float)))
+    sel.clear()
+    sel.add_cloud_points({cloud.id: np.array([1, 2])})
+    assert vp.zoom_selected()
+    assert np.allclose(vp.camera.target, (-50, 5, 0))
+
+
 def test_box_click_height_flow(env):
     """box: rect preview after 2 corners, click/typed height, axis lock."""
     scene, sel, hist, ctx, proc = env
