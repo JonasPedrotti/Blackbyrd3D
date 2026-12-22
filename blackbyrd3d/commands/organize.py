@@ -487,9 +487,12 @@ def cmd_pointcloud(ctx):
 @command("meshtobrep")
 def cmd_meshtobrep(ctx):
     """Convert mesh objects into BREP objects. With MergeFaces=Yes, coplanar
-    triangles become one flat face each and faceted holes, bosses, rounded
+    triangles become one flat face each, faceted holes, bosses, rounded
     corners, countersinks, domes and fillets become exact cylinders, cones,
-    spheres and tori; a closed mesh becomes a solid."""
+    spheres and tori, faceted walls extruded from a curve, such as gear
+    flanks, become one spline face each, and so does a fillet along such a
+    wall's edge, also where it meets other fillets in a mitre; a closed mesh
+    becomes a solid."""
     objs = yield SelectReq("Select meshes to convert", kinds=("mesh",),
                            choices={"MergeFaces": ["Yes", "No"]})
     merge = ctx.opt("MergeFaces", "Yes") == "Yes"

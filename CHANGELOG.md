@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **MeshToBrep makes spline walls and their fillets exact.** Walls extruded
+  from a curve, such as gear flanks, become one spline face each, and so
+  does a fillet along such a wall's edge, also where it meets other
+  fillets in a mitre.
 - **Section hatches hold together zoomed in close.** A cap far from its
   plane origin no longer turns to noise, hatch lines keep a minimum
   spacing and stay hairlines, ambient occlusion fades where its depth

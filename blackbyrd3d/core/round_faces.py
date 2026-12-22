@@ -1,12 +1,13 @@
-"""Faceted cylinders, cones, spheres and tori of a converted mesh made exact.
+"""Faceted round and extruded faces of a converted mesh made exact.
 
 A mesh turned into a Brep and merged keeps every round hole, countersink,
 dome and fillet as a ring of narrow flat facets. Facets whose neighbours
 turn only a little are grown into regions, and a region is tried whole as:
 
-- cylinders, when all its normals lie square to one axis. Across the axis
-  the facets are then a chain, an extrusion's profile, and the runs along
-  it whose corners lie on one circle are its cylinders;
+- an extrusion, when all its normals lie square to one axis. Across the
+  axis the facets then trace its profile, however the mesh runs along it:
+  runs of the profile on one circle are cylinders, and the stretches
+  between them that bend on are each one spline swept along the axis;
 - a cone, when its normals all make one angle with an axis and its corners'
   distance from the axis grows evenly along it;
 - a sphere, when its corners all lie at one distance from a centre;
@@ -14,8 +15,10 @@ turn only a little are grown into regions, and a region is tried whole as:
   a circle swept round it.
 
 Where a fillet runs tangent into its neighbours, one region holds several
-of them; it is then taken apart from small seeds of facets, each grown for
-as long as the facets fit the shape the seed did.
+of them. Walls in it that stand square to a wide flat face are read as
+extrusions first, and the fillet along a spline wall's edge as a ball
+rolled along it; the rest is taken apart from small seeds of facets, each
+grown for as long as the facets fit the shape the seed did.
 
 A match is rebuilt as one exact face, and the flat faces round it get real
 circles and arcs where they had the polygon. A match is only kept when all
@@ -40,6 +43,9 @@ SEED_FACES = 12
 FIT_TOLERANCE = 2e-4
 # seeds tried per conversion, so a scan with no round shapes stays quick
 SEED_BUDGET = 2000
+# how close the corners of an extrusion's profile have to lie on one circle
+# for it to be an arc rather than a piece of a spline
+ARC_TOLERANCE = 5e-5
 _SQUARE = math.sin(math.radians(1.0))
 _TILT = math.sin(math.radians(MAX_TURN))
 _TWO_PI = 2 * math.pi
@@ -176,7 +182,7 @@ def _assembled(faces, normals, loops, rounds, region, tolerance, memo,
     round them rebuilt, or (None, the rounds whose faces failed). `memo`
     keeps each face built across attempts, as long as its border stays."""
     from . import occ
-    from .occ import BRepBuilderAPI_Sewing
+    from .occ import BRep_Tool, BRepBuilderAPI_Sewing
     owner = {}
     border = {}
     for r, rnd in enumerate(rounds):
@@ -186,6 +192,8 @@ def _assembled(faces, normals, loops, rounds, region, tolerance, memo,
         for e in rnd["cuts"]:
             border.setdefault(e, ("cut", r))
     curves = _Curves(rounds, faces, region, tolerance)
+    curves.corners = _meeting_corners(faces, loops, rounds, owner, curves,
+                                      tolerance)
     failed = set()
     built = []          # (a face made new, the rounds it depends on)
     sew = BRepBuilderAPI_Sewing(tolerance)
@@ -207,10 +215,19 @@ def _assembled(faces, normals, loops, rounds, region, tolerance, memo,
         sig = ("plane", i) + tuple(
             (e,) + (border[e][0], id(rounds[border[e][1]]))
             + tuple(border[e][2:])
-            for _outer, loop in loops[i] for e, _p in loop if e in border)
+            for _outer, loop in loops[i] for e, _p in loop if e in border) \
+            + curves.moved([p for _o, loop in loops[i] for _e, p in loop])
         if sig not in memo:
-            memo[sig] = _safely(_rebuilt_plane, f, normals[i], loops[i],
-                                border, curve_of)
+            def plane_of(e, i=i):
+                across = [g for g in region.edge_faces[e] if g != i]
+                if len(across) != 1 or across[0] in owner:
+                    return None
+                return BRep_Tool.Surface_s(faces[across[0]])
+
+            moved = [(o, [(e, curves.at(p)) for e, p in loop])
+                     for o, loop in loops[i]]
+            memo[sig] = _safely(_rebuilt_plane, f, normals[i], moved,
+                                border, curve_of, plane_of)
         made = memo[sig]
         if made is None:
             failed.update(key[1] for key in mine)
@@ -220,14 +237,16 @@ def _assembled(faces, normals, loops, rounds, region, tolerance, memo,
     for r, rnd in enumerate(rounds):
         tick()
         sig = ("round", id(rnd), tuple(sorted(rnd["caps"].items())),
-               tuple(sorted(rnd["sides"])))
+               tuple(sorted(rnd["sides"]))) + curves.moved(
+                   [p for e in list(rnd["caps"]) + list(rnd["sides"])
+                    + list(rnd["cuts"]) for p in region.ends[e]])
         for e, f in sorted(rnd["cuts"].items()):
             other = rounds[owner[f]] if f in owner else None
             sig += ((e, f, None) if other is None else
                     (e, f, id(other), other["caps"].get(e),
                      e in other["sides"]),)
         if sig not in memo:
-            if rnd["cuts"]:
+            if rnd["cuts"] or rnd["kind"] == "roll":
                 memo[sig] = _safely(_wired_round_face, r, rnd, curves,
                                     region, owner)
             else:
@@ -367,7 +386,7 @@ def _rebuildable(rounds, normals, edge_faces):
                 elif is_cap:
                     if abs(float(normals[f] @ rnd["axis"])) < 1 - 1e-6:
                         ok = False
-                elif rnd["kind"] in ("torus", "sphere"):
+                elif rnd["kind"] in ("torus", "sphere", "roll"):
                     ok = False
                 if not ok:
                     break
@@ -394,9 +413,10 @@ def _agree(rounds, owner, normals, edge_faces):
     """An edge one round is cut along is a cut for the round across it
     too, though it may happen to lie on one of that round's circles or
     sides; and a torus or sphere ending on a flat face along a meridian is
-    cut by it, so the flat face gets the meridian's arc. Only across a
-    crease: where two faces run tangent, there is nothing to cut, and the
-    circle or side the one has is the edge for both."""
+    cut by it, so the flat face gets the meridian's arc; and where a
+    fillet rolled along a wall meets another, the seam is a cut for both.
+    Only across a crease: where two faces run tangent, there is nothing to
+    cut, and the circle or side the one has is the edge for both."""
     lo = math.cos(math.radians(MAX_TURN))
     for r, rnd in enumerate(rounds):
         mine = set(rnd["faces"])
@@ -407,14 +427,23 @@ def _agree(rounds, owner, normals, edge_faces):
             f = across[0]
             if f in owner:
                 inner = next(g for g in edge_faces[e] if g in mine)
+                other = rounds[owner[f]]
+                # a fillet rolled along a wall meets another in a mitre:
+                # the circles either has there are not the seam
+                mitre = "roll" in (rnd["kind"], other["kind"])
                 if float(normals[inner] @ normals[f]) >= lo \
-                        or e not in rounds[owner[f]]["cuts"]:
+                        or (e not in other["cuts"] and not mitre):
                     continue
+                if e not in other["cuts"]:
+                    other["caps"].pop(e, None)
+                    if e in other["sides"]:
+                        other["sides"].remove(e)
+                    other["cuts"][e] = inner
             elif e in rnd["caps"]:
                 # a circle on a face across it at a slant is that face's cut
                 if abs(float(normals[f] @ rnd["axis"])) >= 1 - 1e-6:
                     continue
-            elif rnd["kind"] not in ("torus", "sphere"):
+            elif rnd["kind"] not in ("torus", "sphere", "roll"):
                 continue
             rnd["caps"].pop(e, None)
             if e in rnd["sides"]:
@@ -558,6 +587,278 @@ def _torus(axis, centre, major, minor):
             "radius_for": radius_for, "major": major, "minor": minor}
 
 
+def _extrusion(axis, u, v, xy, periodic):
+    """A spline through the profile points `xy` across the axis, swept
+    along it; None when no spline holds them."""
+    from OCP.GeomAPI import GeomAPI_Interpolate, GeomAPI_PointsToBSpline
+    from OCP.GeomAbs import GeomAbs_Shape
+    from OCP.TColgp import TColgp_Array1OfPnt, TColgp_HArray1OfPnt
+    from .occ import gp_Pnt
+    pts = [x * u + y * v for x, y in xy]
+    if len(pts) < 4:
+        return None
+
+    def smooth():
+        # few poles where the points allow, a fair curve to work with on
+        arr = TColgp_Array1OfPnt(1, len(pts))
+        for k, p in enumerate(pts):
+            arr.SetValue(k + 1, gp_Pnt(*p))
+        fit = GeomAPI_PointsToBSpline(arr, 3, 5, GeomAbs_Shape.GeomAbs_C2,
+                                      0.5 * FIT_TOLERANCE)
+        return fit.Curve() if fit.IsDone() else None
+
+    def through():
+        arr = TColgp_HArray1OfPnt(1, len(pts))
+        for k, p in enumerate(pts):
+            arr.SetValue(k + 1, gp_Pnt(*p))
+        fit = GeomAPI_Interpolate(arr, periodic, 1e-9)
+        fit.Perform()
+        return fit.Curve() if fit.IsDone() else None
+
+    curve = None
+    for make in (through,) if periodic else (smooth, through):
+        try:
+            curve = make()
+        except Exception:                                 # noqa: BLE001
+            curve = None
+        if curve is not None and _holds(curve, pts, periodic):
+            break
+        curve = None
+    if curve is None:
+        return None
+    across = _across_profile(curve, axis, 40 * len(pts))
+
+    def off(p):
+        return np.abs(across(p)[0])
+
+    return {"kind": "extrusion", "axis": axis, "centre": np.zeros(3),
+            "off": off, "radius_for": lambda h, rho, tol=0.0: 0.0,
+            "profile": curve, "periodic": periodic, "across": across}
+
+
+def _across_profile(curve, axis, count):
+    """For points, (their signed distance across the axis from the profile
+    curve, whether their foot falls past its ends); positive the way
+    Geom_OffsetCurve with the axis offsets the curve."""
+    t0, t1 = curve.FirstParameter(), curve.LastParameter()
+    samples = np.array([[q.X(), q.Y(), q.Z()] for q in (
+        curve.Value(t) for t in np.linspace(t0, t1, count))])
+    a, d = samples[:-1], np.diff(samples, axis=0)
+    dd = np.maximum(np.einsum("ij,ij->i", d, d), 1e-30)
+    side = np.cross(d, axis)
+    side /= np.maximum(np.linalg.norm(side, axis=1), 1e-30)[:, None]
+    closed = curve.IsClosed()
+    longest = float(np.sqrt(dd.max()))
+    square = np.einsum("ij,ij->i", samples, samples)
+    few = min(8, len(samples))
+
+    def on(flat, segs):
+        """Per point, the closest of its candidate segments (rows of
+        indices), as (index, gap, raw parameter)."""
+        start, step = a[segs], d[segs]
+        raw = np.einsum("pkj,pkj->pk", flat[:, None] - start, step) \
+            / dd[segs]
+        gap = flat[:, None] - (start + np.clip(raw, 0, 1)[..., None] * step)
+        size = np.einsum("pkj,pkj->pk", gap, gap)
+        pick = size.argmin(axis=1)
+        rows = np.arange(len(flat))
+        return (segs[rows, pick], gap[rows, pick], raw[rows, pick],
+                size[rows, pick])
+
+    def nearest(p):
+        flat = p - np.outer(p @ axis, axis)
+        reach = square - 2 * flat @ samples.T \
+            + np.einsum("ij,ij->i", flat, flat)[:, None]
+        close = np.argpartition(reach, few - 1, axis=1)[:, :few]
+        segs = np.clip(np.concatenate([close - 1, close], axis=1), 0,
+                       len(a) - 1)
+        k, gap, raw, size = on(flat, segs)
+        # a segment with both ends beyond the few closest corners comes no
+        # nearer than its half length lets it dip below them
+        bound = np.take_along_axis(reach, close, axis=1).max(axis=1) \
+            - longest ** 2 / 4
+        unsure = (bound < size) & (few < len(samples))
+        if unsure.any():
+            every = np.broadcast_to(np.arange(len(a)),
+                                    (int(unsure.sum()), len(a)))
+            k[unsure], gap[unsure], raw[unsure], _ = on(flat[unsure], every)
+        signed = np.einsum("pj,pj->p", gap, side[k])
+        size = np.linalg.norm(gap, axis=1)
+        signed = np.where(signed < 0, -size, size)
+        past = ((k == 0) & (raw < 0)) | ((k == len(a) - 1) & (raw > 1))
+        return signed, past, k
+
+    def across(p, facing=False):
+        p = np.asarray(p, float).reshape(-1, 3)
+        parts = [nearest(p[i:i + 512]) for i in range(0, len(p), 512)] \
+            or [nearest(p)]
+        signed, past, k = (np.concatenate(x) for x in zip(*parts))
+        if closed:
+            past[:] = False
+        if facing:
+            return side[k]
+        return signed, past
+    return across
+
+
+def _roll(wall, level, bend):
+    """A fillet along an extrusion's edge: a ball of radius |bend| rolled
+    along the wall with its centre at height `level`, `bend` across the
+    profile from it (the sign saying which way)."""
+    axis = wall["axis"]
+    radius = abs(bend)
+    profile = wall["profile"] if wall["periodic"] else \
+        _extended(wall["profile"], 3 * radius)
+    across = _across_profile(profile, axis, 2000)
+
+    def where(p):
+        p = np.asarray(p, float).reshape(-1, 3)
+        d, past = across(p)
+        return d, p @ axis - level, past
+
+    def off(p):
+        d, h, past = where(p)
+        return np.where(past, np.inf, np.abs(np.hypot(d - bend, h) - radius))
+
+    return {"kind": "roll", "axis": axis, "centre": np.zeros(3), "off": off,
+            "radius_for": lambda h, rho, tol=0.0: 0.0, "where": where,
+            "profile": profile, "level": level, "bend": bend,
+            "radius": radius, "periodic": wall["periodic"]}
+
+
+def _extended(curve, by):
+    """The curve run on straight along its tangent at both ends: a fillet
+    cut off by a face at a slant reaches past the end of its wall."""
+    from OCP.GeomConvert import GeomConvert_CompCurveToBSplineCurve
+    from OCP.Geom import Geom_TrimmedCurve, Geom_Line
+    from .occ import gp_Dir, gp_Pnt, gp_Vec
+    t0, t1 = curve.FirstParameter(), curve.LastParameter()
+    joined = GeomConvert_CompCurveToBSplineCurve(curve)
+    for t, sign, after in ((t1, 1.0, True), (t0, -1.0, False)):
+        p, d = gp_Pnt(), gp_Vec()
+        curve.D1(t, p, d)
+        if d.Magnitude() < 1e-12:
+            return curve
+        line = Geom_Line(p, gp_Dir(d))
+        piece = Geom_TrimmedCurve(line, 0.0, by) if after else \
+            Geom_TrimmedCurve(line, -by, 0.0)
+        if not joined.Add(piece, 1e-7, after):
+            return curve
+    return joined.BSplineCurve()
+
+
+def _roll_offset(rnd, h):
+    """How far across the profile a roll's line at height h lies."""
+    bend, r = rnd["bend"], rnd["radius"]
+    up = min(abs(h - rnd["level"]), r)
+    return bend - math.copysign(math.sqrt(max(r * r - up * up, 0.0)), bend)
+
+
+def _profile_at(rnd, h, offset=0.0):
+    """The profile at height h, offset across the axis."""
+    from OCP.Geom import Geom_OffsetCurve
+    from .occ import gp_Dir, gp_Vec
+    curve = rnd["profile"]
+    if abs(offset) > 1e-12:
+        curve = Geom_OffsetCurve(curve, offset, gp_Dir(*rnd["axis"]))
+    return curve.Translated(gp_Vec(*(h * rnd["axis"])))
+
+
+def _along_curve(spots):
+    """The spots, which lie on one curve, in order along it; None when they
+    do not line up. The shortest links that join them all run from each to
+    the next; where a few hang off that chain, as where the corners of two
+    rows of facets interleave, they are put in where they fall along it."""
+    m = len(spots)
+    if m > 4000:
+        return None
+    far = np.linalg.norm(spots[:, None] - spots[None], axis=2)
+    nbrs = [[] for _ in range(m)]
+    best = far[0].copy()
+    near = np.zeros(m, int)
+    done = np.zeros(m, bool)
+    done[0] = True
+    best[0] = np.inf
+    for _ in range(m - 1):
+        k = int(np.argmin(best))
+        nbrs[k].append(int(near[k]))
+        nbrs[int(near[k])].append(k)
+        done[k] = True
+        best[k] = np.inf
+        closer = ~done & (far[k] < best)
+        best[closer] = far[k][closer]
+        near[closer] = k
+
+    def farthest(start):
+        seen = {start: None}
+        queue = [start]
+        for a in queue:
+            for b in nbrs[a]:
+                if b not in seen:
+                    seen[b] = a
+                    queue.append(b)
+        end = queue[-1]
+        path = [end]
+        while seen[path[-1]] is not None:
+            path.append(seen[path[-1]])
+        return path
+
+    path = farthest(farthest(0)[0])
+    if len(path) == m:
+        return path
+    chain = spots[path]
+    seg = np.diff(chain, axis=0)
+    lengths = np.linalg.norm(seg, axis=1)
+    if (lengths < 1e-12).any():
+        return None
+    start = np.concatenate([[0.0], np.cumsum(lengths)])
+    on = set(path)
+    place = {k: start[i] for i, k in enumerate(path)}
+    for k in range(m):
+        if k in on:
+            continue
+        t = np.clip(np.einsum("ij,ij->i", spots[k] - chain[:-1], seg)
+                    / lengths ** 2, 0.0, 1.0)
+        gap = np.linalg.norm(chain[:-1] + t[:, None] * seg - spots[k], axis=1)
+        i = int(gap.argmin())
+        # a spot off the chain sits in the sag of the segment it falls on
+        if gap[i] > 0.25 * lengths[i]:
+            return None
+        place[k] = start[i] + t[i] * lengths[i]
+    return sorted(range(m), key=place.get)
+
+
+def _holds(curve, pts, periodic):
+    """Whether the curve passes the points in order and keeps close to the
+    chord between each two: a facet that turns less than MAX_TURN sags off
+    its curve by a small part of its length, a curve that wiggles more."""
+    feet = []
+    for p in pts:
+        t, d = _foot(curve, p)
+        if t is None or d > FIT_TOLERANCE:
+            return False
+        feet.append(t)
+    if periodic:
+        feet.append(curve.LastParameter() if feet[0] <= curve.FirstParameter()
+                    + 1e-12 else feet[0] + curve.Period())
+        pts = list(pts) + [pts[0]]
+    if not periodic and any(b < a for a, b in zip(feet, feet[1:])):
+        return False
+    room = 0.5 * math.tan(math.radians(MAX_TURN) / 2)
+    for (ta, tb), a, b in zip(zip(feet, feet[1:]), pts, pts[1:]):
+        chord = b - a
+        size = float(np.linalg.norm(chord))
+        if size < 1e-12:
+            continue
+        for t in np.linspace(ta, tb, 7)[1:-1]:
+            q = curve.Value(t)
+            d = np.array([q.X(), q.Y(), q.Z()]) - a
+            off = float(np.linalg.norm(d - (d @ chord) / size ** 2 * chord))
+            if off > room * size + FIT_TOLERANCE:
+                return False
+    return True
+
+
 class _Region:
     """What the faces hold, and the tests a region of them is put to."""
 
@@ -612,6 +913,25 @@ class _Region:
         reach = np.array([self._reach(f) for f in faces])
         return bool((shape["off"](mids) <= 0.05 * reach + self.tol).all())
 
+    def fitting_each(self, shape, faces):
+        """The faces that fit the shape on their own, as fits() would say
+        for each, in one go."""
+        faces = list(faces)
+        if shape is None or not faces:
+            return set()
+        groups = [self.corners([f]) for f in faces]
+        off = shape["off"](np.vstack(groups))
+        mid_off = shape["off"](np.array([self.centroid(f) for f in faces]))
+        out, i = set(), 0
+        for f, c, mo in zip(faces, groups, mid_off):
+            o, i = off[i:i + len(c)], i + len(c)
+            if float(o.max()) > self.tol or (len(o) >= 9 and float(
+                    np.quantile(o, 0.9)) > FIT_TOLERANCE):
+                continue
+            if mo <= 0.05 * self._reach(f) + self.tol:
+                out.add(f)
+        return out
+
     def _reach(self, f):
         if f not in self._reaches:
             self._reaches[f] = 2 * float(np.linalg.norm(
@@ -630,7 +950,181 @@ class _Region:
             if self.fits(shape, members):
                 found = self.bounded(members, shape)
                 return [found] if found else []
-        return self.taken_apart(members)
+        walls = self.walls_in(members)
+        if not walls:
+            return self.taken_apart(members)
+        taken = {f for rnd in walls for f in rnd["faces"]}
+        rest = [f for f in members if f not in taken]
+        return walls + (self.taken_apart(rest) if len(rest) >= MIN_FACES
+                        else [])
+
+    # -- extruded walls among other faces, and the fillets along them
+
+    def walls_in(self, members):
+        """Spline walls a region holds beside other faces, as where a
+        fillet runs tangent off a wall's top, each with the fillets rolled
+        along its edges. A wall stands square to the normal of a wide flat
+        face, in the region or bordering it."""
+        inside = set(members)
+        area = {f: self._area(f) for f in members}
+        flats = sorted(members, key=area.get, reverse=True)[:8] + [
+            g for e in self.boundary(members) for g in self.edge_faces[e]
+            if g not in inside]
+        axes = []
+        for f in flats:
+            n = self.normals[f]
+            if all(abs(float(n @ a)) < 1 - 1e-6 for a in axes):
+                axes.append(n)
+        left = set(members)
+        out = []
+        for axis in axes:
+            square = {f for f in left
+                      if abs(float(self.normals[f] @ axis)) <= _SQUARE}
+            # a facet of the wall meshed in rows leans a little, but its
+            # corners stand on the lines along the axis the upright ones do
+            u, v = _across(axis)
+
+            def spots(f):
+                c = self.corners([f])
+                return {tuple(k) for k in np.round(np.stack(
+                    [c @ u, c @ v], 1) / self.tol).astype(int)}
+
+            on = set().union(*(spots(f) for f in square)) if square \
+                else set()
+            lo = math.cos(math.radians(MAX_TURN))
+            square |= {f for f in left - square
+                       if abs(float(self.normals[f] @ axis)) <= _TILT
+                       and spots(f) <= on and any(
+                           g in square and float(self.normals[f]
+                                                 @ self.normals[g]) >= lo
+                           for g in self.neighbours(f))}
+            for part in self._pieces(square):
+                if len(part) < MIN_FACES + 1:
+                    continue
+                for wall in self.cylinders_in(part, axis, set(left)):
+                    if wall["kind"] == "extrusion":
+                        wall = self._trimmed(wall, left)
+                    if wall is None or wall["kind"] != "extrusion" or \
+                            not self._stands_on(wall):
+                        continue
+                    out.append(wall)
+                    left -= set(wall["faces"])
+                    for roll in self.rolls_along(wall, left):
+                        out.append(roll)
+                        left -= set(roll["faces"])
+        return out
+
+    def _trimmed(self, wall, left):
+        """The wall without the facets reaching past its lowest and highest
+        edge across the axis, its profile traced again from the rest:
+        where a fillet runs into a corner, its first facets stand as
+        upright as the wall and lie on it within the tolerance, and their
+        corners would bend the profile's end."""
+        if not wall["caps"]:
+            return wall
+        levels = [h for h, _r in wall["caps"].values()]
+        low, high = min(levels) - self.tol, max(levels) + self.tol
+        keep = [f for f in wall["faces"]
+                if low <= float((self.corners([f]) @ wall["axis"]).min())
+                and float((self.corners([f]) @ wall["axis"]).max()) <= high]
+        if len(keep) == len(wall["faces"]):
+            return wall
+        if len(keep) < MIN_FACES + 1:
+            return None
+        again = [w for w in self.cylinders_in(keep, wall["axis"],
+                                              set(left) - set(wall["faces"])
+                                              | set(keep))
+                 if w["kind"] == "extrusion"]
+        return max(again, key=lambda w: len(w["faces"])) if again else None
+
+    def _stands_on(self, wall):
+        """Whether the wall ends on a flat face square to its axis: facets
+        of a round only trace a curve when seen along the wrong axis."""
+        inside = set(wall["faces"])
+        for e in wall["caps"]:
+            for g in self.edge_faces[e]:
+                if g not in inside and abs(float(
+                        self.normals[g] @ wall["axis"])) >= 1 - 1e-6:
+                    return True
+        return False
+
+    def _pieces(self, faces):
+        """The faces in groups that touch without a crease."""
+        lo = math.cos(math.radians(MAX_TURN))
+        faces = set(faces)
+        out = []
+        while faces:
+            seed = faces.pop()
+            part, queue = [seed], [seed]
+            while queue:
+                f = queue.pop()
+                for g in self.neighbours(f):
+                    if g in faces and \
+                            float(self.normals[f] @ self.normals[g]) > lo:
+                        faces.discard(g)
+                        part.append(g)
+                        queue.append(g)
+            out.append(part)
+        return out
+
+    def rolls_along(self, wall, left):
+        """The fillets rolled along the wall's edges at either end: the
+        facets across each, grown while they fit one ball."""
+        out = []
+        inside = set(wall["faces"])
+        levels = {}
+        for e, (h, _r) in wall["caps"].items():
+            across = [g for g in self.edge_faces[e] if g not in inside]
+            if len(across) == 1 and across[0] in left:
+                levels.setdefault(round(h / self.tol), (h, []))[1].append(
+                    across[0])
+        for h, seed in levels.values():
+            seed = list(dict.fromkeys(seed))
+            bend = self._bend(wall, h, seed)
+            if bend is None:
+                continue
+            shape = _roll(wall, h, bend)
+            # facets across the wall's ends may belong to what cuts the
+            # fillet off rather than to it
+            part = [f for f in seed if self.fits(shape, [f])]
+            for _ in range(4):
+                if len(part) < MIN_FACES or not self.fits(shape, part):
+                    part = None
+                    break
+                grown = self._grow(shape, part, left)
+                bend = self._bend(wall, h, grown)
+                if bend is None:
+                    part = None
+                    break
+                shape = _roll(wall, h, bend)
+                if len(grown) == len(part):
+                    break
+                part = grown
+            if part is None or len(part) < MIN_FACES or \
+                    not self.fits(shape, part):
+                continue
+            found = self.bounded(part, shape)
+            if found is not None:
+                out.append(found)
+                left -= set(part)
+        return out
+
+    def _bend(self, wall, level, faces):
+        """The offset of a ball's centre from the wall at height `level`
+        that the facets' corners lie round, or None. A corner at (d, h)
+        across the wall and above the level lies on the ball when
+        d² - 2·bend·d + h² = 0."""
+        p = self.corners(faces)
+        d, past = wall["across"](p)
+        h = p @ wall["axis"] - level
+        # corners on the wall, or level with the centre off it as where a
+        # face across the fillet's end comes in, tell nothing
+        use = ~past & (np.abs(d) > 10 * self.tol) \
+            & (np.abs(h) > 10 * self.tol)
+        if use.sum() < 3:
+            return None
+        bend = float(np.median((d[use] ** 2 + h[use] ** 2) / (2 * d[use])))
+        return bend if abs(bend) > 10 * self.tol else None
 
     # -- a region of several shapes, from seeds
 
@@ -838,11 +1332,11 @@ class _Region:
         grown = list(seed)
         have = set(seed)
         queue = list(seed)
+        ok = self.fitting_each(shape, set(allowed) - have)
         while queue:
             g = queue.pop()
             for n in self.neighbours(g):
-                if n in allowed and n not in have \
-                        and self.fits(shape, [n]):
+                if n in ok and n not in have:
                     have.add(n)
                     grown.append(n)
                     queue.append(n)
@@ -878,13 +1372,307 @@ class _Region:
             axis, centre, radius = settled
         return _cylinder(axis, centre, radius)
 
-    def cylinders_in(self, members, axis):
-        """Across the axis the faces are a chain; runs along it whose
-        corners lie on one circle are cylinders, the rest stays flat."""
+    def cylinders_in(self, members, axis, more=None):
+        """Across the axis the faces trace an extrusion's profile: runs of
+        it that lie on one circle are cylinders, and the stretches between
+        them that bend on are each one spline swept along the axis. A face
+        on its own stays flat. A spline grows into the faces `more`
+        whose corners lie on it too, as leaning facets of a wall meshed in
+        rows."""
+        axis = self._along(members, axis)
+        u, v = _across(axis)
+        profile = self._profile(members, u, v)
+        if profile is not None:
+            return self._profile_rounds(members, profile, axis, u, v,
+                                        more or set())
         chain, cyclic = self.chain(members)
         if chain is None:
             return []
-        u, v = _across(axis)
+        return self._circle_runs(chain, cyclic, axis, u, v)
+
+    def _along(self, members, axis):
+        """The axis exactly: the normal of a flat face the extrusion ends
+        on, or failing one, as the edges running along it point. Leaning
+        facets tip the one their normals give, and facets that hardly bend
+        hold it only loosely."""
+        inside = set(members)
+        lo = math.cos(math.radians(MAX_TURN))
+        caps = []
+        for e in self.boundary(members):
+            for f in self.edge_faces[e]:
+                if f not in inside and \
+                        abs(float(self.normals[f] @ axis)) >= lo:
+                    a, b = self.ends[e]
+                    # the edge lies in the cap: square to its normal
+                    if abs(float((b - a) @ self.normals[f])) <= self.tol:
+                        caps.append(self.normals[f])
+        if caps:
+            best = max(caps, key=lambda n: abs(float(n @ axis)))
+            return best if best @ axis > 0 else -best
+        lo = math.cos(math.radians(5.0))
+        total = np.zeros(3)
+        for e in {e for f in members for _o, loop in self.loops[f]
+                  for e, _p in loop}:
+            d = self.ends[e][1] - self.ends[e][0]
+            size = float(np.linalg.norm(d))
+            if size > 10 * self.tol and abs(float(d @ axis)) >= lo * size:
+                total += d if d @ axis > 0 else -d
+        size = float(np.linalg.norm(total))
+        return total / size if size > 0 else axis
+
+    def _profile(self, members, u, v):
+        """The profile the faces trace across the axis, however they are
+        meshed along it: (its points in order, whether it closes, each
+        face's run of segments as (first, count)); None when the corners
+        do not line up on one curve."""
+        tol = self.tol
+        corners = {f: self.corners([f]) for f in members}
+        flat = np.vstack([np.stack([c @ u, c @ v], 1)
+                          for c in corners.values()])
+        # one point per spot on the profile, however many corners sit on
+        # the line along the axis there
+        cells = {}
+        ids = np.empty(len(flat), int)
+        spots = []
+        for k, p in enumerate(flat):
+            key = tuple(np.floor(p / tol).astype(int))
+            hit = None
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for s in cells.get((key[0] + dx, key[1] + dy), ()):
+                        if np.linalg.norm(spots[s] - p) <= tol:
+                            hit = s
+                            break
+                    if hit is not None:
+                        break
+                if hit is not None:
+                    break
+            if hit is None:
+                hit = len(spots)
+                spots.append(p)
+                cells.setdefault(key, []).append(hit)
+            ids[k] = hit
+        m = len(spots)
+        if m < 4:
+            return None
+        spots = np.array(spots)
+        # spots only cut edges of the region reach: neither across the
+        # axis nor along it
+        axis = np.cross(u, v)
+        cut = set()
+        for e in self.boundary(members):
+            a, b = self.ends[e]
+            if abs(float((b - a) @ axis)) > tol and \
+                    np.linalg.norm(np.cross(b - a, axis)) > tol:
+                cut.update(tuple(np.round(p / tol).astype(int))
+                           for p in (a, b))
+        traced = np.ones(m, bool)
+        allc = np.vstack(list(corners.values()))
+        for k, p in enumerate(allc):
+            if tuple(np.round(p / tol).astype(int)) not in cut:
+                traced[ids[k]] = False
+        at, face_ids = 0, {}
+        for f in members:
+            face_ids[f] = set(ids[at:at + len(corners[f])].tolist())
+            at += len(corners[f])
+        order = _along_curve(spots)
+        if order is None:
+            return None
+        # a face whose spots sit closer together round the join of the
+        # order than along it spans the join of a profile that closes
+        index = np.empty(m, int)
+        index[order] = np.arange(m)
+
+        def across_join(mine):
+            at = sorted(int(index[s]) for s in mine)
+            if len(at) < 2:
+                return False
+            widest = max(b - a for a, b in zip(at, at[1:]))
+            return m - widest < at[-1] - at[0]
+
+        ordered = spots[order]
+        step = float(np.linalg.norm(np.diff(ordered, axis=0), axis=1).max())
+        cyclic = float(np.linalg.norm(ordered[-1] - ordered[0])) \
+            <= 1.5 * step and any(across_join(mine)
+                                  for mine in face_ids.values())
+        index = np.empty(m, int)
+        index[order] = np.arange(m)
+        runs = {}
+        for f, mine in face_ids.items():
+            at = sorted(int(index[s]) for s in mine)
+            first, last = at[0], at[-1]
+            if cyclic:
+                # the run may wrap past the start: it begins after the
+                # widest gap between its spots
+                gaps = [(at[(k + 1) % len(at)] - at[k]) % m
+                        for k in range(len(at))]
+                k = int(np.argmax(gaps))
+                if gaps[k] > 1:
+                    first, last = at[(k + 1) % len(at)], at[k]
+                runs[f] = (first, (last - first) % m)
+            else:
+                runs[f] = (first, last - first)
+            if runs[f][1] < 1:
+                return None
+        return spots[order], cyclic, runs, traced[order]
+
+    def _profile_rounds(self, members, profile, axis, u, v, more):
+        pts, cyclic, faces, traced = profile
+        m = len(pts)
+        n = m if cyclic else m - 1          # segments
+        size = max(float(np.abs(pts).max()), 1.0)
+        # an arc a CAD export samples sits on its circle to the float it
+        # stores; a few points off a spline only come near one
+        snug = max(ARC_TOLERANCE, 4e-7 * size)
+        width = [float(np.linalg.norm(pts[(k + 1) % m] - pts[k]))
+                 for k in range(n)]
+
+        def points(i, j):
+            return np.array([pts[k % m] for k in range(i, j + 1)])
+
+        long = 2 * MIN_FACES
+        # a corner on a cut the CAD traced sits only as close as its curve
+        # was traced, up to the drawing tolerance
+        slack = np.where(traced, self.tol, snug)
+
+        def arc(i, j):
+            xy = points(i, j)
+            room = np.array([slack[k % m] for k in range(i, j + 1)])
+            exact = room <= snug
+            # the circle is the one the exact corners lie on, when they
+            # alone hold one
+            fit = _circle(xy[exact] if exact.sum() >= 4 else xy, self.tol)
+            if fit is None:
+                return None
+            cx, cy, radius, _dev = fit
+            off = np.abs(np.hypot(*(xy - (cx, cy)).T) - radius)
+            return fit if (off <= room).all() else None
+
+        runs = []           # segments (first, past the last), in order
+        if cyclic and arc(0, n) is not None:
+            runs = [(0, n)]
+        else:
+            i = 0
+            while i + MIN_FACES <= n:
+                j = i + MIN_FACES
+                if arc(i, j) is None:
+                    i += 1
+                    continue
+                while j < n and arc(i, j + 1) is not None:
+                    j += 1
+                runs.append((i, j))
+                i = j
+            if cyclic and len(runs) > 1 and runs[0][0] == 0 \
+                    and runs[-1][1] == n \
+                    and arc(runs[-1][0], n + runs[0][1]) is not None:
+                runs = [(runs[-1][0], n + runs[0][1])] + runs[1:-1]
+
+        def in_run(k, but=None):
+            return any(a <= k < b or a <= k + n < b
+                       for a, b in runs if (a, b) != but)
+
+        # a short run among the narrow segments of a spline happens to fit
+        # a circle; a fillet's few run between wide flat faces or arcs
+        def narrow_beside(i, j):
+            widest = max(width[k % n] for k in range(i, j))
+            for k in (i - 1, j):
+                if not cyclic and not 0 <= k < n:
+                    continue
+                if not in_run(k % n, (i, j)) and \
+                        width[k % n] <= 3 * widest:
+                    return True
+            return False
+
+        # a CAD export cuts an arc into equal chords; a few of a spline's
+        # come near a circle too, but their lengths follow its bends
+        def even(i, j):
+            chords = [width[k % n] for k in range(i, j)]
+            return j - i >= long or \
+                max(chords) <= 1.02 * min(chords) + self.tol
+
+        runs = [(i, j) for i, j in runs if even(i, j)
+                and (j - i > MIN_FACES or not narrow_beside(i, j))]
+
+        # the segments left, in stretches; one face alone across a segment
+        # many times wider than its neighbours is a flat face, which a
+        # spline would bulge across
+        alone = {}
+        for f, (a, c) in faces.items():
+            for k in range(a, a + c):
+                alone[k % n] = f if k % n not in alone and c == 1 else None
+
+        def flat(k):
+            near = [width[q % n] for q in (k - 1, k + 1)
+                    if (cyclic or 0 <= q < n) and not in_run(q % n)]
+            return alone.get(k) is not None and bool(near) \
+                and width[k] > 4 * max(near)
+
+        start = 0
+        if cyclic:
+            start = runs[0][1] % n if runs else next(
+                ((k + 1) % n for k in range(n) if flat(k)), 0)
+        stretches, now = [], []
+        for k in [(start + q) % n for q in range(n)]:
+            if in_run(k) or flat(k):
+                if now:
+                    stretches.append(now)
+                now = []
+            else:
+                now.append(k)
+        if now:
+            stretches.append(now)
+
+        def faces_on(first, count):
+            """The faces whose segments all lie in this run of them."""
+            if count >= n:
+                return list(faces)
+            return [f for f, (a, c) in faces.items()
+                    if (a - first) % m + c <= count
+                    and (cyclic or a >= first)]
+
+        out = []
+        for i, j in runs:
+            part = faces_on(i % m, j - i)
+            cx, cy, radius, _dev = arc(i, j)
+            if part:
+                found = self.bounded(part, _cylinder(
+                    axis, cx * u + cy * v, radius))
+                if found is not None:
+                    out.append(found)
+        for stretch in stretches:
+            if len(stretch) < MIN_FACES + 1:
+                continue
+            whole = cyclic and not runs and len(stretch) == n
+            if whole:
+                xy, part = pts, list(faces)
+            else:
+                xy = np.array([pts[stretch[0]]]
+                              + [pts[(k + 1) % m] for k in stretch])
+                part = faces_on(stretch[0], len(stretch))
+            shape = _extrusion(axis, u, v, xy, whole) if part else None
+            if shape is not None and more:
+                # a facet of a fillet running into the wall's corner may
+                # touch the wall with all its corners, but faces elsewhere
+                # and a fillet's first facets off the wall's top lie on it
+                # within the tolerance, but above it
+                lo = math.cos(math.radians(MAX_TURN))
+                heights = self.corners(part) @ axis
+                low, high = heights.min() - self.tol, heights.max() + self.tol
+                within = [f for f in more
+                          if low <= float((self.corners([f]) @ axis).min())
+                          and float((self.corners([f]) @ axis).max()) <= high]
+                sides = shape["across"](
+                    [self.centroid(f) for f in within], facing=True) \
+                    if within else []
+                facing = {f for f, s in zip(within, sides)
+                          if abs(float(self.normals[f] @ s)) >= lo}
+                part = self._grow(shape, part, facing | set(part))
+                found = self.bounded(part, shape)
+                if found is not None:
+                    out.append(found)
+        return out
+
+    def _circle_runs(self, chain, cyclic, axis, u, v):
         flat = {}
         for m in chain:
             c = self.corners([m])
@@ -1116,6 +1904,37 @@ class _Region:
         for e in self.boundary(part):
             ends = self.ends[e]
             h, rho = _axial(ends, axis, centre)
+            if kind == "roll":
+                # a line round the wall at one height, or a cross-section
+                # of the ball's path
+                d, hh, past = shape["where"](ends)
+                if abs(h[0] - h[1]) <= tol and not past.any() and \
+                        float(shape["off"](ends).max()) <= tol:
+                    caps[e] = (0.5 * float(h[0] + h[1]), 0.0)
+                    continue
+                feet = []
+                for q in ends:
+                    flat = q - (q @ axis) * axis
+                    t, _dist = _foot(shape["profile"], flat)
+                    feet.append(None if t is None else shape["profile"]
+                                .Value(t))
+                if all(f is not None for f in feet) and \
+                        feet[0].Distance(feet[1]) <= tol:
+                    sides.append(e)
+                else:
+                    other.append(e)
+                continue
+            if kind == "extrusion":
+                # across the axis on the profile, or straight along it
+                d = ends[1] - ends[0]
+                if abs(h[0] - h[1]) <= tol and \
+                        float(shape["off"](ends).max()) <= tol:
+                    caps[e] = (0.5 * float(h[0] + h[1]), 0.0)
+                elif float(np.linalg.norm(np.cross(d, axis))) <= tol:
+                    sides.append(e)
+                else:
+                    other.append(e)
+                continue
             if abs(h[0] - h[1]) <= tol:
                 level = 0.5 * float(h[0] + h[1])
                 radius = shape["radius_for"](level, float(rho.mean()), tol)
@@ -1133,7 +1952,7 @@ class _Region:
                     sides.append(e)
                     continue
             other.append(e)
-        cuts = self._cuts(part, other, caps, sides)
+        cuts = self._cuts(part, other, caps, sides, kind == "roll")
         if cuts is None:
             return None
         circles = _circles(caps, tol)
@@ -1150,7 +1969,7 @@ class _Region:
         mids = np.array([self.centroid(f) for f in part])
         mh, mrho = _axial(mids, axis, centre)
         heights = sorted({c[0] for c in circles})
-        if kind == "cylinder":
+        if kind in ("cylinder", "extrusion", "roll"):
             if len(circles) != 2 or len(heights) != 2:
                 return None
             ends = (heights[0], heights[1])
@@ -1191,7 +2010,7 @@ class _Region:
                                     <= ends[1] + tol):
             return None
         span = None
-        if sides:
+        if sides and kind not in ("extrusion", "roll"):
             angles = []
             for e in sides:
                 # the end off the axis: at a pole the angle is anything
@@ -1213,11 +2032,13 @@ class _Region:
                       "cuts": {}, "tol": tol})
         return found
 
-    def _cuts(self, part, other, caps, sides):
+    def _cuts(self, part, other, caps, sides, mitred=False):
         """The border where another face cuts across the round, {edge: the
         face across}, or None when the odd edges are only a frayed seam:
         a cut creases somewhere along its run, a seam stays tangent.
-        Caps and sides on a face that cuts are part of the cut."""
+        Caps and sides on a face that cuts are part of the cut. Two
+        fillets `mitred` where they meet at a corner run tangent at their
+        top, so most of that seam may be smooth."""
         if not other:
             return {}
         inside = set(part)
@@ -1257,7 +2078,7 @@ class _Region:
         smooth = sum(float(self.normals[next(
             f for f in self.edge_faces[e] if f in inside)]
             @ self.normals[across[e]]) >= lo for e in other)
-        if smooth * 2 > len(other):
+        if smooth * 2 > len(other) and not mitred:
             return None
         cutting = set(across.values())
         for e in list(caps) + list(sides):
@@ -1414,6 +2235,13 @@ def _surface(rnd, corners=None):
                           Geom_SphericalSurface, Geom_ToroidalSurface)
     from .occ import gp_Ax3
     kind = rnd["kind"]
+    if kind == "roll":
+        return _roll_surface(rnd)
+    if kind == "extrusion":
+        from OCP.Geom import Geom_SurfaceOfLinearExtrusion
+        from .occ import gp_Dir
+        return Geom_SurfaceOfLinearExtrusion(rnd["profile"],
+                                             gp_Dir(*rnd["axis"]))
     if kind == "cylinder":
         return Geom_CylindricalSurface(gp_Ax3(_frame(rnd, 0.0)),
                                        rnd["radius"])
@@ -1432,6 +2260,23 @@ def _surface(rnd, corners=None):
                                 rnd["minor"])
 
 
+def _roll_surface(rnd):
+    """The ball's sweep between the line it touches the wall along and
+    the one it leaves the far face along."""
+    from OCP.GeomFill import GeomFill_Pipe
+    lo, hi = rnd["ends"] if rnd.get("ends") else (
+        rnd["level"], rnd["level"] + rnd["radius"])
+    far = hi if abs(hi - rnd["level"]) > abs(lo - rnd["level"]) else lo
+    path = _profile_at(rnd, rnd["level"], rnd["bend"])
+    wall = _profile_at(rnd, rnd["level"])
+    face = _profile_at(rnd, far, rnd["bend"])
+    pipe = GeomFill_Pipe(path, wall, face, rnd["radius"])
+    pipe.Perform(1e-6, False)
+    if not pipe.IsDone():
+        return None
+    return pipe.Surface()
+
+
 def _round_face(rnd, normals, loops):
     """The exact face, turned the way the facets it replaces faced."""
     from .occ import BRepBuilderAPI_MakeFace
@@ -1439,7 +2284,11 @@ def _round_face(rnd, normals, loops):
     h0, h1 = rnd["ends"]
     kind = rnd["kind"]
     surf = _surface(rnd)
-    if kind == "cone":
+    if kind == "extrusion":
+        a0 = rnd["profile"].FirstParameter()
+        a1 = rnd["profile"].LastParameter()
+        v0, v1 = h0, h1
+    elif kind == "cone":
         angle = math.atan(rnd["k"])
         r0, r1 = rnd["radius_for"](h0, 0), rnd["radius_for"](h1, 0)
         ref, other = (h0, h1) if r0 >= r1 else (h1, h0)
@@ -1486,12 +2335,24 @@ class _Curves:
     once: circles across a round's axis, and where two faces cut."""
 
     def __init__(self, rounds, faces, region, tolerance):
+        self.corners = {}
         self.rounds = rounds
         self.faces = faces
         self.region = region
         self.tol = tolerance
         self._surfaces = {}
         self._meets = {}
+
+    def at(self, p):
+        """The corner as all its faces take it."""
+        return self.corners.get(_corner_key(p, self.tol), p)
+
+    def moved(self, points):
+        """The settled corners among the points, for a face's signature."""
+        return tuple(sorted({tuple(np.round(self.corners[k], 9))
+                             for k in (_corner_key(p, self.tol)
+                                       for p in points)
+                             if k in self.corners}))
 
     def surface(self, r):
         if r not in self._surfaces:
@@ -1542,7 +2403,13 @@ class _Curves:
         return self._surfaces["near", r]
 
     def circle(self, r, h, radius):
+        """The round's circle at height h, or an extrusion's profile."""
         from OCP.Geom import Geom_Circle
+        rnd = self.rounds[r]
+        if rnd["kind"] == "extrusion":
+            return _profile_at(rnd, h)
+        if rnd["kind"] == "roll":
+            return _profile_at(rnd, h, _roll_offset(rnd, h))
         if radius <= 1e-9:
             return None
         return Geom_Circle(_frame(self.rounds[r], h), radius)
@@ -1834,7 +2701,7 @@ def _runs(keys, same):
     return pieces
 
 
-def _wire_of(pts, keys, curve_of, same=None):
+def _wire_of(pts, keys, curve_of, same=None, lines=None):
     """A closed wire round the loop `pts`: each run of edges with a key
     along the curve `curve_of` gives it, or along the pieces of curve it
     gives edge by edge; the rest straight, as the mesh had it."""
@@ -1883,6 +2750,21 @@ def _wire_of(pts, keys, curve_of, same=None):
                         segments.append((k, 1, curve))
             else:
                 segments.append((run[0], len(run), got))
+        # where a curve runs into a straight edge between two flat faces,
+        # the corner is where it meets the line those two meet along: the
+        # mesh's corner there is only as close as the CAD traced it, and
+        # the face across has to find the same one
+        pts = [np.asarray(p, float) for p in pts]
+        straight = {seg[0] for seg in segments if seg[2] is None}
+        for first, count, curve in segments if lines else ():
+            if curve is None:
+                continue
+            end = (first + count) % n
+            for k, edge in ((first, (first - 1) % n), (end, end)):
+                if edge in straight and lines[edge] is not None:
+                    met = _meeting(curve, lines[edge], pts[k])
+                    if met is not None:
+                        pts[k] = met
         # two curves in a row share one corner between them
         shared = {}
         for s, seg in enumerate(segments):
@@ -1941,7 +2823,149 @@ def _wire_of(pts, keys, curve_of, same=None):
     return mk.Wire()
 
 
-def _rebuilt_plane(face, normal, loops, border, curve_of):
+def _meeting(curve, line, near):
+    """The point of the curve nearest the line, where that is near `near`:
+    where the curve crosses the line, or touches it running tangent, which
+    the kernel's extrema miss."""
+    from .occ import gp_Pnt, gp_Vec
+    t, gap = _foot(curve, near)
+    if t is None or gap > 0.01:
+        return None
+    p, d = gp_Pnt(), gp_Vec()
+    curve.D1(t, p, d)
+    if d.Magnitude() < 1e-12:
+        return None
+    lin = line.Lin()
+    o = lin.Location()
+    o = np.array([o.X(), o.Y(), o.Z()])
+    u = lin.Direction()
+    u = np.array([u.X(), u.Y(), u.Z()])
+    lo, hi = curve.FirstParameter(), curve.LastParameter()
+    reach = 0.02 / d.Magnitude()
+    best = t
+    for _ in range(3):
+        ts = np.clip(np.linspace(best - reach, best + reach, 41), lo, hi)
+        q = np.array([[c.X(), c.Y(), c.Z()] for c in map(curve.Value, ts)])
+        w = q - o
+        off = np.linalg.norm(w - np.outer(w @ u, u), axis=1)
+        best = float(ts[int(off.argmin())])
+        reach /= 10
+    q = curve.Value(best)
+    q = np.array([q.X(), q.Y(), q.Z()])
+    w = q - o
+    if np.linalg.norm(w - (w @ u) * u) > 1e-3 or \
+            np.linalg.norm(q - near) > 0.01:
+        return None
+    return q
+
+
+def _flat_meeting(surface, other):
+    """The line two planes meet along, or None when they are parallel."""
+    from OCP.GeomAPI import GeomAPI_IntSS
+    try:
+        meet = GeomAPI_IntSS(surface, other, 1e-7)
+        if meet.IsDone() and meet.NbLines():
+            return meet.Line(1)
+    except Exception:                                     # noqa: BLE001
+        pass
+    return None
+
+
+def _meeting_corners(faces, loops, rounds, owner, curves, tolerance):
+    """{corner key: the point} for each corner where a fillet rolled along
+    a wall meets two more faces: the mesh's corner there is only as close
+    as the CAD traced it, so it is settled onto all of them, and every face
+    takes the same one."""
+    from .occ import BRep_Tool
+    at = {}
+    for i, face_loops in enumerate(loops):
+        who = ("round", owner[i]) if i in owner else ("face", i)
+        for _o, loop in face_loops:
+            for _e, p in loop:
+                spot = at.setdefault(_corner_key(p, tolerance), [p, set()])
+                spot[1].add(who)
+    out = {}
+    for key, (p, who) in at.items():
+        if len(who) < 3 or not any(
+                w[0] == "round" and rounds[w[1]]["kind"] == "roll"
+                for w in who):
+            continue
+        try:
+            surfaces = [curves.surface(w[1]) if w[0] == "round"
+                        else BRep_Tool.Surface_s(faces[w[1]]) for w in who]
+        except Exception:                                 # noqa: BLE001
+            continue
+        q = _settled(p, surfaces)
+        if q is None:
+            q = _crossing_in_plane(p, who, rounds, faces, curves)
+        if q is not None and np.linalg.norm(q - p) <= 10 * tolerance:
+            out[key] = q
+    return out
+
+
+def _crossing_in_plane(p, who, rounds, faces, curves):
+    """Where the rounds at a corner all run tangent into a flat face, the
+    surfaces barely say where the corner is, but the lines they touch the
+    face along cross there."""
+    from OCP.Geom import Geom_Line
+    from .occ import gp_Dir, gp_Pnt
+    flats = [w[1] for w in who if w[0] == "face"]
+    if len(flats) != 1:
+        return None
+    normal = _plane_normal(faces[flats[0]])
+    if normal is None:
+        return None
+    lines = []
+    for w in who:
+        if w[0] != "round":
+            continue
+        rnd = rounds[w[1]]
+        axis = rnd["axis"]
+        if rnd["kind"] in ("roll", "extrusion") and \
+                abs(float(normal @ axis)) >= 1 - 1e-6:
+            lines.append(curves.circle(w[1], float(p @ axis), 0.0))
+        elif rnd["kind"] == "cylinder" and abs(float(normal @ axis)) <= 1e-6:
+            d = p - rnd["centre"]
+            foot = rnd["centre"] + (d @ axis) * axis
+            side = normal if normal @ d > 0 else -normal
+            lines.append(Geom_Line(gp_Pnt(*(foot + rnd["radius"] * side)),
+                                   gp_Dir(*axis)))
+    if len(lines) != 2 or any(c is None for c in lines):
+        return None
+    a = _meeting(lines[0], lines[1], p) if isinstance(lines[1], Geom_Line) \
+        else _meeting(lines[1], lines[0], p) if isinstance(
+            lines[0], Geom_Line) else None
+    return a
+
+
+def _corner_key(p, tolerance):
+    return tuple(np.round(np.asarray(p) / tolerance).astype(int))
+
+
+def _settled(p, surfaces, steps=60):
+    """The point on all the surfaces near p, found by stepping onto each in
+    turn; None when they do not meet there."""
+    from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf
+    from .occ import gp_Pnt
+    p = np.asarray(p, float)
+    for _ in range(steps):
+        start = p
+        for surface in surfaces:
+            proj = GeomAPI_ProjectPointOnSurf(gp_Pnt(*p), surface)
+            if not proj.NbPoints():
+                return None
+            q = proj.NearestPoint()
+            p = np.array([q.X(), q.Y(), q.Z()])
+        if np.linalg.norm(p - start) <= 1e-9:
+            break
+    for surface in surfaces:
+        proj = GeomAPI_ProjectPointOnSurf(gp_Pnt(*p), surface)
+        if not proj.NbPoints() or proj.LowerDistance() > 1e-6:
+            return None
+    return p
+
+
+def _rebuilt_plane(face, normal, loops, border, curve_of, plane_of=None):
     """A flat face again, with each run of its polygon along a round
     face's border put back as the arc, circle or cut it stood for."""
     from OCP.ShapeFix import ShapeFix_Face
@@ -1949,8 +2973,14 @@ def _rebuilt_plane(face, normal, loops, border, curve_of):
 
     wires = []
     for outer, loop in loops:
+        lines = []
+        for e, _p in loop:
+            other = plane_of(e) if plane_of else None
+            lines.append(None if other is None else _flat_meeting(
+                BRep_Tool.Surface_s(face), other))
         wire = _wire_of([p for _e, p in loop],
-                        [border.get(e) for e, _p in loop], curve_of)
+                        [border.get(e) for e, _p in loop], curve_of,
+                        lines=lines)
         if wire is None:
             return None
         wires.append((outer, wire))
@@ -2032,6 +3062,29 @@ def _boundary_loops(edges, ends, tolerance):
     return loops
 
 
+def _roll_ring(rnd, point):
+    """The roll's cross-section through the point: the circle the ball's
+    edge draws there."""
+    from OCP.Geom import Geom_Circle
+    from .occ import gp_Ax2, gp_Dir, gp_Pnt, gp_Vec
+    axis = rnd["axis"]
+    t, _d = _foot(rnd["profile"], point - (point @ axis) * axis)
+    if t is None:
+        return None
+    p, tangent = gp_Pnt(), gp_Vec()
+    rnd["profile"].D1(t, p, tangent)
+    tangent = np.array([tangent.X(), tangent.Y(), tangent.Z()])
+    size = float(np.linalg.norm(tangent))
+    if size < 1e-12:
+        return None
+    tangent /= size
+    side = np.cross(tangent, axis)
+    centre = np.array([p.X(), p.Y(), p.Z()]) + rnd["bend"] * side \
+        + rnd["level"] * axis
+    return Geom_Circle(gp_Ax2(gp_Pnt(*centre), gp_Dir(*tangent),
+                              gp_Dir(*side)), rnd["radius"])
+
+
 def _wired_round_face(r, rnd, curves, region, owner):
     """A round face cut across by other faces, built from its border:
     circles across the axis, sides along it, and the cuts."""
@@ -2044,6 +3097,14 @@ def _wired_round_face(r, rnd, curves, region, owner):
     def side_key(ro, e):
         o = curves.rounds[ro]
         c, a = o["centre"], o["axis"]
+        if o["kind"] == "extrusion":
+            p = region.ends[e][0]
+            p = p - (p @ a) * a
+            return ("line", ro) + tuple(np.round(p / o["tol"]).astype(int))
+        if o["kind"] == "roll":
+            t, _d = _foot(o["profile"], region.ends[e][0]
+                          - (region.ends[e][0] @ a) * a)
+            return ("ring", ro, round(t / max(o["tol"], 1e-9)))
         p = max(region.ends[e], key=lambda q: np.linalg.norm(
             (q - c) - ((q - c) @ a) * a))
         d = (p - c) - ((p - c) @ a) * a
@@ -2069,6 +3130,7 @@ def _wired_round_face(r, rnd, curves, region, owner):
     loops = _boundary_loops(list(keys), region.ends, rnd["tol"])
     if not loops:
         return None
+    loops = [(chain, [curves.at(p) for p in pts]) for chain, pts in loops]
 
     def same(a, b):
         if a is None or b is None or a[0] != b[0]:
@@ -2084,6 +3146,13 @@ def _wired_round_face(r, rnd, curves, region, owner):
             return curves.circle(*key[1:])
         if kind == "cut":
             return curves.cut(r, key[1], pts)
+        if kind == "ring":
+            return _roll_ring(curves.rounds[key[1]], pts[0])
+        if kind == "line":
+            d = pts[-1] - pts[0]
+            if np.linalg.norm(d) < 1e-12:
+                return None
+            return Geom_Line(gp_Pnt(*pts[0]), gp_Dir(*d))
         # a side: along a cylinder or cone straight, round a torus or
         # sphere a meridian
         o = curves.rounds[key[1]]
