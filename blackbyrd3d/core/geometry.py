@@ -4367,8 +4367,11 @@ def offset_face(shape, face_index: int, distance: float) -> TopoDS_Shape:
         raise GeometryError("The face did not move")
     if not _far_faces_stay(shape, out, [face_index]):
         raise GeometryError("Moving the face carried faces it does not touch")
-    # a move stretches what is there; new walls would be an extrusion
-    if len(faces_of(out)) > len(faces_of(shape)):
+    # a move stretches what is there; new walls would be an extrusion. A
+    # push or pull can leave walls split along their old edges, no new ones
+    if len(faces_of(out)) > len(faces_of(shape)) and len(faces_of(
+            merge_coplanar_faces(out))) > len(faces_of(
+            merge_coplanar_faces(shape))):
         raise GeometryError("Moving the face would raise new walls")
     return out
 
