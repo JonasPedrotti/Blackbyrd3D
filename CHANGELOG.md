@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Zoom Selected frames picked points.** Points held with Ctrl+Shift and
+  points picked out of a scan are framed instead of "Nothing selected".
+
 ## 0.22.0
 
 - **MergeAllCoplanarFaces takes caps on twisted faces.** A cap over a notch
