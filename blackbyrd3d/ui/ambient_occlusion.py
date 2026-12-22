@@ -29,6 +29,22 @@ RADIUS_PX = 60.0
 STRENGTH = 1.2
 AMOUNT = 0.5
 
+#: A parallel view zoomed in so far that the search radius spans fewer
+#: depth steps than this shades noise, so the occlusion fades out there.
+STEPS_FADED, STEPS_FULL = 16.0, 64.0
+
+
+def fade(proj, height: int, pixel_ratio: float = 1.0) -> float:
+    """How much occlusion the depth buffer can still carry, 0 to 1."""
+    proj = np.asarray(proj, np.float64)
+    if proj[3, 3] == 0.0 or proj[2, 2] == 0.0 or height <= 0:
+        return 1.0
+    radius = RADIUS_PX * pixel_ratio * 2.0 / (abs(proj[1, 1]) * height)
+    steps = radius * abs(proj[2, 2]) * 2.0 ** 23
+    return float(np.clip((steps - STEPS_FADED) / (STEPS_FULL - STEPS_FADED),
+                         0.0, 1.0))
+
+
 QUAD_VERT = """
 #version 330 core
 layout(location=0) in vec2 pos;
@@ -269,7 +285,8 @@ class AmbientOcclusion:
         self._common(prog, proj32, inv, texel, px_to_view)
         GL.glUniform1i(loc(prog, "uAO"), 1)
         GL.glUniform1f(loc(prog, "uStrength"), STRENGTH)
-        GL.glUniform1f(loc(prog, "uAmount"), AMOUNT)
+        GL.glUniform1f(loc(prog, "uAmount"),
+                       AMOUNT * fade(proj, h, pixel_ratio))
         GL.glActiveTexture(GL.GL_TEXTURE1)
 
         GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, self.blur_fbo)

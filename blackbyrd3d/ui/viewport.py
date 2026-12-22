@@ -39,6 +39,7 @@ from ..utils.math3d import (ANCHOR_NEAR, normalize,
                             ray_triangle_hits)
 from ..utils.ui_thread import poster
 from . import gpu_share, theme, vao_guard
+from .ambient_occlusion import fade as ao_fade
 from .camera import (
     STANDARD_VIEWS,
     Camera,
@@ -2560,7 +2561,8 @@ class Viewport(QOpenGLWidget):
         if not self._scene_cached(scene_key):
             if self.grid_visible:
                 self._draw_grid(mvp64)
-            occlude = self.shows_ambient_occlusion()
+            occlude = (self.shows_ambient_occlusion()
+                       and ao_fade(proj, h) > 0.0)
             self._ao_draws = [] if occlude else None
             self._ao_caps = [] if occlude else None
             try:
@@ -5581,19 +5583,37 @@ class Viewport(QOpenGLWidget):
             (GL.glEnable if k < len(others) else GL.glDisable)(
                 GL.GL_CLIP_DISTANCE0 + k)
         origin = np.asarray(plane.origin, float)
+        # laid out from the middle of the picture, so the hatch is counted
+        # in small numbers wherever on the plane the view is
+        middle = _caps.sheet_middle(mvp, origin, plane.normal)
+        at = (np.zeros(2) if middle is None else
+              np.array([(middle - origin) @ plane.u,
+                        (middle - origin) @ plane.v]))
+        middle = origin + plane.u * at[0] + plane.v * at[1]
+        extent = extent + float(np.linalg.norm(at))
+        parallel = np.allclose(np.asarray(mvp, float)[3, :3], 0.0)
+        if parallel and ppu > 0:
+            w, h = self._target_size()
+            extent = min(extent, 2.0 * math.hypot(w, h) / ppu)
         prog = self._cap_prog
         self._use(prog)
         GL.glUniformMatrix4fv(self._uloc(prog, "uMVP"), 1, GL.GL_TRUE,
-                              anchored(mvp, origin))
+                              anchored(mvp, middle))
         GL.glUniform3f(self._uloc(prog, "uU"), *plane.u)
         GL.glUniform3f(self._uloc(prog, "uV"), *plane.v)
         GL.glUniform1i(self._uloc(prog, "uClipCount"), len(others))
         if others:
             GL.glUniform4fv(self._uloc(prog, "uClips"), len(others),
-                            np.asarray(anchored_clips(others, origin),
+                            np.asarray(anchored_clips(others, middle),
                                        np.float32))
         period = self._cap_period(style.spacing_mm, ppu)
         pattern = style.pattern if period else _caps.PLAIN
+        if period:
+            shift, fam_c = _caps.hatch_shifts(at, period, style.angle,
+                                              style.families)
+            GL.glUniform2f(self._uloc(prog, "uShift"), *shift)
+            GL.glUniform2fv(self._uloc(prog, "uFamC"), _caps.MAX_FAMILIES,
+                            fam_c)
         GL.glUniform1i(self._uloc(prog, "uPattern"), pattern)
         GL.glUniform1f(self._uloc(prog, "uPeriod"), period or 1.0)
         GL.glUniform1f(self._uloc(prog, "uAngle"), style.angle)
