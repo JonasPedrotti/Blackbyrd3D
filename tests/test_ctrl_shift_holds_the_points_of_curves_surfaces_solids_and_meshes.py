@@ -101,6 +101,8 @@ def test_a_solid_s_corner_and_a_mesh_s_point_are_held_too(pane):
     mesh = pane.scene.add(MeshShape(_sheet().vertices + [20, 0, 0],
                                     _sheet().triangles))
     _click(pane, (2.0, 2.0, 2.0))
+    # from above the corner is also its upright edge seen end on
+    pane._chooser.objectChosen.emit(box.id)
     _click(pane, (30.0, 10.0, 0.0))
     assert _held_at(pane, box) == [(2, 2, 2)]
     assert _held_at(pane, mesh) == [(30, 10, 0)]

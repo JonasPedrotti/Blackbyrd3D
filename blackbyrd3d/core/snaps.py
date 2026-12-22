@@ -108,6 +108,50 @@ def _clipped_segments(a3, b3, clip):
     return a3, b3, keep
 
 
+def parallel_lift(eye) -> float:
+    """How far a parallel view's eye plane has to move back to be in front
+    of everything drawn, or 0 when it already is."""
+    if getattr(eye, "projection", None) != "parallel":
+        return 0.0
+    planes = getattr(eye, "clip_planes", None)
+    if planes is None:
+        return 0.0
+    near = float(planes()[0])
+    return -near + 1.0 if near < 0 else 0.0
+
+
+class LiftedEye:
+    """An eye whose depths, and rays, start `lift` behind it."""
+
+    def __init__(self, eye, lift: float):
+        self._eye = eye
+        self._lift = lift
+
+    def __getattr__(self, name):
+        return getattr(self._eye, name)
+
+    def project(self, points, width, height, *args, **kwargs):
+        out = self._eye.project(points, width, height, *args, **kwargs)
+        out[:, 2] += self._lift
+        return out
+
+    def ray_through(self, px, py, width, height):
+        origin, direction = self._eye.ray_through(px, py, width, height)
+        return (np.asarray(origin, float)
+                - np.asarray(direction, float) * self._lift, direction)
+
+
+def lifted(eye):
+    """`eye` as it sees what a parallel view draws. Zoomed in, or in a model
+    far up the Z axis, a Top view's eye plane sinks into the model, and
+    what is above it, though drawn, would count as behind the eye: not
+    picked by a band and not snapped to."""
+    if isinstance(eye, LiftedEye):
+        return eye
+    lift = parallel_lift(eye)
+    return LiftedEye(eye, lift) if lift else eye
+
+
 def ahead_of_eye(a3, b3, camera, width, height):
     """Segments (N, 3) to (N, 3) with an end behind a perspective eye cut
     back to just before it. Zoomed in on a long edge, one end is behind
@@ -226,13 +270,20 @@ def _static_snap_points(shape, mesh=None) -> list[tuple[tuple, str]]:
         add(x, y, z, "point")
         return out
 
+    from OCP.BRep import BRep_Tool
     from OCP.GeomAbs import GeomAbs_CurveType
+    from .tolerance import tol
     for edge in geometry.edges_of(shape):
         try:
+            if BRep_Tool.Degenerated_s(edge):
+                continue                # a pole: no length to have a middle
             ad = occ.edge_adaptor(edge)
             t0, t1 = ad.FirstParameter(), ad.LastParameter()
             p0, p1 = ad.Value(t0), ad.Value(t1)
             closed = p0.Distance(p1) < 1e-9
+            if (p0.Distance(p1) < tol()
+                    and p0.Distance(ad.Value((t0 + t1) / 2)) < tol()):
+                continue
             if not closed:
                 add(p0.X(), p0.Y(), p0.Z(), "end")
                 add(p1.X(), p1.Y(), p1.Z(), "end")
@@ -1367,6 +1418,7 @@ class SnapIndex:
         drawn over the model, so nothing covers them or clips them away."""
         if not self.enabled:
             return None
+        camera = lifted(camera)
         objects = self._snappable()
         if exclude_ids:
             objects = [obj for obj in objects if obj.id not in exclude_ids]
@@ -1510,6 +1562,7 @@ class SnapIndex:
             ranked = sorted(in_range, key=lambda i: (
                 math.sqrt(d2[i]) + _PRIORITY_PX * _PRIORITY[kinds[i]],
                 scr[i, 2]))
+            ranked = _one_spot_first(ranked, scr, kinds)
             for i in ranked:
                 # what is being drawn sits over the model, never behind it
                 if (pending <= i < model_end and hidden is not None
@@ -1827,6 +1880,25 @@ def _point_key(p) -> tuple:
 def snap_points_for(shape) -> list[tuple[tuple, str]]:
     return [(p, k) for p, k in _static_snap_points(shape)
             if k in ("point", "end", "mid", "center")]
+
+
+# How near on the screen two snaps are drawn to count as one spot.
+_SAME_SPOT_PX = 2.0
+
+
+def _one_spot_first(ranked, scr, kinds) -> list:
+    """`ranked`, with the snaps drawn at the best one's spot first, by kind
+    and then nearest the eye. Points one above the other in Top, or a few
+    millimetres apart, are one spot on the screen: which of them the cursor
+    is a fraction of a pixel nearer to must not decide what is taken."""
+    if not ranked:
+        return ranked
+    spot = scr[ranked[0], :2]
+    here = [i for i in ranked
+            if math.hypot(*(scr[i, :2] - spot)) <= _SAME_SPOT_PX]
+    taken = set(here)
+    here.sort(key=lambda i: (_PRIORITY[kinds[i]], scr[i, 2]))
+    return here + [i for i in ranked if i not in taken]
 
 
 def _kinds_at(arr, kinds, ranked, best) -> list:
