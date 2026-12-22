@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Section hatches hold together zoomed in close.** A cap far from its
+  plane origin no longer turns to noise, hatch lines keep a minimum
+  spacing and stay hairlines, ambient occlusion fades where its depth
+  runs out, and zooming in stops where the picture still holds.
 - **Top views band and snap what stands above them.** Upright edges are
   held by a Ctrl+Shift band and snap, Ctrl+Shift on such an edge asks
   point or edge, and stacked snaps show the same names every time.

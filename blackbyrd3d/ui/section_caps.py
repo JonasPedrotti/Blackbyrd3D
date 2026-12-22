@@ -315,14 +315,62 @@ def pixels_per_unit(mvp, point, direction, width_px, height_px) -> float:
 
 def hatch_period(spacing_mm: float, px_per_unit: float):
     """The distance between a cap's hatch lines, in model units: about
-    CAP_PX_PER_MM pixels for each paper millimetre of the hatch's spacing,
-    rounded to a power of two. The lines are fixed to the plane, so they
-    keep still while the view turns, and a period that only ever doubles
-    or halves keeps them from crawling while it zooms."""
+    CAP_PX_PER_MM pixels for each paper millimetre of the hatch's spacing
+    at the least, rounded up to a power of two. The lines are fixed to the
+    plane, so they keep still while the view turns, and a period that only
+    ever doubles or halves keeps them from crawling while it zooms. Up, so
+    they never crowd closer than the spacing asks for."""
     if px_per_unit <= 0 or spacing_mm <= 0:
         return None
     units = spacing_mm * CAP_PX_PER_MM / px_per_unit
-    return float(2.0 ** round(math.log2(units)))
+    return float(2.0 ** math.ceil(math.log2(units) - 1e-9))
+
+
+def sheet_middle(mvp, origin, normal):
+    """Where the middle of the picture meets the plane, or None when the
+    plane is seen edge on. The cap's hatch is worked out from here: zoomed
+    in on a few millimetres of a plane whose origin is metres away, the
+    distance from the origin in hatch periods is past what the shader's
+    numbers can hold, and the lines fall apart into noise."""
+    # Solved for the step from the origin rather than by inverting the
+    # matrix: far from home and zoomed right in, the inverse loses the
+    # millimetres this is for.
+    m = np.asarray(mvp, float)
+    o = np.asarray(origin, float)
+    n = np.asarray(normal, float)
+    a = np.array([m[0, :3], m[1, :3], n])
+    b = np.array([-(m[0, :3] @ o + m[0, 3]), -(m[1, :3] @ o + m[1, 3]),
+                  0.0])
+    try:
+        step = np.linalg.solve(a, b)
+    except np.linalg.LinAlgError:
+        return None
+    if not np.all(np.isfinite(step)):
+        return None
+    return o + step
+
+
+def hatch_shifts(at, period: float, angle: float, families=()) -> tuple:
+    """(uShift, uFamC) for a sheet laid out from `at`, the plane's (u, v)
+    there: the hatch's phase at that point, worked out in full precision
+    and brought back within one repeat, so the lines are where they were."""
+    lp = np.asarray(at, float) / period
+    shift = (float((lp @ (-math.sin(angle), math.cos(angle))) % 1.0),
+             float((lp @ (math.cos(angle), math.sin(angle))) % 1.0))
+    fam = np.zeros((MAX_FAMILIES, 2), np.float32)
+    for i, (c, s, ox, oy, dx, dy, dashes) in enumerate(families):
+        q = lp - (ox, oy)
+        along = float(q @ (c, s))
+        across = float(q @ (-s, c))
+        if abs(dy) > 1e-6:
+            k = math.floor(across / dy + 0.5)
+            across -= k * dy
+            along -= k * dx
+        run = sum(abs(d) for d in dashes)
+        if dashes and run > 1e-6:
+            along %= run
+        fam[i] = (along, across)
+    return shift, fam
 
 
 def cap_quad(extent: float) -> np.ndarray:
@@ -389,11 +437,13 @@ uniform float uAngle;
 uniform int uFamilyCount;
 uniform vec4 uFamA[16];      // cos, sin, origin x, origin y
 uniform vec4 uFamB[16];      // step along, step across, run, dash count
+uniform vec2 uFamC[16];      // where the sheet's middle is, along and across
 uniform float uDash[128];    // 8 a family
+uniform vec2 uShift;         // the same for plain lines, in periods
 out vec4 frag;
-float lines(float t) {
-    float d = abs(fract(t / uPeriod + 0.5) - 0.5) * uPeriod;
-    float w = max(fwidth(t), 1e-6);
+float lines(float t, float shift) {
+    float d = abs(fract(t / uPeriod + shift + 0.5) - 0.5) * uPeriod;
+    float w = max(fwidth(t), uPeriod * 1e-6);
     return 1.0 - smoothstep(0.25 * w, w, d);    // a hairline, smoothed
 }
 // One family of a .pat pattern, in rows of the pattern: the nearest of
@@ -401,9 +451,8 @@ float lines(float t) {
 float family(int i, vec2 p) {
     vec4 a = uFamA[i];
     vec4 b = uFamB[i];
-    vec2 q = p - a.zw;
-    float along = dot(q, a.xy);
-    float across = dot(q, vec2(-a.y, a.x));
+    float along = dot(p, a.xy) + uFamC[i].x;
+    float across = dot(p, vec2(-a.y, a.x)) + uFamC[i].y;
     float row = abs(b.y) > 1e-6 ? floor(across / b.y + 0.5) : 0.0;
     float off = across - row * b.y;
     float w = max(fwidth(across), 1e-6);
@@ -436,9 +485,10 @@ float family(int i, vec2 p) {
 void main() {
     vec3 col = uFill;
     if (uPattern == 1 || uPattern == 2) {
-        float m = lines(dot(vUV, vec2(-sin(uAngle), cos(uAngle))));
+        float m = lines(dot(vUV, vec2(-sin(uAngle), cos(uAngle))), uShift.x);
         if (uPattern == 2)
-            m = max(m, lines(dot(vUV, vec2(cos(uAngle), sin(uAngle)))));
+            m = max(m, lines(dot(vUV, vec2(cos(uAngle), sin(uAngle))),
+                             uShift.y));
         col = mix(col, uLine.rgb, m * uLine.a);
     } else if (uPattern == 4) {
         vec2 p = vUV / uPeriod;
