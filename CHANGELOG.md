@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Motors and Shift+drag in Pose.** A joint can run at a speed or follow a
+  function, started with Play; Shift+drag in Pose pulls the whole chain.
 - **Gears and racks.** Gear lets one joint drive another at a ratio, read
   off the parts and changed in the Joints panel; either joint moves the
   other. Older releases open such files without the coupling.

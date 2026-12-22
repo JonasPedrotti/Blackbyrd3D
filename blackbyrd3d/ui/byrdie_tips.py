@@ -145,6 +145,19 @@ _joints_tab.sample = "drawer"
 _joints_tab.page = "Joints"
 
 
+def _play_button(window):
+    """The Joints panel's Play."""
+    panel = getattr(window, "joints_panel", None)
+    if panel is None or not panel.isVisible():
+        return None
+    return _beside_lists(window, _rect_of(window, panel.play_button)
+                         .adjusted(-3, -3, 3, 3))
+
+
+_play_button.sample = "motor"
+_play_button.page = "Joints"
+
+
 def _units_button(window):
     status = getattr(window, "_status_line", None)
     button = getattr(status, "units_button", None)
@@ -234,6 +247,8 @@ TIPS = [
      "<b>Click a row</b> to select it.", _structure_tab),
     ("<b>Joints</b> let parts turn and slide.<br>Join two with Hinge or "
      "Slider, then <b>drag here</b> to move them.", _joints_tab),
+    ("<b>Motors</b> run joints by themselves.<br>Set <b>Motor</b> under "
+     "a joint's limits, then <b>click Play</b>.", _play_button),
     ("<b>Click here</b> to change the units of the drawing.",
      _units_button),
     ("<b>Shortcuts</b>: give any command your own key.",
@@ -525,12 +540,18 @@ class TipCard(QFrame):
         while the next tip wants the same."""
         if self._sample is not None and self._sample[0] == which:
             return
+        if (which == "motor" and self._sample is not None
+                and self._sample[0] == "drawer"):
+            self._give_motor()
+            self._sample = ("motor", *self._sample[1:])
+            return
         self._remove_sample()
         scene = getattr(self.window_, "scene", None)
         if which is None or scene is None or scene.all():
             return
         add = {"cube": self._add_cube, "group": self._add_group,
-               "drawer": self._add_drawer, "curve": self._add_curve}[which]
+               "drawer": self._add_drawer, "motor": self._add_motor,
+               "curve": self._add_curve}[which]
         self._sample = (which, *add(scene))
 
     def _show_page(self, page):
@@ -625,6 +646,17 @@ class TipCard(QFrame):
         joints.all_home(scene)
         return [cabinet.id, drawer.id], layer_id
 
+    def _add_motor(self, scene):
+        """The drawer on its slider with a motor, to open and shut."""
+        out = self._add_drawer(scene)
+        self._give_motor()
+        return out
+
+    def _give_motor(self):
+        from ..core import joints
+        scene = self.window_.scene
+        joints.change(scene, scene.joints[-1].id, motor=(6.0, ""))
+
     def _remove_sample(self):
         if self._sample is None:
             return
@@ -632,7 +664,7 @@ class TipCard(QFrame):
         self._sample = None
         scene = self.window_.scene
         active = self.window_.processor.active
-        if active is not None and active.name == "pose":
+        if active is not None and active.name in ("pose", "play"):
             self.window_.processor.cancel()
         self.window_.selection.live_preview = None
         scene.joints = _without(scene.joints, ids)

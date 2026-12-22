@@ -1350,6 +1350,32 @@ def _pose(p):
     _arms(p, QPointF(11, 12.5), (212, 60), faded=(-32,))
 
 
+def _play(p):
+    """A wheel with the triangle of Play."""
+    _part(p, _cog(QPointF(9.0, 12.0), 6.2, 10))
+    tri = QPainterPath()
+    tri.moveTo(QPointF(12.5, 5.5))
+    tri.lineTo(QPointF(21.0, 11.0))
+    tri.lineTo(QPointF(12.5, 16.5))
+    tri.closeSubpath()
+    p.save()
+    p.setBrush(QBrush(_ACCENT))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawPath(tri)
+    p.restore()
+
+
+def _pause(p):
+    """A wheel with the two bars of Pause."""
+    _part(p, _cog(QPointF(9.0, 12.0), 6.2, 10))
+    p.save()
+    p.setBrush(QBrush(_ACCENT))
+    p.setPen(Qt.PenStyle.NoPen)
+    for x in (13.5, 18.0):
+        p.drawRect(QRectF(x, 5.5, 3.0, 11.0))
+    p.restore()
+
+
 def _cog(centre, r, teeth, turn=0.0):
     """A gear wheel with its hole."""
     wheel = _ellipse_path(QRectF(centre.x() - r, centre.y() - r, 2 * r, 2 * r))
@@ -1375,7 +1401,7 @@ def _gear(p):
 
 _DRAWERS = {
     "mate": _mate, "hinge": _joint, "slider": _slider, "pose": _pose,
-    "gear": _gear,
+    "gear": _gear, "play": _play,
     "point": _point, "points": _point, "line": _line, "polyline": _polyline, "curve": _curve, "circle": _circle, "ellipse": _ellipse,
     "arc": _arc, "rectangle": _rect, "text": _text, "extrude": _extrude, "revolve": _revolve,
     "loft": _loft, "planarsrf": _planar, "sweep1": _sweep1, "sweep2": _sweep2,
@@ -2043,7 +2069,8 @@ _LIST_GLYPHS = {"new": _btn_new, "sublayer": _btn_sublayer,
                 "remove": _btn_remove, "home": _btn_home,
                 "limits": _btn_limits, "hinge": _small(_joint),
                 "slider": _small(_slider), "pose": _small(_pose),
-                "gear": _small(_gear)}
+                "gear": _small(_gear), "play": _small(_play),
+                "pause": _small(_pause)}
 
 
 def list_icon(name: str) -> QIcon:

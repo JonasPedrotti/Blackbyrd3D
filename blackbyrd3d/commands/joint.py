@@ -18,6 +18,18 @@ NO_AXIS = ("That gives no axis. Pick a round face, a round edge or a "
 
 
 CLICK_PX = 4                    # less than this between press and release
+PULLED = "Pulled"               # the answer a Shift+drag gives Pose
+CHAIN_BUDGET = 0.008            # seconds a frame of Shift+drag may think
+
+
+def _shift_held() -> bool:
+    try:
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+    except ImportError:
+        return False
+    return bool(QApplication.keyboardModifiers()
+                & Qt.KeyboardModifier.ShiftModifier)
 
 
 def value_text(scene, joint, value: float) -> str:
@@ -164,7 +176,7 @@ def _join(ctx, kind):
             ctx.echo("The mechanism cannot bring those two together. "
                      "Nothing was changed.")
             return
-        parts = {i: joints.square(m) for i, m in link.parts().items()}
+        parts = joints.squared(link.parts())
         joints.place(scene, parts)
         _swing(ctx, link)
         m = parts.get(base.id, np.eye(4))
@@ -210,7 +222,9 @@ def _swing(ctx, link):
         return
     from PySide6.QtCore import QTimer
     timer, t0 = QTimer(window), time.monotonic()
-    back = {i: np.linalg.inv(m) for i, m in link.parts().items()}
+    inv = {}
+    back = {i: inv.setdefault(id(m), np.linalg.inv(m))
+            for i, m in link.parts().items()}
     seen = []
 
     def tick():
@@ -222,9 +236,15 @@ def _swing(ctx, link):
             ctx.selection.live_preview = None
         else:
             now = link.part_path(k * k * link.u)
-            ctx.selection.live_preview = {
-                i: joints.square(now.get(i, np.eye(4)) @ m)
-                for i, m in back.items()}
+            out, made = {}, {}      # a body's parts keep sharing a matrix
+            for i, m in back.items():
+                n = now.get(i)
+                key = (id(n), id(m))
+                if key not in made:
+                    made[key] = joints.square(
+                        (np.eye(4) if n is None else n) @ m)
+                out[i] = made[key]
+            ctx.selection.live_preview = out
         _repaint(ctx)
 
     timer.timeout.connect(tick)
@@ -297,6 +317,9 @@ class Hand:
         self._press = None              # where, until the cursor has moved
         self._taken = None              # (object id, joint) the puck moves
         self._pushed = None             # the pane, while the puck is off rest
+        self._chain = None              # (linkage, point, plane's normal)
+        self._aim = None                # (target, directions) of the last move
+        self.pulled = None              # where Shift+drag left the parts
 
     # -- what the pane calls --
 
@@ -328,6 +351,14 @@ class Hand:
         self._from = (np.asarray(at, float), self.value,
                       joints.moving(scene, joint)[1])
         self._link = joints.circle(scene, joint)
+        self._chain = self._aim = None
+        if _shift_held():
+            # the whole chain follows, in the plane facing the view
+            _o, way = pane.camera.ray_through(x, y, pane.width(),
+                                              pane.height())
+            way = np.asarray(way, float) / np.linalg.norm(way)
+            self._chain = (Linkage(scene, [obj_id]), np.asarray(at, float),
+                           way)
         self._held = obj_id
         self._press = (x, y)
         self._turned = 0.0
@@ -342,6 +373,9 @@ class Hand:
                 return
             self._press = None
         at, start, sense = self._from
+        if self._chain is not None:
+            self._reach(pane, x, y)
+            return
         if self._link is not None:
             self._pull(pane, x, y, at)
             return
@@ -357,7 +391,7 @@ class Hand:
         if self.joint.kind == joints.HINGE:
             value = round(value, 1)
         self.value = self.joint.clamped(value)
-        show(self.ctx, self.joint, self.value)
+        show(self.ctx, self.joint, self.value, pane=pane)
         pane.say_at(value_text(self.ctx.scene, self.joint, self.value), x, y)
 
     def _pull(self, pane, x, y, at):
@@ -371,7 +405,7 @@ class Hand:
                                        pane.height())[0][:2]
 
         def gap_at():
-            m = link.parts().get(self._held, np.eye(4))
+            m = link.placed(self._held)
             return float(np.hypot(*(seen(m[:3, :3] @ at + m[:3, 3])
                                     - np.array([x, y]))))
 
@@ -400,7 +434,30 @@ class Hand:
         link.led = self.joint.id
         done = joints.reached(link, i)
         self.value = done.value
-        _draw(self.ctx, done)
+        _draw(self.ctx, done, pane=pane)
+        self._light(done.blocker or self.joint)
+        pane.say_at(value_text(self.ctx.scene, self.joint, self.value), x, y)
+
+    def _reach(self, pane, x, y):
+        """Shift+drag: the point grabbed goes under the cursor as near as
+        all the joints before it let it, the part at its end leading."""
+        link, at, normal = self._chain
+        origin, way = pane.camera.ray_through(x, y, pane.width(),
+                                              pane.height())
+        origin, way = np.asarray(origin, float), np.asarray(way, float)
+        facing = float(way @ normal)
+        if abs(facing) < 1e-9:
+            return
+        target = origin + way * float((at - origin) @ normal) / facing
+        side = np.cross(normal, np.eye(3)[int(np.argmin(np.abs(normal)))])
+        side /= np.linalg.norm(side)
+        self._aim = (target, [side, np.cross(normal, side), normal])
+        # a few steps a frame keep it smooth; the next frames go on
+        link.pull(self._held, at, *self._aim, budget=CHAIN_BUDGET)
+        i = link.index.get(self.joint.id, 0)
+        done = joints.reached(link, i)
+        self.value = done.value
+        _draw(self.ctx, done, pane=pane)
         self._light(done.blocker or self.joint)
         pane.say_at(value_text(self.ctx.scene, self.joint, self.value), x, y)
 
@@ -413,7 +470,7 @@ class Hand:
             if lead is None:
                 break
             i, goes = lead
-            m = link.parts().get(self._held, np.eye(4))
+            m = link.placed(self._held)
             p = m[:3, :3] @ at + m[:3, 3]
             bit = 1e-3 * link.size
             px = seen(p)
@@ -435,6 +492,15 @@ class Hand:
         if self._from is None:
             return
         self._from = None
+        if self._chain is not None and self._press is None:
+            link, at, _normal = self._chain
+            if self._aim is not None:
+                link.pull(self._held, at, *self._aim, tries=200, budget=0.5)
+            self.pulled = link.parts()
+            self._chain = None
+            self.ctx.window.processor.provide_text(PULLED)
+            return
+        self._chain = None
         if self._press is not None:
             self._taken = (self._held, self.joint)
             self.ctx.window.processor.provide_text(f"{self.joint.name}=")
@@ -532,6 +598,7 @@ class Hand:
 
     def let_go(self):
         self._from = self._link = self._taken = self._pushed = None
+        self._chain = None
         self._light(None)
 
     def _joint_at(self, obj_id):
@@ -562,11 +629,10 @@ def _repaint(ctx):
 
 
 class Clashes:
-    """Marks the parts that run into others, a moment after they stop:
-    finding them takes a while on big parts. Those that ran into each other
-    when it was made are left alone."""
-
-    WAIT_MS = 150
+    """Marks the parts that run into others once they are let go. In the
+    app that is worked out a pair at a time between everything else, so
+    nothing waits for it. Those that ran into each other when it was made
+    are left alone."""
 
     def __init__(self, ctx):
         self.ctx = ctx
@@ -574,26 +640,39 @@ class Clashes:
                       if o.kind == "solid"}
         self.memo = {}
         self.said = frozenset()
+        self._steps = None
         self._timer = None
 
-    def soon(self):
+    def check(self, say: bool = False):
+        """Look again; at once where there is no app window."""
+        sel = self.ctx.selection
+        self._steps = (joints.clash_steps(
+            self.ctx.scene, getattr(sel, "live_preview", None) or {},
+            self.start, self.memo), say)
         window = getattr(self.ctx, "window", None)
         if window is None:
-            self.check()
+            while self._steps is not None:
+                self._step()
             return
         if self._timer is None:
             from PySide6.QtCore import QTimer
             self._timer = QTimer(window)
-            self._timer.setSingleShot(True)
-            self._timer.timeout.connect(self.check)
-        self._timer.start(self.WAIT_MS)
+            self._timer.timeout.connect(self._step)
+        self._timer.start(0)
 
-    def check(self, say: bool = False) -> frozenset:
+    def _step(self):
+        if self._steps is None:
+            return
+        steps, say = self._steps
+        try:
+            next(steps)
+            return
+        except StopIteration as done:
+            found = done.value
+        self._steps = None
         if self._timer is not None:
             self._timer.stop()
         sel = self.ctx.selection
-        found = joints.clashes(self.ctx.scene, sel.live_preview or {},
-                               self.start, self.memo)
         if found != (getattr(sel, "clashes", None) or frozenset()):
             sel.clashes = found or None
             _repaint(self.ctx)
@@ -602,9 +681,13 @@ class Clashes:
                             for i in found})
             self.ctx.echo(f"{', '.join(names)} run into each other.")
         self.said = found if say else self.said
-        return found
+
+    @property
+    def busy(self) -> bool:
+        return self._steps is not None
 
     def stop(self):
+        self._steps = None
         if self._timer is not None:
             self._timer.stop()
         if getattr(self.ctx.selection, "clashes", None):
@@ -612,30 +695,53 @@ class Clashes:
             _repaint(self.ctx)
 
 
-def _clashes_soon(ctx):
-    watch = getattr(ctx.selection, "clash_watch", None)
-    if watch is not None:
-        watch.soon()
-
-
-def show(ctx, joint, value: float, in_panel: bool = True):
-    """Draw the parts as they stand at `value`, with nothing changed yet."""
+def show(ctx, joint, value: float, in_panel: bool = True, pane=None):
+    """Draw the parts as they stand at `value`, with nothing changed yet,
+    at once in the `pane` a part is dragged in."""
     done = joints.reach(ctx.scene, joint, value)
-    _draw(ctx, done, None if in_panel else joint.id)
+    _draw(ctx, done, None if in_panel else joint.id, pane)
     return done
 
 
-def _draw(ctx, done, but=None):
+OTHER_PANE_MS = 40              # one pane not dragged in follows this often
+
+
+def _draw(ctx, done, but=None, pane=None):
     """Draw where a `Reach` brings the parts, and say so in the panel, `but`
     for the row the hand is on."""
     ctx.selection.live_preview = done.parts
-    _clashes_soon(ctx)
     panel = getattr(getattr(ctx, "window", None), "joints_panel", None)
     if panel is not None:
         for joint_id, value in done.values.items():
             if joint_id != but:
                 panel.show_value(joint_id, value)
-    _repaint(ctx)
+    if pane is None:
+        _repaint(ctx)
+        return
+    # each pane draws every moving part again: the one dragged in goes at
+    # once, the others take turns, so no frame draws them all
+    pane.update()
+    window = getattr(ctx, "window", None)
+    if window is None:
+        return
+    timer = getattr(window, "_other_panes_due", None)
+    if timer is None:
+        from PySide6.QtCore import QTimer
+        timer = window._other_panes_due = QTimer(window)
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda: _next_pane(window))
+    window._dragged_pane = pane
+    if not timer.isActive():
+        timer.start(OTHER_PANE_MS)
+
+
+def _next_pane(window):
+    others = [p for p in window.all_viewports()
+              if p is not getattr(window, "_dragged_pane", None)]
+    if others:
+        turn = getattr(window, "_pane_turn", 0) % len(others)
+        window._pane_turn = turn + 1
+        others[turn].update()
 
 
 def why_short(scene, joint, done) -> str | None:
@@ -828,8 +934,11 @@ def cmd_pose(ctx):
     number sets the joint moved last, a name and a number that one, as
     "Hinge 01=30". Home puts every joint back to its home, 0 unless the
     Joints panel sets another, Enter keeps the pose, Esc puts everything
-    back. Parts that run into others turn red a moment after they stop,
-    and are named when let go; those that did so before are left alone.
+    back. Shift+drag pulls the part with the whole chain before it, as the
+    bucket of an excavator arm: every joint on the way moves as little as
+    it takes, within its limits, and out of reach the part stops as near
+    as it gets. Parts that run into others turn red and are named when let go;
+    those that did so before are left alone.
     With a SpaceMouse, click a part and the puck moves it on its
     joint: turn the cap for a hinge, push it for a slider. A click beside
     the parts gives the puck back to the view."""
@@ -846,7 +955,7 @@ def cmd_pose(ctx):
     done = False
     try:
         while True:
-            prompt = "Drag a part on its joint"
+            prompt = "Drag a part on its joint, Shift for the whole chain"
             if hand.joint is not None:
                 now = value_text(scene, hand.joint, hand.joint.value())
                 prompt += f", or type {hand.joint.name} ({now})"
@@ -873,6 +982,12 @@ def cmd_pose(ctx):
 
 def _answer(ctx, hand, answer):
     scene = ctx.scene
+    if answer == PULLED:
+        if hand.pulled:
+            joints.place(scene, hand.pulled)
+            joints.follow(scene)
+        hand.pulled = None
+        return
     if answer == "Home":
         joints.all_home(scene)
         return
@@ -897,6 +1012,137 @@ def _answer(ctx, hand, answer):
             ctx.echo(short)
     except g.GeometryError as exc:
         ctx.echo(str(exc))
+
+
+class _Clock:
+    """The motors' time: runs on a timer in the app, stands still where
+    there is none, and moves the parts at each tick."""
+
+    TICK_MS = 33
+
+    def __init__(self, ctx, motors):
+        self.ctx, self.motors = ctx, motors
+        self.start = {j.id: j.value() for j in motors}
+        self.t, self.running = 0.0, False
+        self._since = None
+        self._timer = None
+        self.trouble = None
+
+    def go(self):
+        window = getattr(self.ctx, "window", None)
+        if window is None:
+            return
+        from PySide6.QtCore import QTimer
+        if self._timer is None:
+            self._timer = QTimer(window)
+            self._timer.timeout.connect(self._tick)
+        self.running, self._since = True, time.monotonic() - self.t
+        self._timer.start(self.TICK_MS)
+        self._say()
+
+    def pause(self):
+        if self._timer is not None:
+            self._timer.stop()
+        self.running = False
+        self._say()
+
+    def _say(self):
+        panel = getattr(getattr(self.ctx, "window", None), "joints_panel",
+                        None)
+        if panel is not None:
+            panel.motors_running(self.running)
+
+    def _tick(self):
+        self.to(time.monotonic() - self._since)
+        _repaint(self.ctx)
+
+    def to(self, t: float):
+        """Every motor where it is `t` seconds after the start."""
+        from ..core.motion import value_at
+        scene = self.ctx.scene
+        self.t = max(0.0, float(t))
+        if self.running:
+            self._since = time.monotonic() - self.t
+        with scene.batched():
+            for motor in self.motors:
+                joint = joints.find(scene, motor.id)
+                value = None if joint is None else value_at(
+                    joint, self.start[motor.id], self.t)
+                if value is None:
+                    continue
+                try:
+                    joints.set_value(scene, joint, value)
+                except g.GeometryError as exc:
+                    self.trouble = str(exc)
+                    self.pause()
+                    return
+
+
+@command("play", aliases=("motors", "animate"))
+def cmd_play(ctx):
+    """Run the motors: every hinge or slider whose Motor is set to Speed or
+    Function in the Joints panel, under Home, limits and motor, moves as
+    time goes on,
+    and all that is joined or geared to it follows. At a constant speed a
+    joint swings between its Min and Max, and runs on without them. A
+    Function gives the value at t seconds, angles in degrees, as
+    30*sin(360*t). Pause stops the clock, a typed number goes to that
+    second, Restart to the start. Enter keeps the pose, Esc puts
+    everything back. Parts that run into others turn red when it stands."""
+    scene = ctx.scene
+    motors = [j for j in joints.follow(scene) if j.motor and not j.drive
+              and joints.problem(scene, j) is None]
+    if not motors:
+        ctx.echo("No joint has a motor yet. In the Joints panel, open Home, "
+                 "limits and motor of one and set Motor to Speed or "
+                 "Function.")
+        return
+    before = {i: (scene.get(i).shape, scene.get(i)._mesh)
+              for j in scene.joints for i in joints.linked(scene, j.part.id)}
+    clock = _Clock(ctx, motors)
+    watch = ctx.selection.clash_watch = Clashes(ctx)
+    clock.go()
+    done = False
+    try:
+        while True:
+            pause = "Pause" if clock.running else "Play"
+            answer = yield OptionReq(
+                f"Motors {'run' if clock.running else 'stand'} at "
+                f"{clock.t:.1f} s. Type a second to go to, Enter keeps the "
+                "pose", options=[pause, "Restart", "Done"], default="Done",
+                gumball=False, read=_seconds)
+            if answer == "Done":
+                break
+            if answer == "Pause":
+                clock.pause()
+            elif answer == "Play":
+                clock.go()
+            else:
+                clock.pause()
+                clock.to(0.0 if answer == "Restart" else answer)
+            if clock.trouble:
+                ctx.echo(clock.trouble)
+                clock.trouble = None
+            if not clock.running:
+                watch.check(say=True)
+        clock.pause()
+        done = True
+    finally:
+        clock.pause()
+        watch.stop()
+        ctx.selection.clash_watch = None
+        if not done:
+            for i, (shape, mesh) in before.items():
+                if scene.get(i) is not None and scene.get(i).shape is not shape:
+                    scene.replace_shape(i, shape, mesh=mesh)
+
+
+def _seconds(text: str) -> float | None:
+    try:
+        value = float(text.strip().rstrip("s "))
+    except ValueError:
+        return None
+    return value if value >= 0 else None
 
 
 @command("joints", aliases=("jointspanel",), mutates=False, space="any")

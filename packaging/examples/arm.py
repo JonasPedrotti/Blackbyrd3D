@@ -436,5 +436,8 @@ def build(scene, geo, layer):
                       42, (-320.0, 170.0))
     hinge(barrel, stick_part, bucket_foot, "Bucket ram foot")
     hinge(rod, rockers[0], meet, "Bucket ram eye")
+    # Play curls the bucket in and out between the ram's ends
+    joints.change(scene, joints.find(scene, "Bucket ram").id,
+                  motor=(120.0, ""))
     joints.follow(scene)
     return {"foot": FOOT, "knee": knee, "wrist": wrist, "tip": floor(215, 0)}
