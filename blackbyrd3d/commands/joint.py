@@ -10,7 +10,7 @@ from ..core import geometry as g
 from ..core import joints, mating
 from ..core.linkage import Linkage
 from ..utils.units import parse_length
-from .base import DragReq, OptionReq, PointReq, command
+from .base import DragReq, OptionReq, PointReq, SelectReq, command
 from .mate import KINDS, _adjust, _Glide, _Offers, _options, _pick, _said
 
 NO_AXIS = ("That gives no axis. Pick a round face, a round edge or a "
@@ -561,6 +561,63 @@ def _repaint(ctx):
         pane.update()
 
 
+class Clashes:
+    """Marks the parts that run into others, a moment after they stop:
+    finding them takes a while on big parts. Those that ran into each other
+    when it was made are left alone."""
+
+    WAIT_MS = 150
+
+    def __init__(self, ctx):
+        self.ctx = ctx
+        self.start = {o.id: o.shape for o in ctx.scene.all()
+                      if o.kind == "solid"}
+        self.memo = {}
+        self.said = frozenset()
+        self._timer = None
+
+    def soon(self):
+        window = getattr(self.ctx, "window", None)
+        if window is None:
+            self.check()
+            return
+        if self._timer is None:
+            from PySide6.QtCore import QTimer
+            self._timer = QTimer(window)
+            self._timer.setSingleShot(True)
+            self._timer.timeout.connect(self.check)
+        self._timer.start(self.WAIT_MS)
+
+    def check(self, say: bool = False) -> frozenset:
+        if self._timer is not None:
+            self._timer.stop()
+        sel = self.ctx.selection
+        found = joints.clashes(self.ctx.scene, sel.live_preview or {},
+                               self.start, self.memo)
+        if found != (getattr(sel, "clashes", None) or frozenset()):
+            sel.clashes = found or None
+            _repaint(self.ctx)
+        if say and found and found != self.said:
+            names = sorted({self.ctx.scene.get(i).name or "A part"
+                            for i in found})
+            self.ctx.echo(f"{', '.join(names)} run into each other.")
+        self.said = found if say else self.said
+        return found
+
+    def stop(self):
+        if self._timer is not None:
+            self._timer.stop()
+        if getattr(self.ctx.selection, "clashes", None):
+            self.ctx.selection.clashes = None
+            _repaint(self.ctx)
+
+
+def _clashes_soon(ctx):
+    watch = getattr(ctx.selection, "clash_watch", None)
+    if watch is not None:
+        watch.soon()
+
+
 def show(ctx, joint, value: float, in_panel: bool = True):
     """Draw the parts as they stand at `value`, with nothing changed yet."""
     done = joints.reach(ctx.scene, joint, value)
@@ -572,6 +629,7 @@ def _draw(ctx, done, but=None):
     """Draw where a `Reach` brings the parts, and say so in the panel, `but`
     for the row the hand is on."""
     ctx.selection.live_preview = done.parts
+    _clashes_soon(ctx)
     panel = getattr(getattr(ctx, "window", None), "joints_panel", None)
     if panel is not None:
         for joint_id, value in done.values.items():
@@ -637,6 +695,131 @@ def _turned(pane, x, y, at, centre, axis, last):
     return best
 
 
+def ratio_text(scene, joint, driver, ratio: float) -> str:
+    """How a driven joint goes with its driver, as "turns 0.5 times as far
+    as Hinge 01, the other way"."""
+    if joint.kind == driver.kind:
+        does = "turns" if joint.kind == joints.HINGE else "slides"
+        way = "the same way" if ratio > 0 else "the other way"
+        return (f"{does} {abs(ratio):.6g} times as far as {driver.name}, "
+                f"{way}")
+    per_turn = scene.format_length(round(_per_turn(joint, ratio), 6) + 0.0)
+    if joint.kind == joints.SLIDER:
+        return f"slides {per_turn} per turn of {driver.name}"
+    return f"turns once per {per_turn} of {driver.name}"
+
+
+def _per_turn(joint, ratio) -> float:
+    """A rack's length for each turn of its pinion."""
+    return 360.0 * ratio if joint.kind == joints.SLIDER else 360.0 / ratio
+
+
+def ratio_field(scene, joint, driver, ratio: float) -> tuple:
+    """(what the number is, the number as typed): a ratio, or for a rack
+    its length per turn."""
+    if joint.kind == driver.kind:
+        return "Ratio", f"{ratio:.6g}"
+    return "Per turn", scene.format_length(
+        round(_per_turn(joint, ratio), 6) + 0.0)
+
+
+def read_ratio(scene, joint, driver, text: str) -> float | None:
+    """A typed ratio, or for a rack its length per turn; None if neither."""
+    if joint.kind == driver.kind:
+        try:
+            value = float(text)
+        except ValueError:
+            return None
+    else:
+        value = parse_length(text, scene.units)
+    if value is None or abs(value) < 1e-12:
+        return None
+    if joint.kind == driver.kind:
+        return value
+    return value / 360.0 if joint.kind == joints.SLIDER else 360.0 / value
+
+
+def _joint_on(scene, obj, but=None):
+    """The joint a part clicked stands for: the one it turns or slides on,
+    or else one it is the base of."""
+    ids = joints.body(scene, obj.id)
+    mine = [j for j in joints.follow(scene) if j is not but]
+    return (next((j for j in mine if j.part.id in ids), None)
+            or next((j for j in mine if j.base.id in ids), None))
+
+
+@command("gear", aliases=("rack", "couple"))
+def cmd_gear(ctx):
+    """Let one joint drive another at a ratio, as two gears, a pinion on a
+    rack or a belt. Click the part of the joint that drives, then the part
+    of the one it drives. The ratio is read off the parts: two gears by
+    their sizes, turning the other way unless one runs inside the other, a
+    rack by how far the pinion's rim goes. Type another ratio, for a rack
+    its length per turn, or Reverse for the other way. Either joint then
+    moves the other, in Pose, in the Joints panel and with the SpaceMouse,
+    and each stops where the other is at its limit. A joint has one that
+    drives it. In the Joints panel its row shows the ratio to change, less
+    than 0 for the other way, and Unlink lets it go again."""
+    scene = ctx.scene
+    if len(joints.follow(scene)) < 2:
+        ctx.echo("Gear needs two joints. Hinge and Slider make them.")
+        return
+    driver = driven = None
+    try:
+        while driver is None:
+            picked = yield SelectReq(
+                "Click the part of the joint that drives", kinds=KINDS,
+                max_count=1, allow_preselected=False, gumball=False,
+                allow_locked=True,
+                accept=lambda o: _joint_on(scene, o) is not None)
+            if not isinstance(picked, list) or not picked:
+                return
+            driver = _joint_on(scene, picked[0])
+        light(ctx, driver.id)
+        while driven is None:
+            picked = yield SelectReq(
+                f"Click the part of the joint {driver.name} drives",
+                kinds=KINDS, max_count=1, allow_preselected=False,
+                gumball=False, allow_locked=True,
+                accept=lambda o: _joint_on(scene, o, driver) is not None)
+            if not isinstance(picked, list) or not picked:
+                return
+            driven = _joint_on(scene, picked[0], driver)
+            if driven is not None and joints.leads_to(scene, driven.id,
+                                                      driver.id):
+                ctx.echo(f"{driven.name} drives {driver.name} already. "
+                         "Pick another part.")
+                driven = None
+        light(ctx, driven.id)
+        ratio = joints.suggested_ratio(scene, driven, driver)
+        while True:
+            answer = yield OptionReq(
+                f"{driven.name} {ratio_text(scene, driven, driver, ratio)}."
+                " Type another, Enter when done", options=["Reverse", "Done"],
+                default="Done", gumball=False,
+                read=lambda t: read_ratio(scene, driven, driver, t))
+            if answer == "Done":
+                break
+            ratio = -ratio if answer == "Reverse" else float(answer)
+    finally:
+        light(ctx, None)
+    was = joints.drives(scene, driven)
+    joints.couple(scene, driven.id, driver.id, ratio)
+    driven = joints.find(scene, driven.id)
+    link = joints.circle(scene, driven)
+    if link is not None and link.driven(link.index[driven.id]) is None:
+        ctx.echo(f"{driven.name} now goes with {driver.name}, but they "
+                 "cannot move: the other joints and locked parts hold them.")
+    else:
+        instead = (f" instead of {was.name}" if was is not None
+                   and was.id != driver.id else "")
+        ctx.echo(f"{driven.name} now goes with {driver.name}{instead}. "
+                 "Pose moves them, or the Joints panel.")
+    show_panel = getattr(getattr(ctx, "window", None), "show_joints", None)
+    if show_panel is not None:
+        show_panel()
+
+
 @command("pose")
 def cmd_pose(ctx):
     """Move parts on their joints: drag a part in the model and it turns or
@@ -645,7 +828,9 @@ def cmd_pose(ctx):
     number sets the joint moved last, a name and a number that one, as
     "Hinge 01=30". Home puts every joint back to its home, 0 unless the
     Joints panel sets another, Enter keeps the pose, Esc puts everything
-    back. With a SpaceMouse, click a part and the puck moves it on its
+    back. Parts that run into others turn red a moment after they stop,
+    and are named when let go; those that did so before are left alone.
+    With a SpaceMouse, click a part and the puck moves it on its
     joint: turn the cap for a hinge, push it for a slider. A click beside
     the parts gives the puck back to the view."""
     scene = ctx.scene
@@ -655,6 +840,7 @@ def cmd_pose(ctx):
     before = {i: (scene.get(i).shape, scene.get(i)._mesh)
               for j in scene.joints for i in joints.linked(scene, j.part.id)}
     hand = Hand(ctx)
+    watch = ctx.selection.clash_watch = Clashes(ctx)
     if len(scene.joints) == 1:
         hand.joint = scene.joints[0]
     done = False
@@ -673,9 +859,12 @@ def cmd_pose(ctx):
             if answer in (None, "Done"):
                 break
             _answer(ctx, hand, answer)
+            watch.check(say=True)
         done = True
     finally:
         hand.let_go()
+        watch.stop()
+        ctx.selection.clash_watch = None
         if not done:
             for i, (shape, mesh) in before.items():
                 if scene.get(i) is not None and scene.get(i).shape is not shape:

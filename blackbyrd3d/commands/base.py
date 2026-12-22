@@ -280,6 +280,7 @@ class OptionReq(Req):
     default: str | None = None
     preview_fn: object = None             # option -> ghost, shown while asked
     gumball: bool = True                  # see SelectReq.gumball
+    read: object = None                   # text -> a value too, None if not
 
 
 @dataclass
@@ -1068,6 +1069,9 @@ def parse_value(req: Req, text: str, ctx: CommandContext,
         for opt in req.options:                    # exact match first
             if text and opt.lower() == text.lower():
                 return True, opt
+        value = req.read(text) if req.read is not None and text else None
+        if value is not None:
+            return True, value
         for opt in req.options:
             if text and opt.lower().startswith(text.lower()):
                 return True, opt
