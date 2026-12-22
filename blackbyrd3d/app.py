@@ -2043,7 +2043,9 @@ class MainWindow(QMainWindow):
             space = active.space if active is not None else "model"
             if self.ctx.paper_points:
                 space = "paper"
+            face_start = self.processor.first_drawn_point()
             for vp in self.all_viewports():
+                vp.face_start = face_start
                 vp.set_point_mode(True)
                 vp.snap_base = base
                 vp.point_axis = req.axis_lock
@@ -2062,6 +2064,9 @@ class MainWindow(QMainWindow):
                 # scaffolding for the drawing under way, gone when it is
                 self.viewport.snaps.guides.clear()
             for vp in self.all_viewports():
+                vp.face_start = False
+                if not busy:
+                    vp.drop_face_plane()
                 vp.set_point_mode(False)
                 vp.snap_base = None
                 vp.point_axis = None
@@ -2550,6 +2555,12 @@ class MainWindow(QMainWindow):
                 finally:
                     self._submit_by_click = False
                 return
+            if self.processor.first_drawn_point():
+                vp = self.sender()
+                if not isinstance(vp, Viewport):
+                    vp = self.ctx.viewport
+                if vp is not None:
+                    vp.take_face_plane()
             self.ctx.last_point = point
             self.processor.provide(point)
 

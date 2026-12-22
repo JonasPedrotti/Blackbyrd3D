@@ -1171,6 +1171,8 @@ class CommandProcessor:
         # nobody's answer to anything — out of the recording
         self.journal = None
         self._journal_priming = False
+        # True while the running command has asked for nothing but points
+        self._points_only = False
 
     # -- observers --
     def add_listener(self, fn):
@@ -1183,6 +1185,14 @@ class CommandProcessor:
     @property
     def busy(self) -> bool:
         return self.gen is not None
+
+    def first_drawn_point(self) -> bool:
+        """Is the prompt the first point of a drawing command, the one that
+        may take the plane of the face under the cursor? Not a base point
+        asked after a selection, as Move's is."""
+        return (self.active is not None and self.active.mutates
+                and self._points_only and not self.picked_points
+                and isinstance(self.request, PointReq))
 
     # -- lifecycle --
     def run(self, name: str) -> bool:
@@ -1246,6 +1256,7 @@ class CommandProcessor:
             for opt_name, value in self.command_options.items():
                 self.journal.option(opt_name, value)
         self._journal_priming = True
+        self._points_only = True
         self._advance(None)
         for arg in args:
             if not self.busy:
@@ -1284,6 +1295,8 @@ class CommandProcessor:
             self.ctx.echo(f"Command failed: {type(exc).__name__}: {exc}")
             self._finish(success=False)
             return
+        if not isinstance(self.request, PointReq):
+            self._points_only = False
         if isinstance(self.request, FormReq):
             self._start_form(self.request)
         # cleared before _prepare_request: a consumed preselection advances

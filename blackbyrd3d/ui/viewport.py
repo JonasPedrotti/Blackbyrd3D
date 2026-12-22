@@ -2155,6 +2155,13 @@ class Viewport(QOpenGLWidget):
         self.point_true_height = False      # Project leaves the height be
         self.snap_on = None                 # curve the pick lies on
         self.point_frame = False            # the pick drags out a frame
+        # The first point of a drawing command lands on the flat face under
+        # the cursor, and the face's plane is drawn on until it ends.
+        self.face_start = False
+        self._face_plane = None             # the face plane under the cursor
+        self._face_from = None              # the CPlane it stands in for
+        self._face_cplane = None
+        self._face_held = None              # (key, frame) last looked up
         self.dir_lock = None                # (base, dir) frozen by Tab/Ctrl
         # which point the lock was taken for. Tab's base *is* that point, but
         # the elevator stands its axis up somewhere else entirely, so the
@@ -3645,8 +3652,11 @@ class Viewport(QOpenGLWidget):
         # construction plane out at survey coordinates swims like the
         # meshes used to.
         mvp = np.asarray(mvp, np.float64)
-        if not self.cplane.is_world_xy():
-            mvp = mvp @ self.cplane.basis_matrix()
+        plane = self.cplane
+        if self._face_from is not None and plane is self._face_cplane:
+            plane = self._face_from         # drawing on a face moves no grid
+        if not plane.is_world_xy():
+            mvp = mvp @ plane.basis_matrix()
         mvp = mvp.astype(np.float32)
         # Drawn first, on a cleared buffer, and writing no depth, so testing
         # depth could only ever turn it away, as it did a grid clamped to
@@ -7629,6 +7639,82 @@ class Viewport(QOpenGLWidget):
                                hidden=self.snap_hider(clip),
                                shown_points=self.shown_control_points())
 
+    def _flat_face_at(self, px: float, py: float):
+        """The plane of the flat face under the pixel, as a CPlane facing
+        the viewer, or None. Its Y runs up the face, as the CPlane's normal
+        leans across it, and its X stays the CPlane's on a level face."""
+        hit = self.pick_subobject(px, py, only="face", with_locked=True)
+        if hit is None:
+            return None
+        frame = self._flat_frame(hit[0], hit[2])
+        if frame is None:
+            return None
+        _origin, direction = self.camera.ray_through(px, py, self.width(),
+                                                     self.height())
+        point, n = frame
+        if float(np.dot(n, direction)) > 0:
+            n = -n
+        from ..core.cplane import CPlane
+        cp = self.cplane
+        up = np.asarray(cp.normal, float)
+        y = up - n * float(up @ n)
+        if np.linalg.norm(y) > 1e-6:
+            xdir = np.cross(y, n)
+        else:
+            xdir = np.asarray(cp.xdir, float)
+        o = np.asarray(cp.origin, float)
+        o = o + n * float(n @ (point - o))
+        return CPlane(origin=o, normal=n, xdir=xdir, name="Face")
+
+    def _flat_frame(self, obj_id, index):
+        """(point, outward normal) of a flat face of a BREP, or None."""
+        key = (self.scene.revision, obj_id, index)
+        held = self._face_held
+        if held is not None and held[0] == key:
+            return held[1]
+        from ..core import geometry as g
+        obj = self.scene.get(obj_id)
+        faces = g.faces_of(obj.shape) if obj is not None else []
+        frame = None
+        if 0 <= index < len(faces):
+            try:
+                found = g.mate_frame(faces[index])
+            except Exception:                              # noqa: BLE001
+                found = None
+            if found is not None and found[0] == "plane":
+                frame = (np.asarray(found[1], float),
+                         normalize(np.asarray(found[2], float)))
+        self._face_held = (key, frame)
+        return frame
+
+    def take_face_plane(self) -> bool:
+        """Draw on the face the first point landed on until the command
+        ends; without one, on the plane there was before. The grid stays
+        where it was."""
+        plane = self._face_plane
+        if plane is None:
+            self.drop_face_plane()
+            return False
+        if self._face_from is None:
+            self._face_from = self.cplane
+        self.cplane = self._face_cplane = plane
+        self.update()
+        return True
+
+    def drop_face_plane(self):
+        if self._face_from is not None and self.cplane is self._face_cplane:
+            self.cplane = self._face_from
+            self.update()
+        self._face_from = self._face_cplane = None
+
+    def _on_face(self, point) -> bool:
+        plane = self._face_plane
+        if plane is None or point is None:
+            return False
+        w = plane.from_world(point)[2]
+        return abs(w) <= same_place_tolerance(
+            float(np.linalg.norm(np.asarray(point, float))) + 1.0)
+
     def _locked_axis(self):
         """The held direction, if it still belongs to the point being picked.
 
@@ -8463,6 +8549,7 @@ class Viewport(QOpenGLWidget):
 
     def _point_at(self, px: float, py: float):
         self._guide_rails = []
+        self._face_plane = None
         if self.space != "model":
             self._active_snap = None
             x, y = self.layout_view.screen_to_paper(px, py)
@@ -8564,9 +8651,16 @@ class Viewport(QOpenGLWidget):
             if self.grid_snap:
                 t = round(t / self.grid_snap_step) * self.grid_snap_step
             return tuple(float(c) for c in base + t * unit)
+        face = None
+        if (self.face_start and self.point_plane is None
+                and self.section is None and not self._projecting()):
+            face = self._flat_face_at(px, py)
         snap = self._snap_at(px, py)
         if snap is not None:
             self._active_snap = snap
+            self._face_plane = face
+            if not self._on_face(snap[0]):
+                self._face_plane = None
             if snap[1] in ("mid", "perp"):
                 line = self.snaps.guide_line_through(snap[0])
                 if line is not None:
@@ -8581,6 +8675,13 @@ class Viewport(QOpenGLWidget):
         self._active_snap = None
         origin, direction = self.camera.ray_through(px, py, self.width(),
                                                     self.height())
+        if face is not None:
+            hit = ray_plane(origin, direction, face.origin, face.normal)
+            if hit is not None:
+                self._face_plane = face
+                if self.grid_snap:
+                    hit = face.snap_to_grid(hit, self.grid_snap_step)
+                return tuple(round(float(c), 9) for c in hit)
         plane = (self.cplane.origin, self.cplane.normal)
         if self.point_plane is not None:
             o, n = (np.asarray(v, float) for v in self.point_plane)

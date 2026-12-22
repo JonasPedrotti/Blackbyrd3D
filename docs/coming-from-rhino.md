@@ -28,6 +28,9 @@ page maps your habits over and is honest about the gaps.
 - **++tab++ direction lock.** Aim, press ++tab++ to freeze that direction,
   type the distance. Object snaps keep working while it's held. The lock
   releases on ++tab++ again or at the next point.
+- **Draw on a face.** Begin a curve or a solid over a flat face and it
+  lands on that face: the rest of the command draws on the face's plane,
+  as Rhino's AutoCPlane does. The CPlane comes back when the command ends.
 - **++ctrl++-click elevator.** Click a point on the construction plane with
   ++ctrl++ held to stand a vertical up from it, then set the height with the
   mouse or by typing it — the way you place a point off the CPlane in Rhino.
