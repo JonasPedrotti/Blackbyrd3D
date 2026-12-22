@@ -16,7 +16,7 @@ import numpy as np
 
 from . import geometry as g
 from .mating import turned_about
-from .scene import outer_group
+from .scene import drawn_box, outer_group
 from .tolerance import tol
 
 HINGE, SLIDER = "Hinge", "Slider"
@@ -39,7 +39,7 @@ class _Side:
         shape = obj.shape
         if shape is None or shape is self.seen:
             return
-        points, box = _marks(shape), obj.bbox()
+        points, box = _marks(shape), drawn_box(obj)
         if self.marks is None:
             self.marks = points
         else:
@@ -548,9 +548,21 @@ def place(scene, parts: dict):
     for oid, m in parts.items():
         if not np.allclose(m, np.eye(4), rtol=0, atol=1e-12):
             alike.setdefault(m.tobytes(), (m, []))[1].append(oid)
+    was = {oid: scene.get(oid).shape for _m, ids in alike.values()
+           for oid in ids if scene.get(oid) is not None}
     with scene.batched():
         for m, ids in alike.values():
             scene.move(ids, m)
+    moved = scene.__dict__.setdefault("moved_from", {})
+    if len(moved) > 8192:
+        for old in list(moved)[:2048]:
+            del moved[old]
+    for m, ids in alike.values():
+        for oid in ids:
+            obj = scene.get(oid)
+            if obj is not None and oid in was and obj.shape is not was[oid]:
+                root, before = moved.get(was[oid], (was[oid], np.eye(4)))
+                moved[obj.shape] = (root, m @ before)
 
 
 def set_value(scene, joint, value: float) -> Reach:
@@ -616,21 +628,17 @@ def _box_through(box, m) -> np.ndarray:
     return np.array([moved.min(axis=0), moved.max(axis=0)])
 
 
-def _overlap(a, b) -> bool:
-    """Whether two solids run into each other, more than touching."""
-    try:
-        common = g.boolean_intersection(a, b)
-        least = min(abs(g.volume(a)), abs(g.volume(b)))
-        return abs(g.volume(common)) > max(1e-6 * least, tol() ** 3)
-    except Exception:                                     # noqa: BLE001
-        return False
-
-
-def _since(start, now, memo) -> np.ndarray | None:
+def _since(start, now, memo, moved=None) -> np.ndarray | None:
     """The 4x4 a solid has been moved by since `start`, None if it was
-    changed rather than moved."""
+    changed rather than moved. `moved` (shape -> (the shape it first was,
+    4x4 since)) is what `place` did, read back rather than measured."""
     if start is now:
         return np.eye(4)
+    if moved:
+        root, m = moved.get(now, (now, None))
+        was, m0 = moved.get(start, (start, np.eye(4)))
+        if m is not None and root is was:
+            return m @ np.linalg.inv(m0)
     key = ("since", start, now)
     if key not in memo:
         memo[key] = _rigid_between(_marks(start), _marks(now))
@@ -639,62 +647,86 @@ def _since(start, now, memo) -> np.ndarray | None:
 
 def clashes(scene, parts: dict, start: dict, memo: dict) -> frozenset:
     """The ids of solids that run into each other where `parts` (id -> 4x4)
-    puts them, and did not where they stood in `start` (id -> shape), as a
-    pin pressed into a hole. Two that went along together are skipped.
-    `memo` keeps answers between calls."""
-    steps = clash_steps(scene, parts, start, memo)
-    while True:
-        try:
-            next(steps)
-        except StopIteration as done:
-            return done.value
-
-
-def clash_steps(scene, parts: dict, start: dict, memo: dict):
-    """`clashes` a pair of solids at a time: yields after each pair it had
-    to cut, and returns the ids."""
+    puts them. Two that overlapped where they first stood in `start` (id ->
+    shape), as a pin in its hole, only where they now overlap away from
+    there. `memo` keeps answers between calls; the cells each part fills
+    are kept on the scene."""
     solids = [o for o in scene.visible_objects() if o.kind == "solid"
               and o.shape is not None]
     eye = np.eye(4)
     live = {o.id: parts.get(o.id, eye) for o in solids}
-    total = {}
+    refs = scene.__dict__.setdefault("clash_refs", {})
+    zones = scene.__dict__.setdefault("clash_zones", {})
+    moved = scene.__dict__.get("moved_from")
+    total, cells, fresh = {}, {}, set()
     for o in solids:
-        since = _since(start.get(o.id, o.shape), o.shape, memo)
-        total[o.id] = None if since is None else live[o.id] @ since
-    boxes = {o.id: _box_through(o.bbox(), live[o.id]) for o in solids}
+        ref = refs.get(o.id)
+        since = None if ref is None else _since(ref, o.shape, memo, moved)
+        if since is None:               # new to it, or changed, not moved
+            ref = refs[o.id] = start.get(o.id, o.shape)
+            since = _since(ref, o.shape, memo, moved)
+        if since is None:               # changed: all of it counts
+            ref, since = o.shape, eye
+            fresh.add(o.id)
+        total[o.id] = live[o.id] @ since
+        cells[o.id] = _cells(scene, o, ref, since)
+    solids = [o for o in solids if cells[o.id] is not None]
+    boxes = {o.id: _box_through((cells[o.id].lo, cells[o.id].hi),
+                                total[o.id]) for o in solids}
     gap = 10 * tol()
     found = set()
     for n, a in enumerate(solids):
         for b in solids[n + 1:]:
-            ma, mb = total[a.id], total[b.id]
-            relative = None
-            if ma is not None and mb is not None:
-                relative = np.linalg.inv(ma) @ mb
-                if np.allclose(relative, eye, rtol=0, atol=1e-9):
-                    continue            # they stand as they did
             ba, bb = boxes[a.id], boxes[b.id]
             if np.any(ba[0] > bb[1] - gap) or np.any(bb[0] > ba[1] - gap):
                 continue
-            was_key = (start.get(a.id, a.shape), start.get(b.id, b.shape))
-            if was_key not in memo:
-                memo[was_key] = _overlap(*was_key)
-                yield
-            if memo[was_key]:
-                continue
-            key = None if relative is None else (
-                *was_key, np.round(relative, 9).tobytes())
-            if key is None or key not in memo:
-                hit = _overlap(g.apply_matrix(a.shape, live[a.id]),
-                               g.apply_matrix(b.shape, live[b.id]))
-                yield
-                if key is None:
-                    if hit:
-                        found |= {a.id, b.id}
-                    continue
-                memo[key] = hit
-            if memo[key]:
+            relative = np.linalg.inv(total[a.id]) @ total[b.id]
+            new = a.id in fresh or b.id in fresh
+            if not new and np.allclose(relative, eye, rtol=0, atol=1e-9):
+                continue                # they stand as they did
+            ca, cb = cells[a.id], cells[b.id]
+            ra, rb = refs[a.id], refs[b.id]
+            zone = (None, None) if new else zones.get((ra, rb))
+            if zone is None:
+                pad = 2 * (ca.cell + cb.cell)
+                zone = zones[(ra, rb)] = (_zone_round(ca.into(cb, eye), pad),
+                                          _zone_round(cb.into(ca, eye), pad))
+            if (len(ca.into(cb, np.linalg.inv(relative), zone[0]))
+                    + len(cb.into(ca, relative, zone[1]))) >= 2:
                 found |= {a.id, b.id}
     return frozenset(found)
+
+
+def _cells(scene, obj, ref, since):
+    """The cells `obj` fills where it stood as `ref`, read off its mesh."""
+    held = scene.__dict__.setdefault("clash_cells", {})
+    if ref not in held:
+        if len(held) > 512:
+            held.clear()
+        from .interference import Cells
+        mesh = obj.mesh
+        if not len(mesh.triangles):
+            held[ref] = None
+        else:
+            back = np.linalg.inv(since)
+            held[ref] = Cells(_through(back, mesh.vertices), mesh.triangles)
+    return held[ref]
+
+
+def _zone_round(points, pad):
+    """`_zone` round the points two parts shared as they were made, `pad`
+    out to the skin the cells leave out."""
+    if not len(points):
+        return None
+    return _zone((points.min(axis=0) - pad, points.max(axis=0) + pad))
+
+
+def _zone(box) -> tuple:
+    """Round what two parts share as they were made, and as far again as
+    half of it: turning in it, a door on a square post shares more."""
+    lo, hi = np.asarray(box, float)
+    grow = 0.5 * float((hi - lo).max()) + 10 * tol()
+    return tuple(lo - grow), tuple(hi + grow)
 
 
 def lit(scene, joint_id: str) -> tuple | None:
@@ -712,7 +744,7 @@ def lit(scene, joint_id: str) -> tuple | None:
     reach_of = set(ids)
     if joint.kind == SLIDER and scene.get(joint.base.id) is not None:
         reach_of.add(joint.base.id)
-    lows, highs = zip(*(scene.get(i).bbox() for i in reach_of))
+    lows, highs = zip(*(drawn_box(scene.get(i)) for i in reach_of))
     box = np.array([np.min(lows, axis=0), np.max(highs, axis=0)])
     corners = np.array([[box[i, 0], box[j, 1], box[k, 2]]
                         for i in (0, 1) for j in (0, 1) for k in (0, 1)])

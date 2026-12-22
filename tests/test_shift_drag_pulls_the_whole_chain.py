@@ -126,3 +126,35 @@ def test_shift_drag_in_pose_brings_the_tip_along(window, monkeypatch):
     joints.follow(scene)
     assert joints.find(scene, shoulder.id).value() == pytest.approx(
         0.0, abs=1e-6)
+
+
+def test_chain_pulls_the_whole_chain_without_shift(window, monkeypatch):
+    scene, pane = window.scene, window.viewport
+    _foot, _upper, fore, shoulder, elbow = _arm(scene)
+    pane.zoom_extents()
+    monkeypatch.setattr(joint_cmd, "_shift_held", lambda: False)
+    window.run_command("pose Chain")
+    assert "whole chain follows" in window.processor.request.prompt
+    hand = window.processor.request.hand
+    x, y, _w = pane.camera.project(np.array([(58.0, 0.0, 6.0)]), pane.width(),
+                                   pane.height())[0]
+    assert hand.grab(pane, float(x), float(y))
+    assert hand._chain is not None
+    hand.drop()
+    window.processor.provide_text("Joint")
+    hand = window.processor.request.hand
+    assert hand.grab(pane, float(x), float(y))
+    assert hand._chain is None
+
+
+def test_a_right_click_on_pose_in_the_panel_pulls_the_chain(window):
+    _arm(window.scene)
+    panel = window.joints_panel
+    panel.refresh()
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QPushButton
+    pose = next(w for w in panel.findChildren(QPushButton)
+                if w.toolTip().startswith("Drag parts on their joints"))
+    pose.customContextMenuRequested.emit(QPoint(1, 1))
+    assert window.processor.active.name == "pose"
+    assert window.processor.request.hand.chain

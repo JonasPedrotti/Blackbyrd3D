@@ -75,7 +75,8 @@ from OCP.TColStd import (
 )
 from OCP.TopLoc import TopLoc_Location
 from OCP.Poly import Poly_Triangulation
-from OCP.BinTools import BinTools
+from OCP.BinTools import BinTools, BinTools_FormatVersion_CURRENT
+from OCP.Message import Message_ProgressRange
 from OCP.STEPControl import (
     STEPControl_Reader, STEPControl_Writer, STEPControl_StepModelType,
 )
@@ -455,10 +456,17 @@ def brep_read(path: str) -> TopoDS_Shape:
 
 # In memory: a temporary file per shape made saving a drawing of ten
 # thousand objects take most of a minute, the virus scanner opening each.
-def brep_to_bytes(shape) -> bytes:
+def brep_to_bytes(shape, triangles: bool = True) -> bytes:
+    """Without `triangles` the mesh a shape carries is left out: a file
+    keeps its own, and the robot STEP's were four fifths of its size."""
     import io
     out = io.BytesIO()
-    BinTools.Write_s(shape, out)
+    if triangles:
+        BinTools.Write_s(shape, out)
+    else:
+        BinTools.Write_s(shape, out, False, False,
+                         BinTools_FormatVersion_CURRENT,
+                         Message_ProgressRange())
     return out.getvalue()
 
 def brep_from_bytes(data: bytes) -> TopoDS_Shape:

@@ -84,12 +84,15 @@ class Linkage:
             else:
                 self._node(body)
         ground = self._node(frozenset(held)) if held else None
-        boxes = np.array([scene.get(i).bbox() for i in ids], float)
+        # drawn boxes: they only set a scale, and measuring a turned
+        # B-spline part exactly took up to a second each grab
+        from .scene import drawn_box
+        boxes = np.array([drawn_box(scene.get(i)) for i in ids], float)
         low, high = boxes[:, 0].min(axis=0), boxes[:, 1].max(axis=0)
         self.centre = (low + high) / 2
         self.size = float(np.linalg.norm(high - low)) / 2 or 1.0
         self.slack = max(tol(), 1e-7 * self.size)
-        self.middle = [np.mean([np.mean(scene.get(i).bbox(), axis=0)
+        self.middle = [np.mean([np.mean(drawn_box(scene.get(i)), axis=0)
                                 for i in body], axis=0) - self.centre
                        if body else self.centre for body in self.nodes]
 

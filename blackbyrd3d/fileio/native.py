@@ -414,8 +414,8 @@ def _block_defs_to_json(scene, packed: list, keep_meshes: bool,
             continue
         entry = {"name": bd["name"],
                  "shapes": [base64.b64encode(
-                     geometry.shape_to_bytes(s)).decode("ascii")
-                     for s in bd["shapes"]]}
+                     geometry.shape_to_bytes(s, triangles=False)
+                     ).decode("ascii") for s in bd["shapes"]]}
         for key in ("names", "colors"):
             if bd.get(key):
                 entry[key] = [list(v) if isinstance(v, tuple) else v
@@ -469,7 +469,7 @@ def _object_to_json(obj, linked=None) -> dict:
         "block": obj.block_id,
         "brep": (None if obj.kind == "mesh" or placed is not None else
                  base64.b64encode(geometry.shape_to_bytes(
-                     obj.shape)).decode("ascii")),
+                     obj.shape, triangles=False)).decode("ascii")),
         "mesh": (_mesh_to_json(obj.shape)
                  if obj.kind == "mesh" and placed is None else None),
         **({"instance": {"member": obj.block_member,

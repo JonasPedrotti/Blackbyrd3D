@@ -24,7 +24,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from ..core import clipping as _clipping
 from ..core import linetype as _lt
 from ..core import spatial
-from ..core.scene import SceneObject, outer_group
+from ..core.scene import SceneObject, drawn_box, outer_group
 from ..core.snaps import lifted, parallel_lift
 from ..core.tessellate import box_segments as _bbox_segments
 from ..core.tessellate import merged
@@ -1544,6 +1544,8 @@ class _MeshBuffers:
         edge_segments = mesh.local_edges
         if dash and dash[0]:                          # (pattern, scale)
             edge_segments = _dashed_edge_segments(mesh, dash[0], dash[1])
+        else:
+            edge_segments = mesh.drawn_edges()
         if len(edge_segments):
             rel = (np.ascontiguousarray(edge_segments, np.float32)
                    if mesh.far else rebased(edge_segments, self.anchor))
@@ -9188,7 +9190,7 @@ class Viewport(QOpenGLWidget):
             origin = np.asarray(origin, float)
             direction = np.asarray(direction, float)
             direction /= np.linalg.norm(direction) or 1.0
-            lo, hi = obj.bbox()
+            lo, hi = drawn_box(obj)
             reach = (float(np.linalg.norm(np.subtract(hi, lo)))
                      + float(np.linalg.norm(np.add(lo, hi) / 2 - origin)) + 1.0)
             ray = g.make_line(tuple(origin), tuple(origin + direction * reach))

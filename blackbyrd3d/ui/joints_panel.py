@@ -448,6 +448,14 @@ class JointsPanel(QWidget):
         self.play_button = next(
             w for w in self.findChildren(QPushButton)
             if w.toolTip() == "Play: run the motors")
+        pose = next(w for w in self.findChildren(QPushButton)
+                    if w.toolTip() == "Drag parts on their joints in the "
+                                      "model")
+        pose.setToolTip("Drag parts on their joints in the model; "
+                        "right-click: the whole chain follows")
+        pose.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        pose.customContextMenuRequested.connect(
+            lambda _pos: window.run_command("pose Chain"))
         self._running = False
         self._due = QTimer(self)
         self._due.setSingleShot(True)
@@ -504,6 +512,7 @@ class JointsPanel(QWidget):
     # -- moving --
 
     def preview(self, joint, value):
+        self._watch()
         try:
             done = show(self.window_.ctx, joint, value, in_panel=False)
         except GeometryError:
@@ -586,4 +595,6 @@ class JointsPanel(QWidget):
         for pane in self.window_.all_viewports():
             pane.update()
         if posing and self.scene.joints:
-            self.window_.run_command("pose")
+            self.window_.run_command(
+                "pose Chain" if getattr(self.window_.ctx, "pose_chain", False)
+                else "pose")
