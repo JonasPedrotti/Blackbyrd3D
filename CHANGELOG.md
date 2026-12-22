@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **SplitFace and InsetFace.** Split a face with curves or drawn lines, or
+  inset it into a smaller copy with trapezoids round it, and the object
+  stays one piece. A held face shows the extrude box on the Gumball again:
+  the box extrudes, the arrow only moves.
 - **Draw on a face.** The first point of a drawing command, picked over a
   flat face, lands on it, and the rest of the command draws on the face's
   plane. The grid and the CPlane stay as they were.

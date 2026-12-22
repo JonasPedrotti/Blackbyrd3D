@@ -22,8 +22,6 @@ performance get smoothed out along the way.
 - Linux: let a torn-off Wyrm window be dragged by its title bar again after
   it was docked once, and centre dialogs on COSMIC, which places windows
   itself.
-- `splitface` and `insetface`: split a face or inset it without the object
-  falling apart.
 
 ## 2. Expanding the base
 

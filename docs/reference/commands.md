@@ -325,11 +325,13 @@ Commands that need a file open a filtered chooser by default. Append
 | `copyhole` | Copy holes, bosses or pockets of a solid: click an edge of each, Enter, then the point to copy from and as many points to copy to as wanted, on the same solid or others, Enter when done. |
 | `draftangle` (`adddraft`) | Give a whole solid a draft angle in one go, as ArtCAM's Add Draft does: every side standing steeper than the angle to the CPlane's Z leans to exactly that angle, holes widen the same way, so the part comes out of a mould. DraftAngle is set while selecting, a number typed there sets it, and Enter drafts at once. Neutral sets where each side keeps its size: Bottom keeps its foot, so a boss keeps the outline it stands on, Top keeps its top edge and widens the foot. With solids selected beforehand the angle is asked instead. Faces the kernel cannot lean, such as a sphere's, stay as they were. |
 | `filletedge` (`fe`) | Fillet edges: click the edges to round, Enter, then the radius. All picks every edge of the solid clicked on. Edges Ctrl+Shift-picked beforehand are taken as they are, and a solid picked whole has every edge rounded. |
+| `insetface` (`inset`) | Inset a flat face: a smaller copy of it is cut into the face, its outline the same distance inside all round, holes grown by as much. Straight outlines are joined to it at the corners, so the ring parts into trapezoids and the arrow lifts the inner face into a frustum. Drag inside the face or type the distance. The object stays whole, and pushpull then raises or sinks the inner face. |
 | `intersect` (`int`) | Curves where surfaces or solids meet, every pair of them at once. |
 | `mergeallcoplanarfaces` (`mergeallfaces`) | Fuse coplanar neighbouring faces of each selected polysurface. |
 | `movehole` | Move holes, bosses or pockets of a solid: click an edge of each, Enter, then the point to move from and the point to move to, on the same solid or another. The place they leave is closed. |
 | `pushpull` (`pp`, `moveface`) | SketchUp-style push/pull: click a face, then drag or type how far. Positive pushes the face outward, negative carves inward. |
 | `section` (`sec`) | Cut the selection with a plane drawn as a line across it. |
+| `splitface` (`sf`) | Split one face of a solid or polysurface into several, the object staying whole: click the face, then pick cutting curves, or press Enter and draw a line across it. When one line does not part the face yet, a ring say, draw the next until it does. Curves off the face are projected onto it. A cut must cross the face from edge to edge or close on it. Curves selected beforehand are the cutting curves, so only the face is asked for. |
 
 ## Solids
 
