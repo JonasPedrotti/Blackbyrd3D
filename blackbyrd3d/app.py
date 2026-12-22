@@ -1452,6 +1452,8 @@ class MainWindow(QMainWindow):
                                        "hinge"),
                                       ("Slider: a part slides along another",
                                        "slider"),
+                                      ("Gear: one joint drives another",
+                                       "gear"),
                                       ("Pose parts on their joints",
                                        "pose")]),
             ("cam", "CAM", [("Draft angle", "draftangle"),

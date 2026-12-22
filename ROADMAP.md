@@ -54,9 +54,9 @@ graphs and clearer feedback when something fails.
 
 ## 4. Assembly
 
-Mate, Hinge, Slider and Pose are there. Next, moving a mechanism gets easier.
+Mate, Hinge, Slider, Gear and Pose are there. Next, moving a mechanism gets
+easier.
 
-- Gears and racks: one joint drives another at a ratio, in either direction.
 - Motors: a hinge or slider that runs at a constant speed or follows a
   function.
 - Inverse kinematics: pull the last part of a chain, such as the bucket of

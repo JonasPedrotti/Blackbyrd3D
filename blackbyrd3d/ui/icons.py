@@ -1350,8 +1350,32 @@ def _pose(p):
     _arms(p, QPointF(11, 12.5), (212, 60), faded=(-32,))
 
 
+def _cog(centre, r, teeth, turn=0.0):
+    """A gear wheel with its hole."""
+    wheel = _ellipse_path(QRectF(centre.x() - r, centre.y() - r, 2 * r, 2 * r))
+    tooth = QPainterPath()
+    tooth.addRect(QRectF(-1.1, -r - 1.8, 2.2, 2.6))
+    for n in range(teeth):
+        wheel = wheel.united(QTransform().translate(centre.x(), centre.y())
+                             .rotate(turn + 360.0 * n / teeth).map(tooth))
+    hole = 0.35 * r
+    return wheel.subtracted(_ellipse_path(QRectF(
+        centre.x() - hole, centre.y() - hole, 2 * hole, 2 * hole)))
+
+
+def _gear(p):
+    """A big wheel driving a small one."""
+    _part(p, _cog(QPointF(8.2, 13.2), 5.4, 9))
+    p.save()
+    p.setBrush(QBrush(_ACCENT))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawPath(_cog(QPointF(16.6, 6.2), 3.0, 6, 15.0))
+    p.restore()
+
+
 _DRAWERS = {
     "mate": _mate, "hinge": _joint, "slider": _slider, "pose": _pose,
+    "gear": _gear,
     "point": _point, "points": _point, "line": _line, "polyline": _polyline, "curve": _curve, "circle": _circle, "ellipse": _ellipse,
     "arc": _arc, "rectangle": _rect, "text": _text, "extrude": _extrude, "revolve": _revolve,
     "loft": _loft, "planarsrf": _planar, "sweep1": _sweep1, "sweep2": _sweep2,
@@ -2018,7 +2042,8 @@ _LIST_GLYPHS = {"new": _btn_new, "sublayer": _btn_sublayer,
                 "down": _btn_down, "delete": _btn_delete,
                 "remove": _btn_remove, "home": _btn_home,
                 "limits": _btn_limits, "hinge": _small(_joint),
-                "slider": _small(_slider), "pose": _small(_pose)}
+                "slider": _small(_slider), "pose": _small(_pose),
+                "gear": _small(_gear)}
 
 
 def list_icon(name: str) -> QIcon:

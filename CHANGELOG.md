@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Gears and racks.** Gear lets one joint drive another at a ratio, read
+  off the parts and changed in the Joints panel; either joint moves the
+  other. Older releases open such files without the coupling.
+- **Collisions in Pose.** Parts that run into others turn red and are
+  named, without stopping the motion.
 - **SplitFace and InsetFace.** Split a face with curves or drawn lines, or
   inset it into a smaller copy with trapezoids round it, and the object
   stays one piece. A held face shows the extrude box on the Gumball again:

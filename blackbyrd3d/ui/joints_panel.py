@@ -11,7 +11,8 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton, QScrollArea, QSlider,
                                QVBoxLayout, QWidget)
 
-from ..commands.joint import light, read_value, show, value_text, why_short
+from ..commands.joint import (Clashes, light, ratio_field, ratio_text, read_ratio,
+                              read_value, show, value_text, why_short)
 from ..core import joints
 from ..core.geometry import GeometryError
 from . import icons, theme
@@ -100,6 +101,35 @@ class _Row(QFrame):
                 grid.addWidget(widget, at, column)
         self.limits.hide()
 
+        self.gear = QWidget()
+        lines = QVBoxLayout(self.gear)
+        lines.setContentsMargins(0, 0, 0, 0)
+        lines.setSpacing(4)
+        self.gear_text = QLabel()
+        self.gear_text.setObjectName("muted")
+        self.gear_text.setWordWrap(True)
+        self.ratio_label = QLabel("Ratio")
+        self.ratio_label.setObjectName("muted")
+        self.ratio = QLineEdit()
+        self.ratio.setFixedWidth(76)
+        self.ratio.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.ratio.setToolTip("How far it goes for each bit the other goes, "
+                              "less than 0 the other way")
+        self.ratio.editingFinished.connect(self._ratio_typed)
+        unlink = QPushButton("Unlink")
+        unlink.setObjectName("answer")
+        unlink.setToolTip("It no longer goes with the other joint")
+        unlink.clicked.connect(self._unlink)
+        line = QHBoxLayout()
+        line.setSpacing(6)
+        line.addWidget(self.ratio_label)
+        line.addWidget(self.ratio)
+        line.addStretch(1)
+        line.addWidget(unlink)
+        lines.addWidget(self.gear_text)
+        lines.addLayout(line)
+        self.gear.hide()
+
         self.warning = QWidget()
         row = QVBoxLayout(self.warning)
         row.setContentsMargins(0, 0, 0, 2)
@@ -125,7 +155,7 @@ class _Row(QFrame):
         column.setContentsMargins(theme.PANEL_INSET, 6, 6, 8)
         column.setSpacing(4)
         column.addLayout(top)
-        for widget in (self.slider, self.limits, self.warning):
+        for widget in (self.slider, self.gear, self.limits, self.warning):
             column.addWidget(widget)
 
     # -- showing --
@@ -141,6 +171,16 @@ class _Row(QFrame):
                 end = getattr(joint, key)
                 field.setText("" if end is None else self._text(end))
         self.home.setToolTip(f"Back to {self._text(joint.home)}")
+        driver = joints.drives(self.panel.scene, joint)
+        self.gear.setVisible(driver is not None)
+        if driver is not None:
+            said = ratio_text(self.panel.scene, joint, driver, joint.drive[1])
+            self.gear_text.setText(said[0].upper() + said[1:])
+            what, number = ratio_field(self.panel.scene, joint, driver,
+                                       joint.drive[1])
+            self.ratio_label.setText(what)
+            if not self.ratio.hasFocus():
+                self.ratio.setText(number)
         for button in self.sets.values():
             button.setEnabled(trouble is None)
         self.warning.setVisible(trouble is not None)
@@ -251,6 +291,23 @@ class _Row(QFrame):
     def _remove(self):
         self.panel.remove(self.joint)
 
+    def _ratio_typed(self):
+        scene = self.panel.scene
+        driver = joints.drives(scene, self.joint)
+        if driver is None:
+            return
+        shown = ratio_field(scene, self.joint, driver, self.joint.drive[1])[1]
+        if self.ratio.text().strip() == shown:
+            return
+        ratio = read_ratio(scene, self.joint, driver, self.ratio.text())
+        if ratio is None:
+            self.ratio.setText(shown)
+            return
+        self.panel.change(self.joint, drive=(driver.id, ratio))
+
+    def _unlink(self):
+        self.panel.change(self.joint, drive=None)
+
     def enterEvent(self, ev):
         light(self.panel.window_.ctx, self.joint.id)
         super().enterEvent(ev)
@@ -266,6 +323,7 @@ class JointsPanel(QWidget):
         self.window_, self.history = window, history
         self.scene = window.scene
         self.rows: dict = {}
+        self._clashes = None            # (watch, revision) of the last move
         self.setStyleSheet(_STYLE)
         self.empty = QLabel("No joints yet. Join two parts with Hinge or "
                             "Slider and move them here or with Pose.")
@@ -292,7 +350,9 @@ class JointsPanel(QWidget):
             (("hinge", "Hinge: a part turns on another",
               lambda: window.run_command("hinge")),
              ("slider", "Slider: a part slides along another",
-              lambda: window.run_command("slider"))),
+              lambda: window.run_command("slider")),
+             ("gear", "Gear: one joint drives another",
+              lambda: window.run_command("gear"))),
             (("pose", "Drag parts on their joints in the model",
               lambda: window.run_command("pose")),),
             (("home", "Every joint back to its home", self.all_home),)))
@@ -305,7 +365,28 @@ class JointsPanel(QWidget):
         if self.scene.joints or self.rows:
             self._due.start(0)
 
+    def _watch(self):
+        """The clash watch of Pose, or the panel's own outside it."""
+        sel = self.window_.selection
+        if getattr(sel, "clash_watch", None) is None:
+            sel.clash_watch = Clashes(self.window_.ctx)
+            self._clashes = (sel.clash_watch, None)
+        return sel.clash_watch
+
+    def _forget_clashes(self):
+        """The panel's marks go once something else changes the model."""
+        if self._clashes is None or self._clashes[1] in (
+                None, self.scene.revision):
+            return                      # still moving, or nothing else did
+        watch = self._clashes[0]
+        self._clashes = None
+        sel = self.window_.selection
+        if getattr(sel, "clash_watch", None) is watch:
+            watch.stop()
+            sel.clash_watch = None
+
     def refresh(self):
+        self._forget_clashes()
         found = joints.follow(self.scene)
         for gone in set(self.rows) - {j.id for j in found}:
             row = self.rows.pop(gone)
@@ -330,6 +411,7 @@ class JointsPanel(QWidget):
     # -- moving --
 
     def preview(self, joint, value):
+        self._watch()
         try:
             done = show(self.window_.ctx, joint, value, in_panel=False)
         except GeometryError:
@@ -351,7 +433,11 @@ class JointsPanel(QWidget):
                               joints.set_value(self.scene, joint, value))
             if short:
                 window.ctx.echo(short)
+        watch = self._watch()
         self._edit("pose", work)
+        watch.check(say=True)
+        if self._clashes is not None and self._clashes[0] is watch:
+            self._clashes = (watch, self.scene.revision)
 
     def all_home(self):
         proc = self.window_.processor

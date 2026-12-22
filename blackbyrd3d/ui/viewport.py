@@ -3809,7 +3809,8 @@ class Viewport(QOpenGLWidget):
                 self.shows_ambient_occlusion(), repr(self.background),
                 self._gpu_sync_key(), tuple(self.scene.layers.all()),
                 _selection_signature(sel), self._choice_hover,
-                getattr(sel, "joint_lit", None))
+                getattr(sel, "joint_lit", None),
+                getattr(sel, "clashes", None))
 
     def _scene_cached(self, key) -> bool:
         """Put the kept model on screen, colour and depth, if it is the one
@@ -4753,6 +4754,7 @@ class Viewport(QOpenGLWidget):
         self._draw_selected_behind(behind, clips)
         self._draw_part_hover(mvp, view, clips, single, live)
         self._draw_joint(mvp, view, clips, single, live)
+        self._draw_clashes(mvp, view, clips, live)
         self._line_width(1.0)
         # the whole range again for whatever draws after the objects
         self._curves_nudged = 0.0
@@ -6195,6 +6197,23 @@ class Viewport(QOpenGLWidget):
                                      anchor=gpu.anchor)
         if clips:
             self._want_clips(clips)
+
+    def _draw_clashes(self, mvp, view, clips, live):
+        """The edges of parts that run into others, in red over all."""
+        ids = getattr(self.selection, "clashes", None)
+        if not ids or self._target is not None:
+            return
+        red = (*theme.CLASH_COLOR, 1.0)
+        GL.glDisable(GL.GL_DEPTH_TEST)
+        for oid in ids:
+            gpu = self._gpu.get(oid)
+            if gpu is None:
+                continue
+            model = live.get(oid)
+            omvp = (self._anchored(mvp, gpu.anchor) if model is None else
+                    carried(mvp, view, clips, gpu.anchor, model)[0])
+            self._draw_edge_lines(gpu, omvp, red, JOINT_PART_PX)
+        GL.glEnable(GL.GL_DEPTH_TEST)
 
     def _draw_joint(self, mvp, view, clips, drawn, live):
         """The lit joint over the finished model: the edges of the part
