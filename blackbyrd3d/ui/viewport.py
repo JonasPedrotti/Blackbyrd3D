@@ -25,6 +25,7 @@ from ..core import clipping as _clipping
 from ..core import linetype as _lt
 from ..core import spatial
 from ..core.scene import SceneObject, outer_group
+from ..core.snaps import lifted, parallel_lift
 from ..core.tessellate import box_segments as _bbox_segments
 from ..core.tessellate import merged
 from ..utils import config as _cfg
@@ -3157,8 +3158,8 @@ class Viewport(QOpenGLWidget):
         """Where on screen a number about `pt` belongs, or None when the point
         is not on screen to sit beside."""
         if self.space == "model":
-            scr = self.camera.project(np.asarray([pt], float),
-                                      self.width(), self.height())[0]
+            scr = lifted(self.camera).project(np.asarray([pt], float),
+                                              self.width(), self.height())[0]
             if scr[2] <= 0:                     # the point is behind the camera
                 return None
             return float(scr[0]), float(scr[1])
@@ -5706,12 +5707,12 @@ class Viewport(QOpenGLWidget):
             GL.glEnable(GL.GL_STENCIL_TEST)
 
     def _draw_point_markers(self, mvp, points, rim, selected: bool,
-                            anchor=None):
+                            anchor=None, fill=(1.0, 1.0, 1.0, 1.0)):
         """Point objects as white discs in a thin `rim`, a fixed number of
         pixels across whatever the zoom, and never hidden."""
         pts = np.asarray(rebased(points, anchor), np.float32).reshape(-1, 3)
         self._preview.update(pts)
-        self._draw_markers_in(self._preview, mvp, rim, selected)
+        self._draw_markers_in(self._preview, mvp, rim, selected, fill=fill)
 
     def _plain_point_marker(self, obj) -> bool:
         """A point object that is only its marker, drawn like every other
@@ -5748,7 +5749,7 @@ class Viewport(QOpenGLWidget):
             self._want_clips(clips)
 
     def _draw_markers_in(self, batch, mvp, rim, selected: bool,
-                         hidden: bool = False):
+                         hidden: bool = False, fill=(1.0, 1.0, 1.0, 1.0)):
         """Markers in `batch`. `hidden`: what is in front of them covers
         them, so you can tell which points lie behind the scan."""
         prog = self._marker_prog
@@ -5763,7 +5764,7 @@ class Viewport(QOpenGLWidget):
         size = (11.0 if selected else 8.0) * ratio
         self._set_mvp(prog, mvp)
         self._set_color4(prog, rim)
-        GL.glUniform4f(self._uloc(prog, "uFill"), 1.0, 1.0, 1.0, 1.0)
+        GL.glUniform4f(self._uloc(prog, "uFill"), *fill)
         GL.glUniform1f(self._uloc(prog, "uSize"), size)
         GL.glUniform1f(self._uloc(prog, "uRim"),
                        (2.5 if selected else 1.75) * ratio)
@@ -6635,10 +6636,7 @@ class Viewport(QOpenGLWidget):
         drawn: a gold square the same size on the glass wherever it is."""
         held = [(oid, i) for oid, kind, i in self.selection.subobjects
                 if kind == "vertex"]
-        pointed = getattr(self, "_hover_point", None)
-        if not held and pointed is None:
-            return
-        at = [] if pointed is None else [np.asarray(pointed, float)]
+        at = []
         for oid, i in held:
             obj = self.scene.get(oid)
             if obj is None:
@@ -6646,24 +6644,52 @@ class Viewport(QOpenGLWidget):
             pts = self.held_points(obj)
             if 0 <= i < len(pts):
                 at.append(pts[i])
-        if not at:
-            return
-        at = np.asarray(at, float)
-        w, h = self.width(), self.height()
-        right, up = self.camera.right_up()
-        half = cv_marker_size(at, self.camera, w, h, CV_HELD_PX)
+        if at:
+            at = np.asarray(at, float)
+            w, h = self.width(), self.height()
+            right, up = self.camera.right_up()
+            half = cv_marker_size(at, self.camera, w, h, CV_HELD_PX)
+            GL.glDisable(GL.GL_DEPTH_TEST)
+            quads = cv_marker_quads(at, right, up, half)
+            self._preview.update(rebased(quads, self._frame_anchor))
+            self._set_line_uniforms(mvp, theme.SELECTION_COLOR + (1.0,))
+            GL.glBindVertexArray(self._preview.vao)
+            GL.glDrawArrays(GL.GL_TRIANGLES, 0, len(quads))
+            edge = cv_marker_outline(at, right, up, half)
+            self._preview.update(rebased(edge, self._frame_anchor))
+            self._draw_lines(self._preview, mvp, theme.CONTROL_POINT_EDGE,
+                             1.5)
+            GL.glEnable(GL.GL_DEPTH_TEST)
+        # a held edge seen end on has no length to draw, and what a list
+        # row points at, a point or such an edge, is the same round disc
+        discs = self._held_edges_end_on()
+        pointed = getattr(self, "_hover_point", None)
         if pointed is not None:
-            half[0] *= 1.6                 # the one the list is pointing at
-        GL.glDisable(GL.GL_DEPTH_TEST)
-        quads = cv_marker_quads(at, right, up, half)
-        self._preview.update(rebased(quads, self._frame_anchor))
-        self._set_line_uniforms(mvp, theme.SELECTION_COLOR + (1.0,))
-        GL.glBindVertexArray(self._preview.vao)
-        GL.glDrawArrays(GL.GL_TRIANGLES, 0, len(quads))
-        edge = cv_marker_outline(at, right, up, half)
-        self._preview.update(rebased(edge, self._frame_anchor))
-        self._draw_lines(self._preview, mvp, theme.CONTROL_POINT_EDGE, 1.5)
-        GL.glEnable(GL.GL_DEPTH_TEST)
+            discs.append(np.asarray(pointed, float))
+        if discs:
+            self._draw_point_markers(
+                mvp, np.asarray(discs, float), theme.CONTROL_POINT_EDGE,
+                True, anchor=self._frame_anchor,
+                fill=(*theme.SELECTION_COLOR, 1.0))
+
+    def _held_edges_end_on(self) -> list:
+        """Where each held edge that is drawn as a point lies."""
+        if self.space != "model":
+            return []
+        eye = lifted(self._eye())
+        w, h = self.width(), self.height()
+        out = []
+        for entry in self.selection.subobjects:
+            if entry[1] != "edge":
+                continue
+            obj = self.scene.get(entry[0])
+            if (obj is None or not obj.mesh_ready
+                    or self._end_on_spot(obj, entry[2], eye, w, h) is None):
+                continue
+            at = self._end_on_point(entry)
+            if at is not None:
+                out.append(at)
+        return out
 
     def _draw_combs(self, mvp):
         """Curvature combs: quills perpendicular to the curve, length
@@ -8295,8 +8321,8 @@ class Viewport(QOpenGLWidget):
 
         `moving` is (meshes, shift): what a drag carries, covering from
         where it is shifted to."""
-        hidden = self._cover_test(self._eye(), self._pick_mode(), clip,
-                                  exclude_ids, moving)
+        hidden = self._cover_test(lifted(self._eye()), self._pick_mode(),
+                                  clip, exclude_ids, moving)
         if hidden is not None:
             hidden.seen = set(self.selection.ids)
         return hidden
@@ -8627,7 +8653,7 @@ class Viewport(QOpenGLWidget):
         outside = ((xs.max(axis=1) < x0) | (xs.min(axis=1) > x1)
                    | (ys.max(axis=1) < y0) | (ys.min(axis=1) > y1))
         # a parallel view draws what is above its eye plane too
-        behind = scr[:, :, 2] <= -_parallel_lift(eye)
+        behind = scr[:, :, 2] <= -parallel_lift(eye)
         # A box crossing the camera plane projects nonsense, so the screen
         # test above cannot be trusted for it and it has to be kept. One
         # wholly behind the camera is not that case: it cannot be under the
@@ -8642,8 +8668,8 @@ class Viewport(QOpenGLWidget):
             return np.zeros(0, bool)
         corners = np.where(_BOX_CORNERS[None, :, :],
                            maxs[:, None, :], mins[:, None, :])
-        scr = self._eye().project(corners.reshape(-1, 3), w, h).reshape(
-            n, 8, 3)
+        scr = lifted(self._eye()).project(corners.reshape(-1, 3), w,
+                                          h).reshape(n, 8, 3)
         xs, ys = scr[:, :, 0], scr[:, :, 1]
         return ((scr[:, :, 2] > 0).all(axis=1)
                 & (xs.min(axis=1) >= rect[0]) & (xs.max(axis=1) <= rect[2])
@@ -10063,15 +10089,30 @@ class Viewport(QOpenGLWidget):
         the screen, one per object, `hit` first: points that only a list
         can tell apart. On the screen, not in the model: two ends a few
         millimetres apart are one place to the eye, and a model distance
-        cannot know how far the view is zoomed."""
-        oid, _kind, index = hit
+        cannot know how far the view is zoomed.
+
+        Edges seen end on are drawn there too, as nothing but a point: a
+        vertical edge in Top. They are offered with the points, since a
+        click cannot tell them apart. An edge `hit` that is not seen end
+        on stands alone."""
+        oid, kind, index = hit
         w, h = self.width(), self.height()
-        eye = self._eye()
-        at = self.held_points(self.scene.get(oid))[index]
-        sx, sy, _ = eye.project(np.asarray([at], float), w, h)[0]
-        hidden = self.snap_hider(self._pick_clip())
+        eye = lifted(self._eye())
         r = STACK_PX
+        if kind == "vertex":
+            at = self.held_points(self.scene.get(oid))[index]
+            sx, sy, _ = eye.project(np.asarray([at], float), w, h)[0]
+        else:
+            spot = self._end_on_spot(self.scene.get(oid), index, eye, w, h)
+            if spot is None:
+                return [hit]
+            sx, sy = spot
+        hidden = self.snap_hider(self._pick_clip())
         out = [hit]
+        edges = self._edges_end_on(sx, sy, eye, w, h, hidden)
+        out += [e for e in edges if e != hit]
+        if kind != "vertex":
+            return out
         for obj in self._pick_near(
                 sx - r, sy - r, sx + r, sy + r, w, h,
                 lambda o: o.id != oid and o.kind in PICKED_POINT_KINDS):
@@ -10086,33 +10127,115 @@ class Viewport(QOpenGLWidget):
                 out.append((obj.id, "vertex", i))
         return out
 
+    def _end_on_spot(self, obj, edge, eye, w, h):
+        """Where on screen an edge seen end on is, or None if it shows any
+        length (more than STACK_PX)."""
+        if obj is None:
+            return None
+        mesh = obj.mesh
+        pts = mesh.to_world(
+            mesh.local_edges[mesh.edge_of_segment == edge].reshape(-1, 3))
+        if not len(pts):
+            return None
+        scr = eye.project(np.asarray(pts, float), w, h)
+        if (scr[:, 2] <= 0).any():
+            return None
+        lo, hi = scr[:, :2].min(axis=0), scr[:, :2].max(axis=0)
+        if ((hi - lo) > STACK_PX).any():
+            return None
+        return tuple((lo + hi) / 2)
+
+    def _end_on_point(self, entry):
+        """The end of an edge seen end on nearest the eye: where it is drawn."""
+        obj = self.scene.get(entry[0])
+        if obj is None:
+            return None
+        mesh = obj.mesh
+        pts = mesh.to_world(
+            mesh.local_edges[mesh.edge_of_segment == entry[2]].reshape(-1, 3))
+        if not len(pts):
+            return None
+        depth = lifted(self._eye()).project(
+            np.asarray(pts, float), self.width(), self.height())[:, 2]
+        return pts[int(np.argmin(depth))]
+
+    def _edges_end_on(self, sx, sy, eye, w, h, hidden) -> list:
+        """The edges in sight drawn as a point at (sx, sy): seen end on."""
+        r = STACK_PX
+        allows = self.selection.filter_allows
+        out = []
+        for obj in self._pick_near(sx - r, sy - r, sx + r, sy + r, w, h,
+                                   lambda o: allows(o.kind)):
+            mesh = obj.mesh
+            if not len(mesh.edge_of_segment) or not len(mesh.local_edges):
+                continue
+            pointless = _pointless_edges(mesh)
+            segs, sub = self._near_segments(mesh, sx - r, sy - r, sx + r,
+                                            sy + r, w, h)
+            owner = (mesh.edge_of_segment if sub is None
+                     else mesh.edge_of_segment[sub])
+            scr = eye.project(segs.reshape(-1, 3).astype(float), w,
+                              h).reshape(-1, 2, 3)
+            near = (((scr[:, :, 0] - sx) ** 2 + (scr[:, :, 1] - sy) ** 2
+                     <= r * r) & (scr[:, :, 2] > 0)).all(axis=1)
+            for edge in np.unique(owner[near]):
+                edge = int(edge)
+                if (pointless[edge]
+                        or self._end_on_spot(obj, edge, eye, w, h) is None):
+                    continue
+                pts = segs.reshape(-1, 3)[np.repeat(owner == edge, 2)]
+                nearest = pts[int(np.argmin(eye.project(
+                    np.asarray(pts, float), w, h)[:, 2]))]
+                if hidden is None or not hidden(nearest):
+                    out.append((obj.id, "edge", edge))
+        return out
+
     def _offer_the_points(self, stacked, pos):
-        """Points of several objects in one place: which object's? Pointing
-        at a row lights its object, so you can see whose point it is."""
+        """Points of several objects in one place, or a point and an edge
+        seen end on: which one? Pointing at a row lights its point, its
+        object or its edge, so you can see what it is."""
         from .object_chooser import (ChoiceRow, ObjectChooser, kind_label,
                                      layer_name)
-        rows, by_id = [], {}
+        rows, by_key = [], {}
+        several = len({entry[0] for entry in stacked}) > 1
         for entry in stacked:
             obj = self.scene.get(entry[0])
             whose = kind_label(obj.kind, obj.shape).lower()
-            rows.append(ChoiceRow(obj_id=obj.id, name=f"Point of {whose}",
+            if several and obj.name:
+                whose = obj.name
+            name = f"{_part_name(obj, entry[1])} of {whose}"
+            if entry[1] == "edge":
+                # edges one above the other look alike from above
+                length = _edge_length(obj.mesh, entry[2])
+                name += f", {self.scene.format_length(length)}"
+            key = (obj.id if entry[1] == "vertex"
+                   else f"{obj.id}/{entry[1]}/{entry[2]}")
+            rows.append(ChoiceRow(obj_id=key, name=name,
                                   kind=layer_name(self.scene, obj),
                                   color=self.scene.color_of(obj)))
-            by_id[obj.id] = entry
+            by_key[key] = entry
         self._press_pos = None
         menu = ObjectChooser(rows, self)
         self._chooser = menu
 
-        def hover(obj_id):
-            self._hover_point = (self._point_at_entry(by_id[obj_id])
-                                 if obj_id in by_id else None)
-            self.set_choice_hover(obj_id)
+        def hover(key):
+            entry = by_key.get(key)
+            if entry is None:
+                self._hover_point = None
+            elif entry[1] == "vertex":
+                self._hover_point = self._point_at_entry(entry)
+            else:
+                self._hover_point = self._end_on_point(entry)
+            self._choice_part = None
+            self._set_part_hover(None)
+            # whose it is, when the list is of several objects
+            self.set_choice_hover(entry[0] if entry and several else None)
             self.update()
 
         menu.rowHovered.connect(hover)
 
-        def take(obj_id):
-            self.selection.toggle_subobject(*by_id[obj_id])
+        def take(key):
+            self.selection.toggle_subobject(*by_key[key])
             self.update()
 
         menu.objectChosen.connect(take)
@@ -10499,7 +10622,7 @@ class Viewport(QOpenGLWidget):
                     if hits and self.member_pick(hits[0]):
                         return
                 hit = self.pick_subobject(pos.x(), pos.y())
-                if hit is not None and hit[1] == "vertex":
+                if hit is not None and hit[1] in ("vertex", "edge"):
                     stacked = self._points_with(hit)
                     if len(stacked) > 1:
                         self._offer_the_points(stacked, pos)
@@ -10550,7 +10673,7 @@ class Viewport(QOpenGLWidget):
     def _box_pick(self, x0, y0, x1, y1, crossing: bool) -> list[str]:
         rect = (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
         w, h = self.width(), self.height()
-        eye = self._eye()
+        eye = lifted(self._eye())
         picked = []
         faces_shown = self._pick_mode() != "wireframe"
         from ..core.snaps import in_sight
@@ -10631,8 +10754,8 @@ class Viewport(QOpenGLWidget):
             mesh = tessellate(shape)
         except Exception:                                   # noqa: BLE001
             return False
-        return self._band_touches(mesh, rect, self._eye(), self.width(),
-                                  self.height(), True)
+        return self._band_touches(mesh, rect, lifted(self._eye()),
+                                  self.width(), self.height(), True)
 
     def _band_touches(self, mesh, rect, eye, w, h, faces_shown,
                       clip=()) -> bool:
@@ -10795,7 +10918,7 @@ class Viewport(QOpenGLWidget):
             pts = self._cv_points(obj)
             if pts is None or not len(pts):
                 continue
-            scr = self.camera.project(pts, w, h)
+            scr = lifted(self.camera).project(pts, w, h)
             inside = ((scr[:, 0] >= lo_x) & (scr[:, 0] <= hi_x)
                       & (scr[:, 1] >= lo_y) & (scr[:, 1] <= hi_y)
                       & (scr[:, 2] > 0))
@@ -10840,7 +10963,7 @@ class Viewport(QOpenGLWidget):
         """
         rect = (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
         w, h = self.width(), self.height()
-        eye = self._eye()
+        eye = lifted(self._eye())
         faces_shown = self._pick_mode() != "wireframe"
         caught = []
         allows = self.selection.filter_allows
@@ -10866,7 +10989,9 @@ class Viewport(QOpenGLWidget):
                 else:
                     which = _wholly(mesh.edge_of_segment, owner,
                                     ok & ends_in.all(axis=1))
-                caught.extend((obj.id, "edge", int(i)) for i in which)
+                pointless = _pointless_edges(mesh)
+                caught.extend((obj.id, "edge", int(i)) for i in which
+                              if not pointless[i])
             if (faces_shown and len(mesh.face_of_triangle)
                     and len(mesh.triangles)):
                 tris, sub = self._near_triangles(mesh, *rect, w, h)
@@ -11596,6 +11721,25 @@ def _is_its_only_part(obj, kind) -> bool:
     return False
 
 
+def _edge_lengths(mesh) -> np.ndarray:
+    """How long each edge id is drawn."""
+    segs = np.asarray(mesh.local_edges, float)
+    length = np.linalg.norm(segs[:, 1] - segs[:, 0], axis=1)
+    return np.bincount(mesh.edge_of_segment, length,
+                       minlength=int(mesh.edge_of_segment.max()) + 1)
+
+
+def _edge_length(mesh, edge: int) -> float:
+    return float(_edge_lengths(mesh)[edge])
+
+
+def _pointless_edges(mesh) -> np.ndarray:
+    """Per edge id, whether it has no length: a pole or a collapsed seam
+    the kernel keeps as an edge, nothing anyone can mean by a pick."""
+    from ..core import tolerance
+    return _edge_lengths(mesh) < tolerance.tol()
+
+
 def _part_name(obj, kind) -> str:
     """What a held part is called in front of a person."""
     if kind == "vertex":
@@ -11704,44 +11848,12 @@ def seen_edge_on(vertices, triangles, direction, slant=EDGE_ON_SLANT):
     return bool(np.all(facing <= slant * np.maximum(size, 1e-300)))
 
 
-def _parallel_lift(eye) -> float:
-    """How far a parallel view's pick ray has to start behind its eye plane
-    to be in front of everything drawn, or 0 when it already is."""
-    if getattr(eye, "projection", None) != "parallel":
-        return 0.0
-    planes = getattr(eye, "clip_planes", None)
-    if planes is None:
-        return 0.0
-    near = float(planes()[0])
-    return -near + 1.0 if near < 0 else 0.0
-
-
 def _pick_ray(eye, px, py, w, h) -> tuple:
-    """(eye, origin, direction) for a pick at a pixel. Zoomed in, a parallel
-    view's eye plane sinks into the model, and what is above it would be
-    behind the ray, though drawn: both start in front of it instead."""
+    """(eye, origin, direction) for a pick at a pixel, both in front of
+    everything a parallel view draws (see snaps.lifted)."""
+    eye = lifted(eye)
     origin, direction = eye.ray_through(px, py, w, h)
-    lift = _parallel_lift(eye)
-    if lift:
-        eye = _LiftedEye(eye, lift)
-        origin = origin - direction * lift
     return eye, origin, direction
-
-
-class _LiftedEye:
-    """An eye whose depths are measured from `lift` behind it."""
-
-    def __init__(self, eye, lift: float):
-        self._eye = eye
-        self._lift = lift
-
-    def __getattr__(self, name):
-        return getattr(self._eye, name)
-
-    def project(self, points, width, height, *args, **kwargs):
-        out = self._eye.project(points, width, height, *args, **kwargs)
-        out[:, 2] += self._lift
-        return out
 
 
 def _depth_under(eye, px: float, py: float, a: np.ndarray,

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Top views band and snap what stands above them.** Upright edges are
+  held by a Ctrl+Shift band and snap, Ctrl+Shift on such an edge asks
+  point or edge, and stacked snaps show the same names every time.
 - **Zoom Selected frames picked points.** Points held with Ctrl+Shift and
   points picked out of a scan are framed instead of "Nothing selected".
 

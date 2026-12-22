@@ -195,7 +195,23 @@ def test_points_drawn_in_one_place_ask_even_millimetres_apart(pane):
     box.mesh
     _click(pane, (x0 + 4.0, y0, 0.0))
     assert pane._chooser is not None
-    assert sorted(r.obj_id for r in _rows(pane)) == sorted([box.id, line.id])
+    points = [r.obj_id for r in _rows(pane) if r.name.startswith("Point")]
+    assert sorted(points) == sorted([box.id, line.id])
+
+
+def test_a_point_on_an_edge_seen_end_on_asks_point_or_edge(pane):
+    """From above, a box's upright edge is drawn as its top corner: the
+    list offers both, and the edge row holds the edge."""
+    box = pane.scene.add(g.make_box((0, 0, 0), 2, 2, 2))
+    box.mesh
+    _click(pane, (2.0, 2.0, 2.0))
+    assert pane._chooser is not None
+    names = sorted(r.name for r in _rows(pane))
+    assert names == ["Edge of solid, 2 mm", "Point of solid"]
+    edge = next(r.obj_id for r in _rows(pane) if r.name.startswith("Edge"))
+    pane._chooser.objectChosen.emit(edge)
+    [(oid, kind, _i)] = pane.selection.subobjects
+    assert (oid, kind) == (box.id, "edge")
 
 
 def test_points_apart_on_the_screen_do_not_ask(pane):
