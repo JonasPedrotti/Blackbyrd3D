@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Draw on a face.** The first point of a drawing command, picked over a
+  flat face, lands on it, and the rest of the command draws on the face's
+  plane. The grid and the CPlane stay as they were.
 - **MeshToBrep makes spline walls and their fillets exact.** Walls extruded
   from a curve, such as gear flanks, become one spline face each, and so
   does a fillet along such a wall's edge, also where it meets other
