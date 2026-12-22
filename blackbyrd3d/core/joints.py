@@ -72,6 +72,7 @@ class Joint:
     home: float = 0.0
     span: tuple | None = None           # ends of the axis picked, from origin
     drive: tuple | None = None          # (joint id, ratio) that turns it too
+    motor: tuple | None = None          # (speed a second, function of t)
 
     def clone(self) -> "Joint":
         return replace(self, part=replace(self.part), base=replace(self.base))
@@ -526,8 +527,19 @@ def reach(scene, joint, value: float) -> Reach:
 
 def reached(link, i: int, short: bool = False) -> Reach:
     """Where a linkage stands now, led by its joint `i`."""
-    return Reach({oid: square(m) for oid, m in link.parts().items()},
-                 link.value(i), link.values(), link.blocker, short)
+    return Reach(squared(link.parts()), link.value(i), link.values(),
+                 link.blocker, short)
+
+
+def squared(parts: dict) -> dict:
+    """`parts` each squared, the parts of one body still sharing one matrix:
+    the viewport draws what shares a matrix in one go."""
+    done, out = {}, {}
+    for oid, m in parts.items():
+        if id(m) not in done:
+            done[id(m)] = square(m)
+        out[oid] = done[id(m)]
+    return out
 
 
 def place(scene, parts: dict):
@@ -614,44 +626,73 @@ def _overlap(a, b) -> bool:
         return False
 
 
+def _since(start, now, memo) -> np.ndarray | None:
+    """The 4x4 a solid has been moved by since `start`, None if it was
+    changed rather than moved."""
+    if start is now:
+        return np.eye(4)
+    key = ("since", start, now)
+    if key not in memo:
+        memo[key] = _rigid_between(_marks(start), _marks(now))
+    return memo[key]
+
+
 def clashes(scene, parts: dict, start: dict, memo: dict) -> frozenset:
     """The ids of solids that run into each other where `parts` (id -> 4x4)
-    puts them, of which one moved since `start` (id -> shape). Two that ran
-    into each other in `start` already, as a pin pressed into a hole, are
-    left out. `memo` keeps answers between calls."""
+    puts them, and did not where they stood in `start` (id -> shape), as a
+    pin pressed into a hole. Two that went along together are skipped.
+    `memo` keeps answers between calls."""
+    steps = clash_steps(scene, parts, start, memo)
+    while True:
+        try:
+            next(steps)
+        except StopIteration as done:
+            return done.value
+
+
+def clash_steps(scene, parts: dict, start: dict, memo: dict):
+    """`clashes` a pair of solids at a time: yields after each pair it had
+    to cut, and returns the ids."""
     solids = [o for o in scene.visible_objects() if o.kind == "solid"
               and o.shape is not None]
     eye = np.eye(4)
-    moves = {o.id: parts.get(o.id, eye) for o in solids}
-    moved = {o.id for o in solids
-             if not np.allclose(moves[o.id], eye, rtol=0, atol=1e-12)
-             or (o.id in start and start[o.id] is not o.shape)}
-    if not moved:
-        return frozenset()
-    boxes = {o.id: _box_through(o.bbox(), moves[o.id]) for o in solids}
+    live = {o.id: parts.get(o.id, eye) for o in solids}
+    total = {}
+    for o in solids:
+        since = _since(start.get(o.id, o.shape), o.shape, memo)
+        total[o.id] = None if since is None else live[o.id] @ since
+    boxes = {o.id: _box_through(o.bbox(), live[o.id]) for o in solids}
     gap = 10 * tol()
     found = set()
     for n, a in enumerate(solids):
         for b in solids[n + 1:]:
-            if a.id not in moved and b.id not in moved:
-                continue
-            if b.id in body(scene, a.id) and np.allclose(
-                    moves[a.id], moves[b.id], rtol=0, atol=1e-12):
-                continue                # a group moves as one
+            ma, mb = total[a.id], total[b.id]
+            relative = None
+            if ma is not None and mb is not None:
+                relative = np.linalg.inv(ma) @ mb
+                if np.allclose(relative, eye, rtol=0, atol=1e-9):
+                    continue            # they stand as they did
             ba, bb = boxes[a.id], boxes[b.id]
             if np.any(ba[0] > bb[1] - gap) or np.any(bb[0] > ba[1] - gap):
                 continue
-            before = (a.id, b.id, start.get(a.id, a.shape),
-                      start.get(b.id, b.shape))
-            key = (before[2], before[3])
-            was = memo.get(key)
-            if was is None:
-                was = memo[key] = _overlap(*key)
-            if was:
+            was_key = (start.get(a.id, a.shape), start.get(b.id, b.shape))
+            if was_key not in memo:
+                memo[was_key] = _overlap(*was_key)
+                yield
+            if memo[was_key]:
                 continue
-            now = (g.apply_matrix(a.shape, moves[a.id]),
-                   g.apply_matrix(b.shape, moves[b.id]))
-            if _overlap(*now):
+            key = None if relative is None else (
+                *was_key, np.round(relative, 9).tobytes())
+            if key is None or key not in memo:
+                hit = _overlap(g.apply_matrix(a.shape, live[a.id]),
+                               g.apply_matrix(b.shape, live[b.id]))
+                yield
+                if key is None:
+                    if hit:
+                        found |= {a.id, b.id}
+                    continue
+                memo[key] = hit
+            if memo[key]:
                 found |= {a.id, b.id}
     return frozenset(found)
 
@@ -695,6 +736,8 @@ def to_json(scene) -> list:
             "axis": list(map(float, j.axis)), "low": j.low, "high": j.high,
             "home": j.home, "span": j.span,
             **({"drive": [j.drive[0], j.drive[1]]} if j.drive else {}),
+            **({"motor": {"speed": j.motor[0], "function": j.motor[1]}}
+               if j.motor else {}),
             **{key: {"id": side.id, "marks": side.marks.tolist(),
                      "moved": side.moved.tolist(), "lost": side.lost}
                for key, side in (("part", j.part), ("base", j.base))}})
@@ -723,7 +766,10 @@ def from_json(saved, ids: dict) -> list:
                 home=float(d.get("home") or 0.0),
                 span=tuple(map(float, d["span"])) if d.get("span") else None,
                 drive=(str(d["drive"][0]), float(d["drive"][1]))
-                if d.get("drive") else None))
+                if d.get("drive") else None,
+                motor=(float(d["motor"].get("speed") or 0.0),
+                       str(d["motor"].get("function") or ""))
+                if d.get("motor") else None))
         except (KeyError, TypeError, ValueError):
             continue
     return out
@@ -748,6 +794,8 @@ def rescaled(joints, ids: dict, factor: float, taken: set) -> list:
             limits = {k: None if v is None else v * factor
                       for k, v in (("low", j.low), ("high", j.high),
                                    ("home", j.home))}
+            if j.motor:
+                limits["motor"] = (j.motor[0] * factor, j.motor[1])
         name, n = j.name, 1
         while name in taken:
             n += 1

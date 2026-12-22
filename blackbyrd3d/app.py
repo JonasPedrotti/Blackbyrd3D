@@ -1455,7 +1455,8 @@ class MainWindow(QMainWindow):
                                       ("Gear: one joint drives another",
                                        "gear"),
                                       ("Pose parts on their joints",
-                                       "pose")]),
+                                       "pose"),
+                                      ("Play: run the motors", "play")]),
             ("cam", "CAM", [("Draft angle", "draftangle"),
                             ("Draft analysis", "draftanalysis")]),
         ]

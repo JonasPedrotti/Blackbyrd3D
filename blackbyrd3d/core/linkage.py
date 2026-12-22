@@ -9,6 +9,7 @@ parts stand, which keeps a mechanism from flipping to its other pose.
 from __future__ import annotations
 
 import math
+import time
 
 import numpy as np
 
@@ -537,6 +538,57 @@ class Linkage:
                 return True
         return False
 
+    def pull(self, obj_id, point, target, across, tries=30,
+             budget=0.03) -> bool:
+        """Bring `point` of an object, as it stood at the start, towards
+        `target` along the directions `across` (rows), with every joint
+        between it and what stands still, each moving as little as it
+        takes and within its limits. False where nothing moves it."""
+        node = self.node_of.get(obj_id)
+        if node is None or node in self.roots or node not in self.paths:
+            return False
+        start, until = self.u, time.monotonic() + budget
+        p0 = np.asarray(point, float) - self.centre
+        goal = np.asarray(target, float) - self.centre
+        across = np.atleast_2d(np.asarray(across, float))
+        u, moved = self.u.copy(), False
+        for _ in range(tries):
+            if moved and time.monotonic() > until:
+                break                   # the next move of the mouse goes on
+            at, _own = self._placed(u)
+            m = at[node]
+            p = m[:3, :3] @ p0 + m[:3, 3]
+            off = across @ (goal - p)
+            if float(np.abs(off).max()) < 1e-4 * self.size:
+                break
+            go = self._of_node(self._twists(at), node)
+            rows = across @ (go[3:] + _cross(go[:3].T, p).T)
+            # only the ways that keep each circle shut and gears meshed
+            self.u = u
+            free = self.freedom().T
+            if not free.shape[1]:
+                break
+            j = rows @ free
+            damp = (0.05 * float(np.abs(j).max())) ** 2 + 1e-300
+            by = free @ np.linalg.solve(j.T @ j + damp * np.eye(j.shape[1]),
+                                        j.T @ off)
+            far = float(np.abs(by).max())
+            if far < 1e-9 * self.size:
+                break
+            by *= min(1.0, 0.1 * self.size / far)
+            new, _stuck = self._within(np.clip(u + by, self.low, self.high),
+                                       ())
+            if new is None:
+                break
+            gain = float(np.abs(off).max())
+            at, _own = self._placed(new)
+            q = at[node][:3, :3] @ p0 + at[node][:3, 3]
+            if float(np.abs(across @ (goal - q)).max()) >= gain * (1 - 1e-6):
+                break                   # as near as it comes
+            u, moved = new, True
+        self.u = u if moved else start
+        return moved
+
     def part_path(self, u) -> dict:
         """object id -> 4x4 in the world for a state between."""
         at, _own = self._placed(u)
@@ -546,6 +598,15 @@ class Linkage:
             if not np.allclose(m, np.eye(4), rtol=0, atol=1e-12):
                 out.update(dict.fromkeys(self.nodes[node], to @ m @ back))
         return out
+
+    def placed(self, obj_id) -> np.ndarray:
+        """The 4x4 one object moves by from the start, without working out
+        every other."""
+        at, _own = self._placed(self.u)
+        m = at.get(self.node_of.get(obj_id))
+        if m is None:
+            return np.eye(4)
+        return _shift(self.centre) @ m @ _shift(-self.centre)
 
     def parts(self) -> dict:
         """object id -> 4x4 from where it stood at the start."""

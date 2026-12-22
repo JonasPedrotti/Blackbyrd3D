@@ -54,13 +54,9 @@ graphs and clearer feedback when something fails.
 
 ## 4. Assembly
 
-Mate, Hinge, Slider, Gear and Pose are there. Next, moving a mechanism gets
-easier.
+Mate, Hinge, Slider, Gear, Pose with Shift+drag for a whole chain, and
+motors with Play are there. Next, moving a mechanism gets easier.
 
-- Motors: a hinge or slider that runs at a constant speed or follows a
-  function.
-- Inverse kinematics: pull the last part of a chain, such as the bucket of
-  an excavator arm, and all the joints before it follow.
 - Send a part to a target point and let the joints work out how to get there.
 - Cams: a follower that moves along a given curve.
 

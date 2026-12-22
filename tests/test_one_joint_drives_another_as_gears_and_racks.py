@@ -254,6 +254,11 @@ def test_the_panel_marks_parts_that_run_into_each_other(window):
     panel = window.joints_panel
     panel.refresh()
     panel.set_value(_now(scene, hinge), 90.0)
+    from PySide6.QtTest import QTest
+    for _ in range(100):
+        if getattr(sel, "clashes", None):
+            break
+        QTest.qWait(50)
     assert sel.clashes == {door.id, wall.id}
     scene.move([wall.id], (0, 50, 0))
     panel.refresh()

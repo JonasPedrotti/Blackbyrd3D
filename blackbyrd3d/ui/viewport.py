@@ -5279,6 +5279,8 @@ class Viewport(QOpenGLWidget):
         if cached is not None and cached[0] is look:
             return cached[1]
         carried_look = look[:7] + (True,)
+        if len(self._picked_looks) > 4096:
+            self._picked_looks.clear()  # a matrix a frame, frame after frame
         self._picked_looks[key] = (look, carried_look)
         return carried_look
 
