@@ -2978,7 +2978,33 @@ def fillet_edges(shape, radius=None, edges: list | None = None,
                                                chamfer, transition, verb)
                 except _FilletBuildError:
                     pass  # the original failure is the honest one to report
+        if (edges is not None and len(edges) > 1 and r_pair is None
+                and law is None):
+            out = _blend_one_by_one(shape, radius, radii, edges, chamfer,
+                                    verb)
+            if out is not None:
+                return out
         raise err.as_geometry_error()
+
+
+def _blend_one_by_one(shape, radius, radii, edges, chamfer, verb):
+    """The edges blended one after another, or None if that fails too.
+    Where two picked edges meet at a corner the kernel can build the pair
+    broken while each alone comes out fine."""
+    out = shape
+    for k, edge in enumerate(edges):
+        there = [c for c in edges_of(out) if all(
+            distance_point_to_shape(edge, tuple(p)) <= tol()
+            for p in sample_curve(c, 5)[1:4])]
+        if not there:
+            continue                     # blended along with an earlier one
+        size = radii[k] if radii is not None else radius
+        try:
+            out = _fillet_edges_build(out, size, None, None, None, there,
+                                      chamfer, "smooth", verb)
+        except _FilletBuildError:
+            return None
+    return None if out is shape else out
 
 
 def fillet_picked_edges(shape, size, edges: list,
