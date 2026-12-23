@@ -1485,7 +1485,10 @@ class SnapIndex:
                                       radius_px, clip):
                 pts.append(p)
                 kinds.append("int")
-        if self.types.get("appint"):
+        # in perspective where edges seem to cross depends on where the
+        # eye stands, and stacked solids seem to cross almost everywhere
+        if (self.types.get("appint")
+                and getattr(camera, "projection", None) == "parallel"):
             for p in _apparent_crossings(close, camera, px, py, width,
                                          height, radius_px, clip):
                 pts.append(p)

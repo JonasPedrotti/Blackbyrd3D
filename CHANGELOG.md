@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **AppInt only in parallel views.** In perspective edges of stacked solids
+  seemed to cross almost everywhere.
 - **Band with curve parts keeps the whole gumball.** Segments and points of
   curves caught with faces or edges of solids move and stretch along.
 - **Chamfer and fillet on edges meeting at a corner.** Where picking them
