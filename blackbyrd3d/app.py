@@ -1464,6 +1464,8 @@ class MainWindow(QMainWindow):
                                       "path Touching")),
                             ("Tool angle along paths", "toolangle"),
                             ("Tool: its centre point on the robot", "tool"),
+                            ("Simulate: run the robot along paths",
+                             "simulate"),
                             ("Draft angle", "draftangle"),
                             ("Draft analysis", "draftanalysis")]),
         ]

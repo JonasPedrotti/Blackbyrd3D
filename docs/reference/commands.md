@@ -387,6 +387,7 @@ Commands that need a file open a filtered chooser by default. Append
 |---|---|
 | `path` (`seam`, `weldseam`, `toolpath`) | Paths a tool runs along, such as weld seams. |
 | `selpath` (`selpaths`, `selseam`, `selseams`) | Select all paths. |
+| `simulate` (`robotsim`, `runpaths`) | Run the robot along paths, to see that it reaches them. |
 | `tool` (`tcp`, `toolcenter`) | The tool on the robot and the point it works at, its tool centre point (TCP). |
 | `toolangle` (`weldangle`, `headangle`) | How the tool stands along paths. |
 

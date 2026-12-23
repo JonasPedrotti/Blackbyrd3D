@@ -1329,6 +1329,22 @@ def _tool(p):
     p.restore()
 
 
+def _simulate(p):
+    """The path, and the tool running along it with a Play mark."""
+    p.drawLine(QPointF(2.5, 18.5), QPointF(19.5, 18.5))
+    _torch(p, (8, 15.5), (4.5, 6))
+    tri = QPainterPath()
+    tri.moveTo(QPointF(12, 5))
+    tri.lineTo(QPointF(19.5, 9.5))
+    tri.lineTo(QPointF(12, 14))
+    tri.closeSubpath()
+    p.save()
+    p.setBrush(QBrush(_ACCENT))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawPath(tri)
+    p.restore()
+
+
 def _path(p):
     """A part with the way a tool runs across it."""
     outline = QPainterPath(QPointF(2.5, 17.5))
@@ -1497,6 +1513,7 @@ _DRAWERS = {
     "draftangle": _draftangle, "draftanalysis": _draftanalysis,
     "leadangle": _leadangle, "tiltangle": _tiltangle,
     "path": _path, "toolangle": _toolangle, "tool": _tool,
+    "simulate": _simulate,
     "detailmove": _detailmove, "scalebar": _scalebar,
     "northarrow": _northarrow,
     "savelayout": _savelayout, "loadlayout": _loadlayout,

@@ -2617,6 +2617,7 @@ class Viewport(QOpenGLWidget):
         self._draw_direction_arrows(mvp)
         self._draw_path_tools(mvp)
         self._draw_tcp_rings(mvp)
+        self._draw_missed_points(mvp)
         self._draw_clip_normals(mvp)
         if not self._capturing:       # its letters are not in one either
             self._draw_section_lines(mvp)
@@ -6907,6 +6908,16 @@ class Viewport(QOpenGLWidget):
             self._preview.update(rebased(segs, self._frame_anchor))
             self._draw_lines(self._preview, mvp, color, 1.5)
         GL.glEnable(GL.GL_DEPTH_TEST)
+
+    def _draw_missed_points(self, mvp):
+        """The points of paths a robot run cannot reach, in red."""
+        missed = getattr(self.selection, "missed_points", None)
+        if not missed:
+            return
+        self._draw_point_markers(mvp, np.asarray(missed, float),
+                                 theme.CONTROL_POINT_EDGE, False,
+                                 anchor=self._frame_anchor,
+                                 fill=(*theme.CLASH_COLOR, 1.0))
 
     def _draw_tcp_rings(self, mvp):
         """Each tool centre point drawn as the tools along a path are, a
