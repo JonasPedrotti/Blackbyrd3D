@@ -18,7 +18,7 @@ import math
 
 from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFormLayout,
                                QHBoxLayout, QLabel, QLineEdit, QPushButton,
-                               QSizePolicy)
+                               QSizePolicy, QWidget)
 
 from ..commands.base import NumberReq, OptionReq
 from .card_dialog import CardDialog
@@ -85,7 +85,10 @@ class FormDialog(CardDialog):
             self._widgets[field.name] = widget
             label = QLabel(field.req.prompt, card)
             label.setObjectName("fieldLabel")
-            rows.addRow(label, widget)
+            if field.tip:
+                for w in (label, widget):
+                    w.setToolTip(field.tip)
+            rows.addRow(self._with_icon(field, label), widget)
         col.addSpacing(14)
         row = QHBoxLayout()
         row.setSpacing(8)
@@ -105,6 +108,24 @@ class FormDialog(CardDialog):
         if isinstance(first, QLineEdit):
             first.selectAll()
             first.setFocus()
+
+    def _with_icon(self, field, label):
+        """The label, with the field's icon before it if it has one."""
+        from .icons import command_icon
+        icon = command_icon(field.icon) if field.icon else None
+        if icon is None:
+            return label
+        holder = QWidget(self.card)
+        line = QHBoxLayout(holder)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(8)
+        mark = QLabel(holder)
+        mark.setPixmap(icon.pixmap(22, 22))
+        if field.tip:
+            mark.setToolTip(field.tip)
+        line.addWidget(mark)
+        line.addWidget(label)
+        return holder
 
     # -- the widgets ------------------------------------------------------
 
@@ -128,6 +149,8 @@ class FormDialog(CardDialog):
             spin.setValue(float(req.default or 0.0))
             spin.setSingleStep(max(abs(float(req.default or 1.0)) / 10.0,
                                    float(req.minimum or 0.0) or 1e-6))
+            if req.unit:
+                spin.setSuffix(req.unit)
             spin.valueChanged.connect(self._tell)
             return spin
         edit = QLineEdit(str(getattr(req, "default", "") or ""))

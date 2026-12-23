@@ -352,6 +352,7 @@ class MainWindow(QMainWindow):
         self._cursor_preview = None
         self._file_picker_open = False
         self._form_dialog_open = False
+        self._live_form = None          # (form, popup) left open beside the views
         self._offered_form = None
         self.ctx.add_echo_listener(self.command_line.echo)
         self.processor.add_listener(self._sync_command_state)
@@ -1458,7 +1459,11 @@ class MainWindow(QMainWindow):
                                        "pose", ("with the whole chain",
                                                 "pose Chain")),
                                       ("Play: run the motors", "play")]),
-            ("cam", "CAM", [("Draft angle", "draftangle"),
+            ("cam", "CAM", [("Path: edges or curves a tool runs along",
+                             "path", ("find where parts meet",
+                                      "path Touching")),
+                            ("Tool angle along paths", "toolangle"),
+                            ("Draft angle", "draftangle"),
                             ("Draft analysis", "draftanalysis")]),
         ]
         self._tool_categories = [(key, title) for key, title, _ in categories]
@@ -1987,6 +1992,11 @@ class MainWindow(QMainWindow):
     def _sync_command_state(self):
         busy = self.processor.busy
         req = self.processor.request
+        live = self._live_form
+        if live is not None and self.processor.form is not live[0]:
+            # answered at the prompt, or the command ended: its popup goes
+            self._live_form = None
+            live[1].reject()
         if (self._cursor_preview is not None
                 and self._cursor_preview[0] is not req):
             self._cursor_preview = None
@@ -2029,6 +2039,8 @@ class MainWindow(QMainWindow):
         for vp in self.all_viewports():
             vp.showing_for_pick = showing
             vp.set_part_finder(self._part_finder_for(vp))
+            vp.object_filter = (self.processor.accepts_object
+                                if isinstance(req, SelectReq) else None)
             vp.set_hand(getattr(req, "hand", None))
         # Space submits like Enter everywhere but a free-text prompt
         self.command_line.text_pending = isinstance(req, TextReq)
@@ -2299,17 +2311,31 @@ class MainWindow(QMainWindow):
             return
         from .ui.form_dialog import FormDialog
         self._form_dialog_open = True
+        dialog = FormDialog(form, parent=self,
+                            changed=lambda values: self._ghost_form(
+                                form, values))
+        if form.modeless:
+            dialog.setModal(False)
+            dialog.finished.connect(
+                lambda code: self._form_done(form, dialog, code))
+            self._live_form = (form, dialog)
+            dialog.show()
+            return
         try:
-            dialog = FormDialog(form, parent=self,
-                                changed=lambda values: self._ghost_form(
-                                    form, values))
-            accepted = dialog.exec() == QDialog.DialogCode.Accepted
-            values = dialog.values() if accepted else None
-        finally:
+            code = dialog.exec()
+        except BaseException:
             self._form_dialog_open = False
-            if form.preview_fn is not None:
-                for vp in self.all_viewports():
-                    vp.set_ghost(None)
+            raise
+        self._form_done(form, dialog, code)
+
+    def _form_done(self, form, dialog, code):
+        accepted = code == QDialog.DialogCode.Accepted
+        values = dialog.values() if accepted else None
+        self._form_dialog_open = False
+        self._live_form = None
+        if form.preview_fn is not None:
+            for vp in self.all_viewports():
+                vp.set_ghost(None)
         if self.processor.form is not form:
             return                      # answered another way meanwhile
         if values is None:

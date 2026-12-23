@@ -196,6 +196,7 @@ class NumberReq(Req):
     minimum: float | None = None
     choices: dict | None = None
     preview_fn: object = None
+    unit: str = ""                        # shown in a popup's box, as "°"
 
 
 @dataclass
@@ -306,6 +307,8 @@ class FormField:
     name: str
     req: Req
     when: object = None
+    icon: str = ""                        # a popup shows this beside it
+    tip: str = ""                         # and says this on hover
 
 
 @dataclass
@@ -327,6 +330,8 @@ class FormReq(Req):
     fields: tuple = ()
     title: str = ""
     preview_fn: object = None
+    # the popup leaves the views free, to turn round what it ghosts
+    modeless: bool = False
 
 
 @dataclass
@@ -400,7 +405,7 @@ class SelectReq(Req):
     # one object of it.
     whole_groups: bool = False
     # The object the click would take shows its direction arrows turned
-    # round while the cursor is on it: a seam before the click flips it.
+    # round while the cursor is on it: a path before the click flips it.
     hover_turned: bool = False
 
 
@@ -1732,6 +1737,14 @@ class CommandProcessor:
         if req.kinds and obj.kind not in req.kinds:
             return False
         return req.accept is None or bool(req.accept(obj))
+
+    def accepts_object(self, obj_id: str) -> bool:
+        """Whether a click on this object would answer the prompt."""
+        obj = self.ctx.scene.get(obj_id)
+        if obj is None:
+            return False
+        req = self.request
+        return not isinstance(req, SelectReq) or self._matching(obj, req)
 
     def accepts_part(self, obj_id: str, kind: str, index: int,
                      at=None) -> bool:

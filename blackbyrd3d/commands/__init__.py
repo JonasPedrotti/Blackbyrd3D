@@ -5,9 +5,9 @@ from . import (  # noqa: F401
     edit, file,
     help_cmd, joint, mate, organize,
     select, solids,
-    solids_edit, surfaces, surfaces2,
+    solids_edit, surfaces, surfaces2, toolpath,
     transform,
-    view, weld,
+    view,
 )
 from .base import (  # noqa: F401
     CommandContext, CommandProcessor, all_commands, command, completions,

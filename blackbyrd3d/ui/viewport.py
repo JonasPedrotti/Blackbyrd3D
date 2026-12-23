@@ -155,6 +155,22 @@ def cv_marker_size(points, eye, width, height, half_px):
     return half_px / np.maximum(px, 1e-9)
 
 
+def arrows_that_fit(points, eye, width, height, gap_px,
+                    most: int = 100) -> int:
+    """How many arrows go on a curve, evenly spaced about `gap_px` apart on
+    the screen, so every curve in sight has them as close together, and at
+    least one in the middle. `points` are arrows already on the curve, an
+    equal step apart with one step left free at each end."""
+    pts = np.asarray(points, float).reshape(-1, 3)
+    n = len(pts)
+    if n < 2:
+        return max(n, 1)
+    shown = eye.project(pts, width, height)[:, :2]
+    run = float(np.sum(np.hypot(*np.diff(shown, axis=0).T)))
+    whole = run * (n + 1) / (n - 1)
+    return max(1, min(most, int(whole / gap_px) - 1))
+
+
 def _cv_corners(points, right, up, half):
     """The four corners of a screen-facing square round each point."""
     pts = np.asarray(points, float).reshape(-1, 3)
@@ -215,6 +231,10 @@ CLIP_MARK_LINE_PX = 2.5
 CLIP_MARK_SLANT = 0.35
 CLIP_ARROW_MIN_SLANT = 0.25
 ARROW_COUNT = 12
+# the most selected paths that show their tools at once
+PATH_TOOLS_MOST = 10
+# the room between two arrows on a curve, on the glass
+ARROW_GAP_PX = 2.5 * ARROW_PX
 ARROW_HEAD = 0.34
 ARROW_BARB = 0.17
 
@@ -2111,6 +2131,7 @@ class Viewport(QOpenGLWidget):
         # pixel would take, as ((object id, kind, index), the point of it
         # that counts or None), or None.
         self._part_finder = None
+        self.object_filter = None   # id -> bool, while a command picks
         self._part_chord = False            # Ctrl and Shift are held
         self._hand = None                   # drags parts on their joints
         self._hand_down = False
@@ -2180,6 +2201,7 @@ class Viewport(QOpenGLWidget):
         self.draft_angle = 3.0              # draft analysis threshold (deg)
         self._cv_cache: dict = {}
         self._dir_cache: dict = {}          # direction arrows, per mesh uid
+        self._tools_cache: dict = {}        # tools along paths, per mesh uid
         self._shown_edges_cache: dict = {}  # ShowEdges segments, per mesh uid
         self.view_history = ViewHistory()   # for undoview / redoview
         self._view_last = self.camera.state()
@@ -2593,6 +2615,7 @@ class Viewport(QOpenGLWidget):
         self._draw_combs(mvp)
         self._draw_shown_edges(mvp)
         self._draw_direction_arrows(mvp)
+        self._draw_path_tools(mvp)
         self._draw_clip_normals(mvp)
         if not self._capturing:       # its letters are not in one either
             self._draw_section_lines(mvp)
@@ -6843,18 +6866,18 @@ class Viewport(QOpenGLWidget):
     def _draw_direction_arrows(self, mvp):
         """Which way each curve runs, and which way each surface faces.
 
-        Rhino's Dir, and always on weld seams. The arrows are a fixed length
+        Rhino's Dir, and always on paths. The arrows are a fixed length
         on the glass, like the control point markers, so a curve receding
         from you does not end up with hedgehogs at the near end and specks
         at the far one.
         """
-        from ..core import weld
+        from ..core import toolpath
         for obj_id in list(self.dir_enabled):
             if self.scene.get(obj_id) is None:
                 self.dir_enabled.discard(obj_id)
         shown = [self.scene.get(i) for i in self.dir_enabled]
         shown += [o for o in self.scene.shown_objects()
-                  if weld.is_seam(o) and o.id not in self.dir_enabled]
+                  if toolpath.is_path(o) and o.id not in self.dir_enabled]
         if not shown:
             return
         w, h = self.width(), self.height()
@@ -6865,6 +6888,13 @@ class Viewport(QOpenGLWidget):
             arrows = self._dir_entry(obj)
             if not len(arrows):
                 continue
+            if obj.kind == "curve":
+                fit = arrows_that_fit(arrows[:, 0], self.camera, w, h,
+                                      ARROW_GAP_PX)
+                if fit != len(arrows):
+                    arrows = self._dir_entry(obj, fit)
+                    if not len(arrows):
+                        continue
             at, way = arrows[:, 0], arrows[:, 1]
             color, px = theme.DIRECTION_ARROW, ARROW_PX
             if obj.id == self.scene.turned:
@@ -6876,6 +6906,32 @@ class Viewport(QOpenGLWidget):
             self._preview.update(rebased(segs, self._frame_anchor))
             self._draw_lines(self._preview, mvp, color, 1.5)
         GL.glEnable(GL.GL_DEPTH_TEST)
+
+    def _draw_path_tools(self, mvp):
+        """The tool along each selected path, as ToolAngle leaves
+        it. Not for more than a few at once: each is worked out from the
+        parts around it the first time it is seen."""
+        from ..core import toolpath
+        picked = [o for o in self.selection.objects() if toolpath.is_path(o)]
+        if not picked or len(picked) > PATH_TOOLS_MOST:
+            return
+        segs = []
+        for obj in picked:
+            key = (obj.mesh.uid, toolpath.angles(obj))
+            entry = self._tools_cache.get(obj.id)
+            if entry is None or entry[0] != key:
+                try:
+                    found = toolpath.tools_of(self.scene, obj)
+                except Exception:                          # noqa: BLE001
+                    found = np.zeros((0, 3))
+                entry = self._tools_cache[obj.id] = (key, found)
+            segs.append(entry[1])
+        segs = np.concatenate(segs) if segs else np.zeros((0, 3))
+        if not len(segs):
+            return
+        self._preview.update(rebased(segs, self._frame_anchor))
+        self._draw_lines(self._preview, mvp, (*theme.SELECTION_COLOR, 0.95),
+                         1.5)
 
     def _clip_frames_in_sight(self) -> list:
         """The shown clipping planes whose middle is in sight: not cut away
@@ -10215,6 +10271,9 @@ class Viewport(QOpenGLWidget):
             return False              # a list of objects names no face
         if ids is None:
             ids = self.pick_objects(pos.x(), pos.y())
+        if self.object_filter is not None:
+            # only what the running command can take
+            ids = [i for i in ids if self.object_filter(i)]
         if len(ids) < 2:
             return False
         from .object_chooser import ObjectChooser, chooser_rows
@@ -10796,8 +10855,8 @@ class Viewport(QOpenGLWidget):
                 # Nothing a camera angle can separate, so the click cannot
                 # mean one of them rather than the other: ask, the way Alt
                 # and the hold do, without having to know about either.
-                self._offer_the_stack(together, pos, mods)
-                return
+                if self._offer_the_stack(together, pos, mods):
+                    return
             self.last_click_px = (pos.x(), pos.y())
             behind = self._behind_the_selection(hits, mods)
             if len(behind) > 1 and self._offer_the_stack(behind, pos, mods):
@@ -11274,7 +11333,7 @@ class Viewport(QOpenGLWidget):
         """
         return self.scene.dir_enabled
 
-    def _dir_entry(self, obj) -> np.ndarray:
+    def _dir_entry(self, obj, count: int = ARROW_COUNT) -> np.ndarray:
         """(N, 2, 3): where each arrow stands and which way it points.
 
         Worked out from the shape, which is slow enough to be worth keeping,
@@ -11285,13 +11344,15 @@ class Viewport(QOpenGLWidget):
         entry = self._dir_cache.get(obj.id)
         key = obj.mesh.uid            # not id(obj.mesh) — see DisplayMesh.uid
         if entry is None or entry[0] != key:
+            entry = self._dir_cache[obj.id] = (key, {})
+        counts = entry[1]
+        if count not in counts:
             try:
-                found = _g.direction_arrows(obj.shape, ARROW_COUNT)
+                found = _g.direction_arrows(obj.shape, count)
             except _g.GeometryError:
                 found = []
-            entry = (key, np.asarray(found, float).reshape(-1, 2, 3))
-            self._dir_cache[obj.id] = entry
-        return entry[1]
+            counts[count] = np.asarray(found, float).reshape(-1, 2, 3)
+        return counts[count]
 
     def _cv_points(self, obj) -> np.ndarray | None:
         return self._cv_entry(obj)[0]
