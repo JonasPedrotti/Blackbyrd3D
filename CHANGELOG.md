@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **MergeAllCoplanarFaces no longer crashes.** A flat sliver with an edge
+  of no length merges into its neighbour instead of closing the app.
 - **Pose: live collisions, chain on right-click, faster.** Parts turn red
   while dragged, in milliseconds; right-click on Pose pulls the whole chain;
   Home and grabbing again are quick, and files save without meshes inside.

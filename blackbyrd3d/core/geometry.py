@@ -617,8 +617,10 @@ def unify_same_domain(shape) -> TopoDS_Shape:
     that would only make a broken one together stay apart."""
     from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 
-    from .coplanar import on_common_planes, on_neighbours_surface
-    laid = on_neighbours_surface(on_common_planes(shape))
+    from .coplanar import (on_common_planes, on_neighbours_surface,
+                           without_points_on_planes)
+    laid = on_neighbours_surface(on_common_planes(
+        without_points_on_planes(shape)))
     up = ShapeUpgrade_UnifySameDomain(laid, True, True, False)
     up.Build()
     out = up.Shape()
@@ -3111,7 +3113,10 @@ def _seams_merged(shape, keep: list):
     """`shape` with the faces a boolean left in pieces whole again, the
     edges in `keep` staying."""
     from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
-    op = ShapeUpgrade_UnifySameDomain(shape, True, True, False)
+
+    from .coplanar import without_points_on_planes
+    op = ShapeUpgrade_UnifySameDomain(without_points_on_planes(shape),
+                                      True, True, False)
     for edge in keep:
         op.KeepShape(edge)
     try:
