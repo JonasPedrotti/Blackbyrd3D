@@ -2616,6 +2616,7 @@ class Viewport(QOpenGLWidget):
         self._draw_shown_edges(mvp)
         self._draw_direction_arrows(mvp)
         self._draw_path_tools(mvp)
+        self._draw_tcp_rings(mvp)
         self._draw_clip_normals(mvp)
         if not self._capturing:       # its letters are not in one either
             self._draw_section_lines(mvp)
@@ -6906,6 +6907,39 @@ class Viewport(QOpenGLWidget):
             self._preview.update(rebased(segs, self._frame_anchor))
             self._draw_lines(self._preview, mvp, color, 1.5)
         GL.glEnable(GL.GL_DEPTH_TEST)
+
+    def _draw_tcp_rings(self, mvp):
+        """Each tool centre point drawn as the tools along a path are, a
+        ring at the top of its line, and a dot where it works."""
+        from ..core import toolpath
+        shown = [o for o in self.scene.shown_objects() if toolpath.is_tcp(o)]
+        if not shown:
+            return
+        live = self._live_preview()
+        segs, dots = [], []
+        for obj in shown:
+            try:
+                ring = toolpath.tcp_ring(obj)
+                dot = toolpath.tcp_of(obj)[0].reshape(1, 3)
+            except Exception:                              # noqa: BLE001
+                continue
+            if obj.id in live:
+                # carried by a drag, as the line they sit on is
+                m = np.asarray(live[obj.id], float)
+                ring = ring @ m[:3, :3].T + m[:3, 3]
+                dot = dot @ m[:3, :3].T + m[:3, 3]
+            segs.append(ring)
+            dots.append(dot)
+        if not segs:
+            return
+        color = (*toolpath.TOOLS_COLOR, 0.95)
+        self._preview.update(rebased(np.concatenate(segs),
+                                     self._frame_anchor))
+        self._draw_lines(self._preview, mvp, color, 1.5)
+        self._draw_point_markers(mvp, np.concatenate(dots),
+                                 theme.CONTROL_POINT_EDGE, False,
+                                 anchor=self._frame_anchor,
+                                 fill=(*toolpath.TOOLS_COLOR, 1.0))
 
     def _draw_path_tools(self, mvp):
         """The tool along each selected path, as ToolAngle leaves

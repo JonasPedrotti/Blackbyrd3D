@@ -2,27 +2,32 @@
 
 from __future__ import annotations
 
+import uuid
+
+import numpy as np
+
 from ..core import geometry as g
 from ..core import toolpath
 from ..core import user_text
-from .base import FormField, FormReq, NumberReq, SelectReq, command
+from .base import (FormField, FormReq, NumberReq, PointReq, SelectReq,
+                   command)
 from .edit import flip_objects
 from .solids_edit import _more_edges, _subobject_edge_map
 
 
-def _layer_id(ctx) -> str:
-    layer = ctx.scene.layers.find_by_name(toolpath.LAYER)
+def _layer_id(ctx, name=toolpath.LAYER, color=toolpath.LAYER_COLOR) -> str:
+    layer = ctx.scene.layers.find_by_name(name)
     if layer is None:
-        layer = ctx.scene.layers.create(toolpath.LAYER, toolpath.LAYER_COLOR)
+        layer = ctx.scene.layers.create(name, color)
     return layer.id
 
 
-def _name(ctx) -> str:
+def _name(ctx, word="Path") -> str:
     taken = {o.name for o in ctx.scene.all()}
     n = 1
-    while f"Path {n:02d}" in taken:
+    while f"{word} {n:02d}" in taken:
         n += 1
-    return f"Path {n:02d}"
+    return f"{word} {n:02d}"
 
 
 def _marked(text):
@@ -183,3 +188,73 @@ def cmd_selpath(ctx):
     from .select import _select_where
     _select_where(ctx, toolpath.is_path, "path(s)")
     yield from ()
+
+
+@command("tool", aliases=("tcp", "toolcenter"))
+def cmd_tool(ctx):
+    """The tool on the robot and the point it works at, its tool centre
+    point (TCP).
+
+    Select the parts of the tool and click its tip, the middle of the
+    nozzle's opening: the round edge there gives the way the tool points.
+    Where there is none, click a second point on its centre line, higher
+    up. The working distance goes on beyond the tip, as a laser's focus
+    does, 0 for the tip itself.
+    Last, click the robot part the tool is mounted on, so it moves along
+    when the robot is posed, or Enter for none. The TCP shows as the tools
+    along a path do, a short line up the tool's axis with a ring at its
+    top, and a dot where the tool works, on the layer Tools."""
+    from ..core.scene import grouped_in, outer_group
+    parts = yield SelectReq("Select the parts of the tool", gumball=False)
+    tip = yield PointReq("Click the tip of the tool: the middle of the "
+                         "nozzle's opening")
+    beam = toolpath.beam_at([o.shape for o in parts], tip)
+    if beam is None:
+        up = yield PointReq(
+            "Which way does it point? Click a second point on its centre "
+            "line, higher up the tool", rubber_from=tip,
+            preview_fn=lambda p: toolpath.tcp_marker(tip, p))
+        toolpath.tcp_marker(tip, up)      # refuses one point twice
+        beam = np.subtract(tip, up) / np.linalg.norm(np.subtract(tip, up))
+    up = tuple(np.asarray(tip, float) - beam)
+
+    def beyond(p) -> float:
+        return max(0.0, float(np.dot(np.subtract(p, tip), beam)))
+
+    def marker(p):
+        return toolpath.tcp_marker(tip, up, beyond(p))
+
+    there = yield PointReq(
+        "Working distance beyond the tip (click, or type a number)",
+        default=tuple(tip), default_text="0", rubber_from=tip,
+        number_from=(tuple(tip), tuple(beam)),
+        axis_lock=(tuple(tip), tuple(beam)), preview_fn=marker)
+    standoff = beyond(there)
+    mount = yield SelectReq(
+        "Click the robot part the tool is mounted on (Enter for none)",
+        kinds=("solid", "surface", "mesh", "compound"), min_count=0,
+        max_count=1, allow_preselected=False, gumball=False,
+        accept=lambda o: o.id not in {p.id for p in parts})
+    tcp = ctx.scene.add(
+        toolpath.tcp_marker(tip, up, standoff), name=_name(ctx, "TCP"),
+        layer_id=_layer_id(ctx, toolpath.TOOLS_LAYER, toolpath.TOOLS_COLOR),
+        user_text=user_text.with_value(None, toolpath.KEY,
+                                       toolpath.TCP_VALUE))
+    members = [*parts, tcp]
+    if mount:
+        outer = outer_group(mount[0].group_id)
+        if outer is None:
+            outer = uuid.uuid4().hex[:8]
+            ctx.scene.update(mount[0].id, group_id=outer)
+    else:
+        outer = uuid.uuid4().hex[:8]
+    with ctx.scene.batched():
+        for o in members:
+            o = ctx.scene.get(o.id)
+            if outer_group(o.group_id) != outer:
+                ctx.scene.update(o.id,
+                                 group_id=grouped_in(outer, o.group_id))
+    ctx.select_result([tcp.id])
+    where = " on the robot" if mount else ""
+    ctx.echo(f"Made {tcp.name}{where}, {standoff:g} beyond the tip.")
+

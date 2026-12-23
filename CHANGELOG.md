@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Tool centre point.** Tool marks the tool on the robot and the point it
+  works at, its axis read off the nozzle; it moves along when posed.
 - **Tool paths with a tool angle.** Path picks edges, takes drawn curves or
   finds where parts meet, such as weld seams; ToolAngle stands the tool half
   way between the faces, tipped and leant, with a live preview.
