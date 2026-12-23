@@ -16,7 +16,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QAction, QCursor, QIcon, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QDockWidget, QFileDialog, QInputDialog, QMainWindow,
+    QApplication, QDialog, QDockWidget, QFileDialog, QMainWindow,
     QLineEdit, QMenu, QMessageBox, QPlainTextEdit,
     QStackedWidget, QStatusBar, QTabBar, QTextEdit, QToolBar, QVBoxLayout,
     QWidget,
@@ -2389,7 +2389,8 @@ class MainWindow(QMainWindow):
         try:
             path = self._pick_file(
                 save=req.save, title=req.title, name=name,
-                directory=os.path.dirname(name), filters=req.filters)
+                directory=os.path.dirname(name), filters=req.filters,
+                name_filter=req.name_filter)
         finally:
             self._file_picker_open = False
         if path:
@@ -3234,7 +3235,8 @@ class MainWindow(QMainWindow):
         self.command_line.echo(f"New model ({units}).")
 
     def _pick_file(self, *, save: bool, title: str, name: str = "",
-                   filters: str = "", directory: str = "") -> str:
+                   filters: str = "", directory: str = "",
+                   name_filter: str = "") -> str:
         """A file chooser that behaves. On Linux the native GNOME chooser gets
         glued to the main window and fills the screen under
         attach-modal-dialogs, so use Qt's own dialog as a normal, resizable,
@@ -3251,10 +3253,11 @@ class MainWindow(QMainWindow):
             # back as "part.stl" — follow whichever format is selected.
             def _suffix(f):
                 dlg.setDefaultSuffix(fileio.suffix_for_filter(f))
-            if name:
+            fitting = name_filter if name_filter in filters.split(";;") else ""
+            if name and not fitting:
                 fitting = fileio.filter_for_name(filters, name)
-                if fitting:
-                    dlg.selectNameFilter(fitting)
+            if fitting:
+                dlg.selectNameFilter(fitting)
             _suffix(dlg.selectedNameFilter())
             dlg.filterSelected.connect(_suffix)
             if name:
@@ -3814,33 +3817,26 @@ class MainWindow(QMainWindow):
         finally:
             self._importing_file = False
 
-    # STL export mesh-quality presets, shown in the export prompt.
-    _STL_QUALITY = [("Draft — coarse, small file", "draft"),
-                    ("Standard", "standard"),
-                    ("Fine — smooth curves (recommended)", "fine"),
-                    ("Ultra fine — maximum detail", "ultra")]
-
     def _file_export(self):
         """The Export command: what is picked goes straight to the file
         chooser, and with nothing picked it asks for objects first."""
         self.run_command("export")
 
-    def _pick_stl_quality(self) -> str | None:
-        """STL quality picker. Built as an instance (not QInputDialog.getItem)
-        so it can be untethered from the main window. Returns a QUALITY key,
-        or None if cancelled."""
-        labels = [lbl for lbl, _ in self._STL_QUALITY]
-        dlg = QInputDialog(self)
-        dlg.setWindowTitle("STL mesh quality")
-        dlg.setLabelText(
-            "Finer meshes print smoother curves but make larger files:")
-        dlg.setComboBoxItems(labels)
-        dlg.setComboBoxEditable(False)
-        dlg.setTextValue(labels[2])            # default to "Fine" for printing
-        untether(dlg, over=self)
+    def _pick_stl_quality(self, objs) -> str | None:
+        """How fine to mesh `objs` for STL, showing the file each choice
+        makes; None if cancelled. The last choice stays until the app
+        closes."""
+        from .fileio import stl
+        from .ui.stl_quality import DEFAULT, StlQualityPrompt
+        shapes = [(o.name, o.shape) for o in objs
+                  if o.kind != "pointcloud"]
+        dlg = StlQualityPrompt(
+            self, lambda key: stl.binary_size(shapes, key),
+            getattr(self, "_stl_quality", DEFAULT))
         if not dlg.exec():
             return None
-        return dict(self._STL_QUALITY)[dlg.textValue()]
+        self._stl_quality = dlg.quality
+        return dlg.quality
 
     # ------------------------------------------------------------- autosave
 

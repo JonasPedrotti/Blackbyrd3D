@@ -41,6 +41,21 @@ def export_stl(named_shapes: list, path: str, *, binary: bool = True,
     Mesh fineness is set by `quality` (one of QUALITY) or, for full control, an
     explicit `deflection` (chord tolerance in model units) that overrides it.
     """
+    tris, normals = _triangles(named_shapes, quality, deflection)
+    name = os.path.splitext(os.path.basename(path))[0] or "Blackbyrd3D"
+    if binary:
+        _write_binary(tris, normals, path)
+    else:
+        _write_ascii(tris, normals, path, name)
+
+
+def binary_size(named_shapes: list, quality: str = "standard") -> int:
+    """How many bytes export_stl writes for these shapes as binary STL."""
+    return 84 + 50 * len(_triangles(named_shapes, quality)[0])
+
+
+def _triangles(named_shapes, quality, deflection=None):
+    """The triangle soup and facet normals an export writes."""
     factor = QUALITY.get(quality, 1.0)
     blocks = []
     for entry in named_shapes:
@@ -48,7 +63,8 @@ def export_stl(named_shapes: list, path: str, *, binary: bool = True,
         defl = deflection if deflection is not None \
             else default_deflection(shape) * factor
         # coarser presets loosen the angle too, or it alone would set the mesh
-        mesh = tessellate(shape, defl, FACE_ANGLE * max(factor, 1.0))
+        mesh = tessellate(_unmeshed(shape), defl,
+                          FACE_ANGLE * max(factor, 1.0))
         if not mesh.has_faces:
             continue
         v = np.asarray(mesh.vertices, np.float64)
@@ -65,12 +81,18 @@ def export_stl(named_shapes: list, path: str, *, binary: bool = True,
     # slicers choke on them.
     keep = np.any(normals != 0.0, axis=1) if len(normals) else np.zeros(0, bool)
     tris, normals = tris[keep], normals[keep]
+    return tris, normals
 
-    name = os.path.splitext(os.path.basename(path))[0] or "Blackbyrd3D"
-    if binary:
-        _write_binary(tris, normals, path)
-    else:
-        _write_ascii(tris, normals, path, name)
+
+def _unmeshed(shape):
+    """The shape without the mesh OpenCascade keeps on it: a finer one left
+    there by the display or an earlier export is reused for any coarser
+    request, so Draft came out as fine as Ultra."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
+    # our own shapes (text, hatch, dimensions) mesh themselves
+    if not type(shape).__module__.endswith(".TopoDS"):
+        return shape
+    return BRepBuilderAPI_Copy(shape, False, False).Shape()
 
 
 def import_stl(path: str) -> list:

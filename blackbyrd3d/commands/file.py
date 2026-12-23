@@ -312,23 +312,40 @@ def _beside_project(ctx, name: str) -> str:
     return os.path.join(folder, name)
 
 
+# Where and as what the last export went, until the app closes.
+_last_export = {"folder": "", "ext": "", "filter": ""}
+
+
+def _export_default(ctx) -> str:
+    if not _last_export["folder"]:
+        return _beside_project(ctx, "untitled.byrd")
+    return os.path.join(_last_export["folder"],
+                        "untitled" + (_last_export["ext"] or ".byrd"))
+
+
 @command("export", aliases=("exp",), mutates=False)
 def cmd_export(ctx):
     """Export what is picked: picked before, it goes without asking."""
     objs = yield SelectReq("Select objects to export")
     ids = [o.id for o in objs]
     path = yield FileReq("Export path (.byrd/.3dm/.dxf/.stl/.step)",
-                         default=_beside_project(ctx, "untitled.byrd"),
+                         default=_export_default(ctx),
                          save=True,
-                         title="Export", filters=fileio.export_filter())
+                         title="Export", filters=fileio.export_filter(),
+                         name_filter=_last_export["filter"])
     path = _expand(path)
     window = ctx.window
+    ext = os.path.splitext(path)[1].lower()
+    picked = getattr(window, "_picked_filter", "") or ""
+    _last_export.update(folder=os.path.dirname(os.path.abspath(path)),
+                        ext=ext,
+                        filter=picked if ext and f"*{ext}" in picked else "")
     processor = getattr(window, "processor", None)
     live = window is not None and not getattr(processor, "headless", True)
     options = {"only_ids": ids}
     if live:
         if path.lower().endswith(".stl"):
-            quality = window._pick_stl_quality()
+            quality = window._pick_stl_quality(objs)
             if quality is None:
                 ctx.echo("Export cancelled.")
                 return

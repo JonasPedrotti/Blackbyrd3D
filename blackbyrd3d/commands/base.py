@@ -252,6 +252,7 @@ class FileReq(TextReq):
     save: bool = False
     title: str = "Choose file"
     filters: str = ""
+    name_filter: str = ""
 
 
 @dataclass
