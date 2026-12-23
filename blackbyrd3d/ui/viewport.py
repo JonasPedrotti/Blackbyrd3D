@@ -11846,7 +11846,7 @@ class Viewport(QOpenGLWidget):
         if gb.drag is not None:
             key = ev.key()
             if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-                if gb.commit_typed():
+                if gb.commit_typed(recall=True):
                     self.update()
                     return
             elif key == Qt.Key.Key_Escape:

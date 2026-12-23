@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Gumball remembers a typed move distance.** Clicking a move arrow offers
+  it again until the app closes, Enter takes it.
 - **CloseCurve keeps the selection.** The closed curves stay picked.
 - **No drawing on a face from a shared corner or edge.** Where other faces
   meet it, the first point keeps the CPlane.
