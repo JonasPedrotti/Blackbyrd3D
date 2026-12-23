@@ -623,7 +623,7 @@ class SettingsDialog(CardDialog):
             "point": "Point objects and point-cloud samples",
             "center": "Circle/arc centers", "quad": "Quadrant points",
             "int": "Intersections",
-            "appint": "Apparent intersections (crossing on screen only)",
+            "appint": "Apparent intersections (crossing on screen, parallel views)",
             "perp": "Perpendicular (from previous point)",
             "near": "Nearest point on curve",
         }
