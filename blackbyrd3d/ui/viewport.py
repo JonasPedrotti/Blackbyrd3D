@@ -2186,6 +2186,8 @@ class Viewport(QOpenGLWidget):
         self._face_from = None              # the CPlane it stands in for
         self._face_cplane = None
         self._face_held = None              # (key, frame) last looked up
+        self._face_pick = None              # (obj_id, face index) under it
+        self._face_shared = None            # (key, answer) last looked up
         self.dir_lock = None                # (base, dir) frozen by Tab/Ctrl
         # which point the lock was taken for. Tab's base *is* that point, but
         # the elevator stands its axis up somewhere else entirely, so the
@@ -7786,6 +7788,7 @@ class Viewport(QOpenGLWidget):
         the viewer, or None. Its Y runs up the face, as the CPlane's normal
         leans across it, and its X stays the CPlane's on a level face."""
         hit = self.pick_subobject(px, py, only="face", with_locked=True)
+        self._face_pick = None if hit is None else (hit[0], hit[2])
         if hit is None:
             return None
         frame = self._flat_frame(hit[0], hit[2])
@@ -7848,6 +7851,70 @@ class Viewport(QOpenGLWidget):
             self.cplane = self._face_from
             self.update()
         self._face_from = self._face_cplane = None
+
+    def _faces_meet_at(self, point) -> bool:
+        """Whether another face, of this object or another, meets the face
+        under the cursor at `point`: a corner or edge they share says
+        nothing about which of them to draw on. A face lying in the same
+        plane is no other plane, and the free edge of a surface is its own."""
+        pick = self._face_pick
+        if pick is None:
+            return False
+        key = (self.scene.revision, pick,
+               tuple(round(float(c), 6) for c in point))
+        held = self._face_shared
+        if held is not None and held[0] == key:
+            return held[1]
+        answer = self._faces_meet_at_of(pick, np.asarray(point, float))
+        self._face_shared = (key, answer)
+        return answer
+
+    def _faces_meet_at_of(self, pick, point) -> bool:
+        from ..core import geometry as g
+        from ..core.tolerance import tol
+        own = self._flat_frame(*pick)
+        if own is None:
+            return False
+        near = 10.0 * tol()
+        obj_id, index = pick
+        obj = self.scene.get(obj_id)
+        try:
+            face = g.faces_of(obj.shape)[index]
+            rim = g.make_compound(g.edges_of(face))
+            if g.distance_point_to_shape(rim, tuple(point)) > near:
+                return False                  # inside the face
+        except (g.GeometryError, IndexError, AttributeError):
+            return False
+
+        def other_plane(f) -> bool:
+            try:
+                found = g.mate_frame(f)
+            except Exception:                              # noqa: BLE001
+                return True
+            if found is None or found[0] != "plane":
+                return True
+            n = normalize(np.asarray(found[2], float))
+            if abs(abs(float(n @ own[1])) - 1.0) > 1e-6:
+                return True
+            return abs(float(own[1] @ (np.asarray(found[1], float)
+                                       - own[0]))) > near
+
+        for other in self._shown_here():
+            if other.kind not in ("solid", "surface"):
+                continue
+            try:
+                lo, hi = (np.asarray(v, float) for v in other.bbox())
+                if ((point < lo - near) | (point > hi + near)).any():
+                    continue
+                for i, f in enumerate(g.faces_of(other.shape)):
+                    if other.id == obj_id and i == index:
+                        continue
+                    if (g.distance_point_to_shape(f, tuple(point)) <= near
+                            and other_plane(f)):
+                        return True
+            except (g.GeometryError, AttributeError):
+                continue
+        return False
 
     def _on_face(self, point) -> bool:
         plane = self._face_plane
@@ -8812,7 +8879,7 @@ class Viewport(QOpenGLWidget):
         if snap is not None:
             self._active_snap = snap
             self._face_plane = face
-            if not self._on_face(snap[0]):
+            if not self._on_face(snap[0]) or self._faces_meet_at(snap[0]):
                 self._face_plane = None
             if snap[1] in ("mid", "perp"):
                 line = self.snaps.guide_line_through(snap[0])

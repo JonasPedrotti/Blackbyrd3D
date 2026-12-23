@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **No drawing on a face from a shared corner or edge.** Where other faces
+  meet it, the first point keeps the CPlane.
 - **Alt copies a held curve segment.** Dragging it with the gumball and Alt
   copies it off as a line, the curve stays as it was.
 - **AppInt only in parallel views.** In perspective edges of stacked solids
