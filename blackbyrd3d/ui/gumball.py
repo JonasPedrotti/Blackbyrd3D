@@ -100,6 +100,7 @@ CENTER_COLOR = (0.92, 0.92, 0.95)
 #             choose what the axes are aligned to
 #             ("ext",axis) — the filled box, where there is something to grow
 _ONE_DOF = ("move", "rot", "scale", "ext")   # take a single typed value
+_last_move = ""     # the last typed move distance, kept until the app closes
 
 
 class Gumball:
@@ -1812,6 +1813,8 @@ class Gumball:
             if d["typed"].endswith(","):
                 prompt = "coordinate"
             text = f"{prompt}: {d['typed']}{unit}"
+        elif d.get("armed") and self._recalls():
+            text = f"distance: {_last_move}, Enter"
         elif d.get("armed"):
             prompt = {"move": "distance", "rot": "angle",
                       "scale": "factor"}.get(kind, "")
@@ -2597,13 +2600,27 @@ class Gumball:
         else:
             self.apply_scalar(val)
 
-    def commit_typed(self) -> bool:
+    def _recalls(self) -> bool:
+        """An armed move arrow with nothing typed offers the last distance."""
+        d = self.drag
+        return (bool(_last_move) and d is not None and not d["typed"]
+                and d["handle"][0] == "move" and not d.get("extrude"))
+
+    def commit_typed(self, recall=False) -> bool:
+        """Apply the typed value; with `recall`, an armed move arrow with
+        nothing typed takes the last distance typed on one."""
+        global _last_move
         d = self.drag
         if d is None:
             return False
+        if recall and d.get("armed") and self._recalls():
+            d["typed"] = _last_move
         val = self._parse_typed()
         if val is None:
             return False
+        if (d["handle"][0] == "move" and not d.get("extrude")
+                and not d["typed"].endswith(",")):
+            _last_move = d["typed"]
         self.apply_scalar(val)
         self.end_drag()
         return True

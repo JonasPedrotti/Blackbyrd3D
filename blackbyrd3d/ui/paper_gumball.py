@@ -523,7 +523,7 @@ class PaperGumball:
             value *= self._per_typed() * self.drag.get("drag_sign", 1.0)
             self._move_to((value, 0.0) if axis == X else (0.0, value))
 
-    def commit_typed(self) -> bool:
+    def commit_typed(self, recall=False) -> bool:
         if self.drag is None or self._parse_typed() is None:
             return False
         self._preview_typed()
