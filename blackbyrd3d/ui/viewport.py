@@ -7731,6 +7731,14 @@ class Viewport(QOpenGLWidget):
             del snaps.guides[near]
         else:
             pt = self.world_point_at(px, py)
+            if self._active_snap is None and not self.face_start:
+                # on a face it lands on the face, as a first point does,
+                # not on the CPlane hidden under it
+                self.face_start = True
+                try:
+                    pt = self.world_point_at(px, py) or pt
+                finally:
+                    self.face_start = False
             if pt is None:
                 return False
             snaps.guides.append(tuple(float(c) for c in pt))
@@ -8789,6 +8797,17 @@ class Viewport(QOpenGLWidget):
                 and self.section is None and not self._projecting()):
             face = self._flat_face_at(px, py)
         snap = self._snap_at(px, py)
+        track = None
+        if snap is None or snap[1] == "near":
+            track = self._guide_line_snap(px, py)
+            # beside an edge Near would take the point off the line
+            if snap is not None and track is not None \
+                    and track[0][1] != "int":
+                track = None
+        if track is not None:
+            self._guide_rails = [track[1]]
+            self._active_snap = track[0]
+            return track[0][0]
         if snap is not None:
             self._active_snap = snap
             self._face_plane = face
@@ -8799,12 +8818,6 @@ class Viewport(QOpenGLWidget):
                 if line is not None:
                     self._guide_rails = [line]
             return snap[0]
-        on_line = self.snaps.on_guide_line(self.camera, px, py, self.width(),
-                                           self.height())
-        if on_line is not None:
-            self._guide_rails = [on_line[1]]
-            self._active_snap = (on_line[0], "track")
-            return on_line[0]
         self._active_snap = None
         origin, direction = self.camera.ray_through(px, py, self.width(),
                                                     self.height())
@@ -8878,6 +8891,24 @@ class Viewport(QOpenGLWidget):
         if self._guide_rails:
             self._active_snap = (hit, "track")
         return tuple(round(float(c), 9) for c in hit)
+
+    def _guide_line_snap(self, px: float, py: float):
+        """On a line through two guides: (snap, rail), the snap being where
+        the line crosses an edge near the cursor, else the point on it."""
+        on_line = self.snaps.on_guide_line(self.camera, px, py, self.width(),
+                                           self.height())
+        if on_line is None:
+            return None
+        a, b = (np.asarray(g, float) for g in on_line[1])
+        clip = self._clip_vectors(self.cut_key)
+        crossing = self.snaps.find(
+            self.camera, px, py, self.width(), self.height(),
+            base_point=self.snap_base, clip=clip, along=(a, b - a),
+            exclude_ids=self._unseen(self.cut_key),
+            hidden=self.snap_hider(clip))
+        if crossing is not None and crossing[1] == "int":
+            return crossing, on_line[1]
+        return (on_line[0], "track"), on_line[1]
 
     def _reject_boxes(self, boxes: list, x0, y0, x1, y1, w, h) -> np.ndarray:
         """Mask over `boxes`: True where one projects clear of the rect.

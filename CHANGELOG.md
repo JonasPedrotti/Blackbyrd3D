@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Guide lines snap to edges.** The line through two guides snaps where it
+  crosses an edge, ahead of Near; a guide tapped on a face stays on it.
 - **Simulate.** Runs the robot along its paths with a timeline to play,
   pause and click through; red marks show points it can't reach and parts
   in the way.
