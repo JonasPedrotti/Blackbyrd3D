@@ -108,14 +108,14 @@ def test_explicit_deflection_overrides_quality(tmp_path):
 
 
 def test_export_file_forwards_quality(tmp_path):
-    # the app passes its quality picker through fileio.export_file(stl_quality=).
+    # the app passes its quality picker through fileio.export_file(mesh_quality=).
     from blackbyrd3d import fileio
     from blackbyrd3d.core.scene import Scene
     sc = Scene()
     sc.add(g.make_sphere((0, 0, 0), 15), name="ball")
     draft, fine = str(tmp_path / "d.stl"), str(tmp_path / "f.stl")
-    fileio.export_file(sc, draft, stl_quality="draft")
-    fileio.export_file(sc, fine, stl_quality="fine")
+    fileio.export_file(sc, draft, mesh_quality="draft")
+    fileio.export_file(sc, fine, mesh_quality="fine")
     assert _ntri(fine) > _ntri(draft)
 
 

@@ -9,6 +9,7 @@ import uuid
 from contextlib import contextmanager
 
 from .. import fileio
+from ..fileio.mesh_quality import MESH_EXTS, meshes_kept
 from .base import FileReq, OptionReq, SelectReq, command, has_text_editor
 
 
@@ -343,23 +344,24 @@ def cmd_export(ctx):
     processor = getattr(window, "processor", None)
     live = window is not None and not getattr(processor, "headless", True)
     options = {"only_ids": ids}
-    if live:
-        if path.lower().endswith(".stl"):
-            quality = window._pick_stl_quality(objs)
-            if quality is None:
-                ctx.echo("Export cancelled.")
-                return
-            options["stl_quality"] = quality
-        options["rhino_version"] = fileio.rhino_version_from_filter(
-            getattr(window, "_picked_filter", ""))
-    try:
+    with meshes_kept():
         if live:
-            note = window._export_showing_progress(path, **options)
-        else:
-            note = fileio.export_file(ctx.scene, path, **options)
-    except fileio.Cancelled:
-        ctx.echo("Export cancelled.")
-        return
+            if ext in MESH_EXTS:
+                quality = window._pick_mesh_quality(objs, ext)
+                if quality is None:
+                    ctx.echo("Export cancelled.")
+                    return
+                options["mesh_quality"] = quality
+            options["rhino_version"] = fileio.rhino_version_from_filter(
+                getattr(window, "_picked_filter", ""))
+        try:
+            if live:
+                note = window._export_showing_progress(path, **options)
+            else:
+                note = fileio.export_file(ctx.scene, path, **options)
+        except fileio.Cancelled:
+            ctx.echo("Export cancelled.")
+            return
     ctx.echo(f"Exported {len(ids)} object(s) to {path}"
              + (f" ({note})" if note else ""))
 
