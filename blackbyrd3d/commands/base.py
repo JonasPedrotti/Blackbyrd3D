@@ -399,6 +399,9 @@ class SelectReq(Req):
     # A click takes the whole group, as outside a command, and Ctrl+Shift
     # one object of it.
     whole_groups: bool = False
+    # The object the click would take shows its direction arrows turned
+    # round while the cursor is on it: a seam before the click flips it.
+    hover_turned: bool = False
 
 
 def _is_length(text: str, units: str) -> bool:

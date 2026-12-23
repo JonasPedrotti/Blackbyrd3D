@@ -406,6 +406,9 @@ class Scene:
         # long as `dir` runs. Which way a curve runs is a fact about the
         # drawing, not about the pane you happened to ask in.
         self.dir_enabled: set[str] = set()
+        # the object showing its arrows turned round, as a click would leave
+        # them (commands/weld.py)
+        self.turned: str | None = None
         # Objects whose edges ShowEdges is drawing, and how, for as long as
         # its panel stays open.
         self.edges_shown: set[str] = set()

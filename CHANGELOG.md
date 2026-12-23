@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Weld seams.** Seam picks edges, takes drawn curves or finds where parts
+  meet with room to weld, and a click turns a seam round.
 - **Pose: live collisions, chain on right-click, faster.** Parts turn red
   while dragged, in milliseconds; right-click on Pose pulls the whole chain;
   Home and grabbing again are quick, and files save without meshes inside.

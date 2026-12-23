@@ -2013,6 +2013,11 @@ class MainWindow(QMainWindow):
         for vp in self.all_viewports():
             vp.ghost_on_top = on_top
             vp.set_ghost(ghost)
+        if not getattr(req, "hover_turned", False):
+            self._turned_last = None
+        elif self.scene.turned is not None:
+            self._turned_last = self.scene.turned
+        self.scene.turned = None
         # Let a new request show its first pointer preview immediately.
         self._ghost_timer = None
         self._ghost_cost_ms = 0.0
@@ -2408,7 +2413,7 @@ class MainWindow(QMainWindow):
                     req.want_face or req.want_part))):
             return None
 
-        def find(x, y):
+        def look(x, y):
             hit = self._part_under(pane, (x, y))
             if hit is None and light:
                 hit = self._object_hint(pane, (x, y))
@@ -2420,7 +2425,29 @@ class MainWindow(QMainWindow):
             dot = getattr(req, "part_dot", None)
             return hit, (dot(self.scene.get(hit[0]), *hit[1:], at)
                          if dot is not None else None)
+
+        if not getattr(req, "hover_turned", False):
+            return look
+
+        def find(x, y):
+            found = look(x, y)
+            self._show_turned(found[0][0] if found else None)
+            return found
         return find
+
+    def _show_turned(self, obj_id):
+        """Arrows turned round on the object under the cursor, redrawn only
+        when that object changes."""
+        if obj_id != getattr(self, "_turned_last", None):
+            # what was just clicked stays as it is until the cursor has left
+            self._turned_last = None
+        else:
+            obj_id = None
+        if self.scene.turned == obj_id:
+            return
+        self.scene.turned = obj_id
+        for vp in self.all_viewports():
+            vp.update()
 
     @staticmethod
     def _clicked_on_edge(pane, hit, px):

@@ -6843,29 +6843,38 @@ class Viewport(QOpenGLWidget):
     def _draw_direction_arrows(self, mvp):
         """Which way each curve runs, and which way each surface faces.
 
-        Rhino's Dir. The arrows are a fixed length on the glass, like the
-        control point markers, so a curve receding from you does not end up
-        with hedgehogs at the near end and specks at the far one.
+        Rhino's Dir, and always on weld seams. The arrows are a fixed length
+        on the glass, like the control point markers, so a curve receding
+        from you does not end up with hedgehogs at the near end and specks
+        at the far one.
         """
-        if not self.dir_enabled:
+        from ..core import weld
+        for obj_id in list(self.dir_enabled):
+            if self.scene.get(obj_id) is None:
+                self.dir_enabled.discard(obj_id)
+        shown = [self.scene.get(i) for i in self.dir_enabled]
+        shown += [o for o in self.scene.shown_objects()
+                  if weld.is_seam(o) and o.id not in self.dir_enabled]
+        if not shown:
             return
         w, h = self.width(), self.height()
         right, up = self.camera.right_up()
         fwd = np.cross(right, up)
         GL.glDisable(GL.GL_DEPTH_TEST)
-        for obj_id in list(self.dir_enabled):
-            obj = self.scene.get(obj_id)
-            if obj is None:
-                self.dir_enabled.discard(obj_id)
-                continue
+        for obj in shown:
             arrows = self._dir_entry(obj)
             if not len(arrows):
                 continue
-            at = arrows[:, 0]
-            length = cv_marker_size(at, self.camera, w, h, ARROW_PX)
-            segs = arrow_segments(at, arrows[:, 1], fwd, right, length)
+            at, way = arrows[:, 0], arrows[:, 1]
+            color, px = theme.DIRECTION_ARROW, ARROW_PX
+            if obj.id == self.scene.turned:
+                # evenly spaced, so turned round they stand where they stood
+                way, color = -way, (*theme.PART_HOVER_COLOR, 0.95)
+                px = ARROW_PX * 1.4
+            length = cv_marker_size(at, self.camera, w, h, px)
+            segs = arrow_segments(at, way, fwd, right, length)
             self._preview.update(rebased(segs, self._frame_anchor))
-            self._draw_lines(self._preview, mvp, theme.DIRECTION_ARROW, 1.5)
+            self._draw_lines(self._preview, mvp, color, 1.5)
         GL.glEnable(GL.GL_DEPTH_TEST)
 
     def _clip_frames_in_sight(self) -> list:

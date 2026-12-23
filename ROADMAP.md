@@ -75,11 +75,23 @@ Laser cutting and engraving, primarily for **Ruida controllers**.
 Basic CNC toolpaths, primarily for **GRBL** controllers, including the
 popular Arduino Nano based boards.
 
+You pick your machine once, and Blackbyrd3D only shows what that machine
+needs. Simple jobs stay simple, more detail is there when you ask for it.
+
 - Simple 2D and 2.5D toolpaths: profiles, pockets and drilling.
 - Tool and material settings with sensible defaults.
 - G-code output that GRBL understands, and a preview of the toolpath.
 - Run G-code on a machine modelled in Blackbyrd3D, such as a 3D printer, and
   watch its axes move.
+- Robot arms, such as the Dobot Nova 5, as another machine: the same simple
+  2.5D workflow with the tool held upright, and the workpiece measured once
+  in a guided step.
+- More detail for robot arms only on request: a tilted tool, orientation
+  along a surface, single poses, and the real robot moving live in the
+  viewport.
+- Welding with a robot arm: seams picked as edges, drawn on the parts or
+  found where parts meet, the head angled half way between the two faces
+  and tilted along the seam, and a program for the robot.
 
 Ideas and requests are welcome on
 [GitHub](https://github.com/JonasPedrotti/Blackbyrd3D).
