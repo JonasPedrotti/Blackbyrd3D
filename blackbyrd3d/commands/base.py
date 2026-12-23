@@ -61,6 +61,8 @@ class PointReq(Req):
     # a ghost shown before the cursor has moved
     standing_ghost: object = None
     axis_lock: tuple | None = None        # (base, dir): pick along this axis
+    # Ctrl may still stand an axis up in place of axis_lock
+    lift_ok: bool = False
     number_from: object = None            # (base, dir) or point-fn: '10' ->
                                           # base+10*dir / number_from(10.0)
     allow_number: bool = False            # bare number returns the float

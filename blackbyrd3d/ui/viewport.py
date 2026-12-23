@@ -2174,6 +2174,7 @@ class Viewport(QOpenGLWidget):
         self._guide_rails = []              # (guide, point) the cursor is on
         self.snap_base = None               # reference point for perp snap
         self.point_axis = None              # (base, axis) while axis-locked
+        self.point_lift_ok = False          # Ctrl may override point_axis
         self.point_plane = None             # (origin, normal) to pick on
         self.point_true_height = False      # Project leaves the height be
         self.snap_on = None                 # curve the pick lies on
@@ -7921,7 +7922,7 @@ class Viewport(QOpenGLWidget):
         height comes from the mouse, or from a typed number, exactly as the
         distance along a Tab lock does.
         """
-        if self.point_axis is not None:
+        if self.point_axis is not None and not self.point_lift_ok:
             return False                    # the command owns its direction
         if px is None:
             if self._last_mouse is None:

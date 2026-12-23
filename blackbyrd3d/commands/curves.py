@@ -533,9 +533,10 @@ def _rect_from_edge(ctx):
 
     The corner-to-corner rectangle stands square to the plane's axes; this
     one takes the first side as drawn and hangs the width off whichever
-    side of it you point. The width is taken in space, square off the
-    edge, so Ctrl+click on one of its ends and a height picked above it
-    stands the rectangle upright. A typed width lies on the plane.
+    side of it you point, the pick held to the line square to the edge
+    through its end. Ctrl lifts that hold and stands an axis up instead,
+    so Ctrl+click on one of its ends and a height picked above it stands
+    the rectangle upright. A typed width lies on the plane.
     """
     a = yield PointReq("Start of edge")
     cp = ctx.cplane          # after the pick: it may have entered a detail
@@ -562,6 +563,7 @@ def _rect_from_edge(ctx):
 
     wp = yield PointReq(
         "Width (click, or type a number; Ctrl+click an end to stand it up)",
+        axis_lock=(tuple(b), tuple(float(c) for c in side)), lift_ok=True,
         number_from=square_off(ctx, a, b, side),
         rubber_pts=[a, b], newest_snaps=True, preview_fn=_lean_to)
     shape = _lean_to(wp)

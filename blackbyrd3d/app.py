@@ -2073,6 +2073,7 @@ class MainWindow(QMainWindow):
                 vp.set_point_mode(True)
                 vp.snap_base = base
                 vp.point_axis = req.axis_lock
+                vp.point_lift_ok = req.lift_ok
                 vp.point_plane = req.pick_plane
                 vp.point_true_height = req.true_height
                 # a prompt that drags out sides is a frame, which ortho
@@ -2094,6 +2095,7 @@ class MainWindow(QMainWindow):
                 vp.set_point_mode(False)
                 vp.snap_base = None
                 vp.point_axis = None
+                vp.point_lift_ok = False
                 vp.point_plane = None
                 vp.point_true_height = False
                 vp.point_frame = False
