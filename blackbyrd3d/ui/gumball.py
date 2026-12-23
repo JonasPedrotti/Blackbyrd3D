@@ -506,16 +506,32 @@ class Gumball:
             return False
 
     def _tf_target_of(self):
+        """Segments and points of curves a band caught with the parts ride
+        along, stretched as the curve gumball stretches them."""
         subs = list(getattr(self.vp.selection, "subobjects", ()))
         names = {"face": 0, "edge": 1, "vertex": 2}
         held, at = {}, []
+        segments, points = {}, {}
         for oid, kind, idx in subs:
             obj = self.vp.scene.get(oid)
-            if (kind not in names or obj is None
-                    or obj.kind not in ("surface", "solid")):
+            if kind not in names or obj is None:
+                return None
+            if obj.kind == "curve" and kind != "face":
+                (segments if kind == "edge" else points).setdefault(
+                    oid, []).append(int(idx))
+                continue
+            if obj.kind not in ("surface", "solid"):
                 return None
             held.setdefault(oid, ([], [], []))[names[kind]].append(int(idx))
+        if not held:
+            return None
         try:
+            for oid, idxs in segments.items():
+                elist = g.edges_of(self.vp.scene.get(oid).shape)
+                at += [np.asarray(g.centroid(elist[i]), float) for i in idxs]
+            for oid, idxs in points.items():
+                corners = self.vp.held_points(self.vp.scene.get(oid))
+                at += [np.asarray(corners[i], float) for i in idxs]
             for oid, (fidx, eidx, vidx) in held.items():
                 shape = self.vp.scene.get(oid).shape
                 flist, elist = g.faces_of(shape), g.edges_of(shape)
@@ -527,7 +543,7 @@ class Gumball:
             return None
         if not at:
             return None
-        return held, np.mean(at, axis=0)
+        return held, np.mean(at, axis=0), (segments, points)
 
     def alternative_hint(self) -> str | None:
         """What holding Ctrl would offer instead, while the transform
@@ -2014,7 +2030,7 @@ class Gumball:
             if handle[0] not in ("move", "pad", "rot", "scale", "center"):
                 return False
             originals = {}
-            for oid in tf[0]:
+            for oid in list(tf[0]) + list(tf[2][0]) + list(tf[2][1]):
                 obj = vp.scene.get(oid)
                 if obj is not None:
                     originals[oid] = obj.shape
@@ -2150,6 +2166,7 @@ class Gumball:
             "tf": ({k: tuple(list(x) for x in v) for k, v in tf[0].items()}
                    if tf is not None else None),
             "tf_copy": tf is not None and _alt_held(modifiers),
+            "tf_segments": tf[2] if tf is not None else ({}, {}),
             "riders": riders, "rider_live": None,
             "tf_draft": tf_draft, "tf_matrix": None, "tf_moved": None,
             "center_normal": center_normal,
@@ -2601,6 +2618,8 @@ class Gumball:
         `whole`."""
         if self.drag.get("tf") is not None:
             self._apply_tf(whole)
+            if not self.drag.get("tf_copy"):
+                self._apply_segments(at, *self.drag["tf_segments"])
             self._carry_riders(whole)
         elif self.drag.get("cvs"):
             self._apply_cvs(at)
@@ -3079,15 +3098,17 @@ class Gumball:
             refused[obj_id] = str(refusal)
             self.vp.scene.replace_shape(obj_id, d["originals"][obj_id])
 
-    def _apply_segments(self, at):
+    def _apply_segments(self, at, segments=None, points=None):
         """Put each held segment where `at` says, from the shape the drag
         began with every time (see _apply_cvs), and note where its middle
         went so the selection can find it again when the drag ends."""
         d = self.drag
         vp = self.vp
-        points = d.get("segment_points") or {}
-        for obj_id in dict.fromkeys(list(d["segments"]) + list(points)):
-            idxs = d["segments"].get(obj_id, [])
+        if segments is None:
+            segments = d["segments"]
+            points = d.get("segment_points") or {}
+        for obj_id in dict.fromkeys(list(segments) + list(points)):
+            idxs = segments.get(obj_id, [])
             vidx = points.get(obj_id, [])
             original = d["originals"].get(obj_id)
             if original is None or vp.scene.get(obj_id) is None:
@@ -3221,6 +3242,7 @@ class Gumball:
             self._clear_tf_ghost()
             if changed:
                 self._finish_tf(d)
+                self._resync_segments(d)
             else:
                 self.vp.window_discard_checkpoint()
             self.vp.selection.rebuilding = None

@@ -266,3 +266,28 @@ def test_a_fillet_that_cannot_be_built_says_why(pane, monkeypatch):
     gb.end_drag()
     assert pane.scene.get(box.id).shape is before
     assert pane.selection.subobjects, "the edge stays held to try again"
+
+
+def test_a_band_with_a_curve_segment_keeps_the_whole_gumball(pane):
+    box = _box(pane)
+    off = pane.offset
+    line = pane.scene.add(g.make_polyline(
+        [(off, off - 2, 10), (off + 10, off - 2, 10),
+         (off + 10, off - 4, 10)]), name="Line")
+    pane.selection.toggle_subobject(box.id, "face", _top(box.shape))
+    pane.selection.toggle_subobject(line.id, "edge", 0)
+    gb = pane.gumball
+    kinds = {kind for kind, _i in gb.handles()}
+    assert {"move", "pad", "rot", "scale"} <= kinds
+
+    _anchor, axes, at = _arrow(gb, 0)
+    assert gb.begin_drag(("move", 0), *_screen(pane, at), NONE)
+    gb.drag_to(*_screen(pane, at + axes[0] * 2.0), NONE)
+    gb.end_drag()
+
+    top = g.faces_of(pane.scene.get(box.id).shape)
+    top = top[_top(pane.scene.get(box.id).shape)]
+    assert np.allclose(g.centroid(top)[:2], (off + 7, off + 3), atol=1e-4)
+    pts = np.asarray(g.curve_points(pane.scene.get(line.id).shape))
+    assert np.allclose(pts[0], (off + 2, off - 2, 10), atol=1e-4)
+    assert np.allclose(pts[1], (off + 12, off - 2, 10), atol=1e-4)
