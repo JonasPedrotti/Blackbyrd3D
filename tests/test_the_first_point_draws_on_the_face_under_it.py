@@ -99,3 +99,35 @@ def test_a_point_off_the_box_stays_on_the_cplane(window):
     assert first[2] == pytest.approx(0, abs=1e-6)
     assert vp.cplane is was
     window.processor.cancel()
+
+
+def test_a_corner_where_faces_meet_keeps_the_cplane(window):
+    vp = window.ctx.viewport
+    vp.snaps.types["end"] = True
+    was = vp.cplane
+    window.processor.run("line")
+    first = _click(window, (10.0, 0.0, 5.0))
+    assert first == pytest.approx((10.0, 0.0, 5.0), abs=1e-6)
+    assert vp.cplane is was
+
+
+def test_an_edge_where_faces_meet_keeps_the_cplane(window):
+    vp = window.ctx.viewport
+    vp.snaps.types["mid"] = True
+    was = vp.cplane
+    window.processor.run("line")
+    first = _click(window, (5.0, 0.0, 5.0))
+    assert first == pytest.approx((5.0, 0.0, 5.0), abs=1e-6)
+    assert vp.cplane is was
+
+
+def test_the_free_corner_of_a_surface_draws_on_it(window):
+    window.scene.add(g.corner_surface(
+        [(20, 0, 0), (30, 0, 8), (30, 10, 8), (20, 10, 0)]))
+    vp = window.ctx.viewport
+    vp.zoom_extents()
+    vp.snaps.types["end"] = True
+    window.processor.run("line")
+    first = _click(window, (30.0, 0.0, 8.0))
+    assert first == pytest.approx((30.0, 0.0, 8.0), abs=1e-6)
+    assert window.ctx.cplane.name == "Face"
