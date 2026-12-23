@@ -1463,6 +1463,7 @@ class MainWindow(QMainWindow):
                              "path", ("find where parts meet",
                                       "path Touching")),
                             ("Tool angle along paths", "toolangle"),
+                            ("Tool: its centre point on the robot", "tool"),
                             ("Draft angle", "draftangle"),
                             ("Draft analysis", "draftanalysis")]),
         ]

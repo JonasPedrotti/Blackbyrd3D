@@ -1315,6 +1315,20 @@ def _toolangle(p):
     p.restore()
 
 
+def _tool(p):
+    """A tool hanging down, and the ring where it works below its tip."""
+    body = QPainterPath(QPointF(6.5, 2.5))
+    for c in ((15.5, 2.5), (15.5, 9), (12.5, 13.5), (9.5, 13.5), (6.5, 9)):
+        body.lineTo(*c)
+    body.closeSubpath()
+    _part(p, body)
+    p.save()
+    p.setPen(QPen(_ACCENT, 1.6))
+    p.drawLine(QPointF(11, 13.5), QPointF(11, 17))
+    p.drawEllipse(QPointF(11, 18.2), 4.2, 1.6)
+    p.restore()
+
+
 def _path(p):
     """A part with the way a tool runs across it."""
     outline = QPainterPath(QPointF(2.5, 17.5))
@@ -1482,7 +1496,7 @@ _DRAWERS = {
     "custompreview": _custom_preview,
     "draftangle": _draftangle, "draftanalysis": _draftanalysis,
     "leadangle": _leadangle, "tiltangle": _tiltangle,
-    "path": _path, "toolangle": _toolangle,
+    "path": _path, "toolangle": _toolangle, "tool": _tool,
     "detailmove": _detailmove, "scalebar": _scalebar,
     "northarrow": _northarrow,
     "savelayout": _savelayout, "loadlayout": _loadlayout,

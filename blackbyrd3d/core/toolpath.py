@@ -486,3 +486,110 @@ def tools_of(scene, obj) -> np.ndarray:
     lead, tilt = angles(obj)
     along = ways(obj.shape, parts_at(scene, obj))
     return tool_segments(along, lead, tilt, TOOL_LENGTH)
+
+
+# -- the tool and its centre point -------------------------------------------
+
+TCP_VALUE = "TCP"
+TOOLS_LAYER, TOOLS_COLOR = "Tools", (0.35, 0.75, 1.0)
+# mm the marker runs back up the tool's axis: as long as the tools drawn
+# along paths, so where the robot takes it onto one they lie as one
+TCP_MARK = TOOL_LENGTH
+
+
+def is_tcp(obj) -> bool:
+    return (obj.kind == "curve"
+            and user_text.value_of(obj.user_text, KEY) == TCP_VALUE)
+
+
+def tcps(scene) -> list:
+    return [o for o in scene.all() if is_tcp(o)]
+
+
+def tcp_marker(tip, up, standoff: float = 0.0):
+    """The marker of a tool centre point: a line from the point the tool
+    works at, `standoff` beyond its `tip`, back up the axis through `up`.
+    A line, so it turns and moves with the tool like any curve."""
+    tip, up = np.asarray(tip, float), np.asarray(up, float)
+    beam = tip - up
+    length = float(np.linalg.norm(beam))
+    if length < 1e-9:
+        raise g.GeometryError("The two points are in one place.")
+    beam /= length
+    at = tip + standoff * beam
+    return g.make_line(tuple(at), tuple(at - TCP_MARK * beam))
+
+
+def beam_at(shapes, tip, near: float = 0.5):
+    """The way a tool points out of `tip`, read off a round edge of its
+    parts centred there, such as a nozzle's opening: that circle's axis,
+    turned away from the middle of the tool. None where no circle is."""
+    from OCP.GeomAbs import GeomAbs_CurveType
+    tip = np.asarray(tip, float)
+    best = None
+    for shape in shapes:
+        for e in g.edges_of(shape):
+            ad = occ.edge_adaptor(occ.to_edge(e))
+            if ad.GetType() != GeomAbs_CurveType.GeomAbs_Circle:
+                continue
+            c = ad.Circle()
+            p, d = c.Location(), c.Axis().Direction()
+            gap = float(np.linalg.norm(tip - (p.X(), p.Y(), p.Z())))
+            if gap <= near and (best is None or gap < best[0]):
+                best = (gap, np.array([d.X(), d.Y(), d.Z()], float))
+    if best is None:
+        return None
+    lo, hi = _box(g.make_compound(list(shapes)))
+    beam = best[1] / np.linalg.norm(best[1])
+    middle = (np.asarray(lo, float) + np.asarray(hi, float)) / 2
+    return beam if np.dot(beam, tip - middle) >= 0 else -beam
+
+
+def tcp_of(obj) -> tuple:
+    """(point, unit beam direction) of a tool centre point marker: where
+    the tool works and the way it points, out of its tip."""
+    start, end = g.sample_curve(obj.shape, 2)
+    start, end = np.asarray(start, float), np.asarray(end, float)
+    beam = start - end
+    return start, beam / np.linalg.norm(beam)
+
+
+def tcp_ring(obj, sides: int = 16) -> np.ndarray:
+    """The ring at the top of a tool centre point's marker, square to the
+    beam, where the tools along a path have theirs, as line segments end
+    to end in pairs."""
+    at, beam = tcp_of(obj)
+    at = at - TCP_MARK * beam
+    a = np.cross(beam, np.eye(3)[int(np.argmin(np.abs(beam)))])
+    a /= np.linalg.norm(a)
+    b = np.cross(beam, a)
+    r = 0.15 * TOOL_LENGTH
+    ring = [at + r * (math.cos(k) * a + math.sin(k) * b)
+            for k in np.linspace(0, 2 * math.pi, sides + 1)]
+    return np.asarray([p for pair in zip(ring, ring[1:]) for p in pair],
+                      float)
+
+
+# -- the workpiece frame -----------------------------------------------------
+
+def frame_from(p1, p2, p3) -> tuple:
+    """(origin, x, y, z) from three points the way a robot takes its user
+    frame: the first is the origin, the second lies along x, the third on
+    the plus y side of the xy plane."""
+    o, a, b = (np.asarray(p, float) for p in (p1, p2, p3))
+    x = a - o
+    if np.linalg.norm(x) < 1e-6:
+        raise g.GeometryError("Points 1 and 2 are in one place.")
+    x /= np.linalg.norm(x)
+    z = np.cross(x, b - o)
+    if np.linalg.norm(z) < 1e-6 * max(1.0, float(np.linalg.norm(b - o))):
+        raise g.GeometryError("The three points lie on one line.")
+    z /= np.linalg.norm(z)
+    return o, x, np.cross(z, x), z
+
+
+def in_frame(frame, points) -> np.ndarray:
+    """`points` as the robot reads them in the frame (origin, x, y, z)."""
+    o, x, y, z = frame
+    return (np.asarray(points, float).reshape(-1, 3) - o) @ np.stack(
+        [x, y, z]).T

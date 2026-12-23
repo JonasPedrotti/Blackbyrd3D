@@ -2438,6 +2438,7 @@ class PropertiesPanel(QWidget):
             obj = objs[0]
             from ..core import toolpath
             kind = ("Path" if toolpath.is_path(obj)
+                    else "Tool centre point" if toolpath.is_tcp(obj)
                     else "Editable text" if isinstance(obj.shape, TextShape)
                     else "Dimension" if isinstance(obj.shape, DimensionShape)
                     else "Level" if isinstance(obj.shape, LevelShape)
