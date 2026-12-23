@@ -127,3 +127,20 @@ def test_import_welds_shared_vertices(tmp_path):
     mesh = stl.import_stl(p)[0][1]
     assert len(mesh.vertices) == 8
     assert len(mesh.triangles) == 12
+
+
+def test_binary_size_is_the_size_of_the_written_file(tmp_path):
+    sph = [("s", g.make_sphere((0, 0, 0), 20))]
+    for quality in ("draft", "fine"):
+        p = tmp_path / f"{quality}.stl"
+        stl.export_stl(sph, str(p), quality=quality)
+        assert stl.binary_size(sph, quality) == p.stat().st_size
+
+
+def test_a_coarser_quality_is_coarser_after_a_finer_one():
+    # OpenCascade keeps a finer mesh on the shape and reuses it for any
+    # coarser request: every step came out the size of the finest so far.
+    sph = [("s", g.make_sphere((0, 0, 0), 20))]
+    ultra = stl.binary_size(sph, "ultra")
+    assert stl.binary_size(sph, "draft") < stl.binary_size(sph, "fine") \
+        < ultra
