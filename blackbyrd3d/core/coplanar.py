@@ -993,3 +993,35 @@ def _without_points(wire):
         builder.Add(out, edge)
     out.Closed(wire.Closed())
     return out
+
+
+def without_points_on_planes(shape):
+    """`shape` with no edges of no length on its flat faces. A plane has no
+    pole for one to stand for, and UnifySameDomain crashes merging such a
+    face. The shape itself comes back when there is nothing to do."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepTools import BRepTools_ReShape
+    from OCP.GeomAbs import GeomAbs_SurfaceType
+
+    if not isinstance(shape, occ.TopoDS_Shape) or shape.IsNull():
+        return shape
+    reshape = BRepTools_ReShape()
+    changed = False
+    faces = TopExp_Explorer(shape, occ.FACE)
+    while faces.More():
+        face = TopoDS.Face_s(faces.Current())
+        faces.Next()
+        if BRepAdaptor_Surface(face).GetType() \
+                != GeomAbs_SurfaceType.GeomAbs_Plane:
+            continue
+        edges = TopExp_Explorer(face, occ.EDGE)
+        while edges.More():
+            if BRep_Tool.Degenerated_s(TopoDS.Edge_s(edges.Current())):
+                reshape.Remove(edges.Current())
+                changed = True
+            edges.Next()
+    if not changed:
+        return shape
+    result = reshape.Apply(shape)
+    _keep_closed(shape, result)
+    return result
