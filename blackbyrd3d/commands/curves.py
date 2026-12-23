@@ -657,6 +657,7 @@ def cmd_closecrv(ctx):
             done += 1
         except g.GeometryError as exc:
             ctx.echo(f"{o.name}: {exc}")
+    ctx.select_result(objs)
     ctx.echo(f"Closed {done} curve(s).")
 
 

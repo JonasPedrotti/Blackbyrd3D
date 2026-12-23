@@ -1022,7 +1022,9 @@ def test_closecrv(env):
     proc.click_object(arc.id)
     proc.finish_selection()
     assert g.is_closed_curve(scene.all()[0].shape)
+    assert sel.ids == [arc.id], "the closed curve stays picked"
     # a closed curve reports the problem instead of failing
+    sel.clear()
     proc.run("closecrv")
     proc.click_object(arc.id)
     proc.finish_selection()

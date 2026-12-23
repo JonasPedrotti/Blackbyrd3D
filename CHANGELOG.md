@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **CloseCurve keeps the selection.** The closed curves stay picked.
 - **No drawing on a face from a shared corner or edge.** Where other faces
   meet it, the first point keeps the CPlane.
 - **Alt copies a held curve segment.** Dragging it with the gumball and Alt
