@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Chamfer and fillet on edges meeting at a corner.** Where picking them
+  together broke the corner, they are worked one after another.
 - **Shift and Ortho follow the cursor on screen.** The axis or diagonal
   is the one drawn toward the cursor, so a line from a raised corner runs
   where you point in perspective too.
