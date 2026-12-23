@@ -403,3 +403,9 @@ Commands that need a file open a filtered chooser by default. Append
 | `scalenu` | Scale by a different amount along each axis: type the three factors, or grab a reference point and drag it to where it should end up (live preview either way). |
 | `setpt` (`setpoints`) | Force chosen coordinates of every control point to one value — the classic way to flatten walls onto a level (Z) or line things up on an axis. |
 
+## Weld
+
+| Command | Does |
+|---|---|
+| `seam` (`weldseam`) | Weld seams for a welding head on a robot arm. |
+

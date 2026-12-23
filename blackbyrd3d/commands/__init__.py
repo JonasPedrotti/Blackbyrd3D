@@ -7,7 +7,7 @@ from . import (  # noqa: F401
     select, solids,
     solids_edit, surfaces, surfaces2,
     transform,
-    view,
+    view, weld,
 )
 from .base import (  # noqa: F401
     CommandContext, CommandProcessor, all_commands, command, completions,

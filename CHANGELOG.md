@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Weld seams.** Seam picks edges, takes drawn curves or finds where parts
+  meet with room to weld, and a click turns a seam round.
 - **MergeAllCoplanarFaces no longer crashes.** A flat sliver with an edge
   of no length merges into its neighbour instead of closing the app.
 - **Pose: live collisions, chain on right-click, faster.** Parts turn red
