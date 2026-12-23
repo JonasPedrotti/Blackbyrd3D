@@ -10,10 +10,10 @@ from __future__ import annotations
 import numpy as np
 
 from ..core import geometry, occ
-from ..core.tessellate import tessellate
+from .mesh_quality import export_mesh
 
 
-def export_obj(named_shapes: list, path: str):
+def export_obj(named_shapes: list, path: str, *, quality: str = "standard"):
     """named_shapes: [(name, TopoDS_Shape)] or [(name, shape, color)]"""
     import os
     lines = ["# Blackbyrd3D OBJ export"]
@@ -26,7 +26,7 @@ def export_obj(named_shapes: list, path: str):
     for entry in named_shapes:
         name, shape = entry[0], entry[1]
         color = entry[2] if len(entry) > 2 else None
-        mesh = tessellate(shape)
+        mesh = export_mesh(shape, quality)
         if not mesh.has_faces:
             continue
         safe = name.replace(" ", "_")

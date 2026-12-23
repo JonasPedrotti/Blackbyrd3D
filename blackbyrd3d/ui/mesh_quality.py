@@ -1,4 +1,4 @@
-"""Choosing how fine an STL export is meshed, with the file each step makes."""
+"""Choosing how fine a mesh export is, with the file each step makes."""
 
 from __future__ import annotations
 
@@ -23,13 +23,16 @@ def file_size_text(size: int) -> str:
     return f"{size / 1024 ** 2:.1f} MB"
 
 
-class StlQualityPrompt(CardDialog):
-    """`size_of(key)` gives the bytes an export at that quality writes."""
+class MeshQualityPrompt(CardDialog):
+    """`size_of(key)` gives the bytes an export at that quality writes;
+    `on_step(key)` hears each step the slider comes to."""
 
-    def __init__(self, parent, size_of, initial: str = DEFAULT):
-        super().__init__(parent, "STL mesh quality")
+    def __init__(self, parent, size_of, initial: str = DEFAULT, *,
+                 fmt: str = "STL", on_step=None):
+        super().__init__(parent, f"{fmt} mesh quality")
         self.quality = None
         self._size_of = size_of
+        self._on_step = on_step
         self._sizes: dict[str, int | None] = {}
         card, col = self.card, self.column
         self.heading.setMinimumWidth(380)
@@ -98,22 +101,26 @@ class StlQualityPrompt(CardDialog):
         key = self.key
         if key in self._sizes:
             self._show_size(key)
-            return
-        self.size.setText("Working out the file size…")
+        else:
+            self.size.setText("Working out the file size…")
         # let the card paint first, meshing a large part takes a moment
         QTimer.singleShot(0, lambda: self._measure(key))
 
     def _measure(self, key):
-        if key not in self._sizes:
-            QGuiApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-            try:
-                self._sizes[key] = self._size_of(key)
-            except Exception:                              # noqa: BLE001
-                self._sizes[key] = None
-            finally:
-                QGuiApplication.restoreOverrideCursor()
-        if key == self.key:
-            self._show_size(key)
+        if key != self.key:
+            return
+        QGuiApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            if self._on_step is not None:
+                self._on_step(key)
+            if key not in self._sizes:
+                try:
+                    self._sizes[key] = self._size_of(key)
+                except Exception:                          # noqa: BLE001
+                    self._sizes[key] = None
+        finally:
+            QGuiApplication.restoreOverrideCursor()
+        self._show_size(key)
 
     def _show_size(self, key):
         size = self._sizes[key]

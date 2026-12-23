@@ -3822,20 +3822,32 @@ class MainWindow(QMainWindow):
         chooser, and with nothing picked it asks for objects first."""
         self.run_command("export")
 
-    def _pick_stl_quality(self, objs) -> str | None:
-        """How fine to mesh `objs` for STL, showing the file each choice
-        makes; None if cancelled. The last choice stays until the app
-        closes."""
-        from .fileio import stl
-        from .ui.stl_quality import DEFAULT, StlQualityPrompt
-        shapes = [(o.name, o.shape) for o in objs
-                  if o.kind != "pointcloud"]
-        dlg = StlQualityPrompt(
-            self, lambda key: stl.binary_size(shapes, key),
-            getattr(self, "_stl_quality", DEFAULT))
-        if not dlg.exec():
-            return None
-        self._stl_quality = dlg.quality
+    def _pick_mesh_quality(self, objs, ext: str) -> str | None:
+        """How fine to mesh `objs` for a mesh format, showing the mesh and
+        the file each choice makes; None if cancelled. The last choice
+        stays until the app closes."""
+        import tempfile
+        from .ui.export_preview import MeshPreview
+        from .ui.mesh_quality import DEFAULT, MeshQualityPrompt
+        ids = [o.id for o in objs]
+
+        def size_of(key):
+            with tempfile.TemporaryDirectory() as folder:
+                path = os.path.join(folder, "size" + ext)
+                fileio.export_file(self.scene, path, only_ids=ids,
+                                   mesh_quality=key)
+                return os.path.getsize(path)
+
+        preview = MeshPreview(self, objs)
+        dlg = MeshQualityPrompt(
+            self, size_of, getattr(self, "_mesh_quality", DEFAULT),
+            fmt=ext[1:].upper(), on_step=preview.show)
+        try:
+            if not dlg.exec():
+                return None
+        finally:
+            preview.close()
+        self._mesh_quality = dlg.quality
         return dlg.quality
 
     # ------------------------------------------------------------- autosave

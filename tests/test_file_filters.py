@@ -123,7 +123,7 @@ def test_export_of_a_bare_filename_writes_a_real_file(monkeypatch, tmp_path):
         box = win.scene.add(BRepPrimAPI_MakeBox(10., 10., 5.).Shape(),
                             name="box")
         win.selection.set([box.id])
-        win._pick_stl_quality = lambda _objs: "standard"      # skip the modal
+        win._pick_mesh_quality = lambda _objs, _ext: "standard"      # skip the modal
         win._file_export()
     finally:
         win.mark_saved()          # else closeEvent blocks on "Unsaved changes"

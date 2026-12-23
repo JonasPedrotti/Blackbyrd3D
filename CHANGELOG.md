@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Export remembers where it went.** Folder and format of the last export
+  are offered again until the app closes.
+- **Mesh quality on a slider.** STL, OBJ, 3MF and FBX exports pick Draft to
+  Ultra, each step showing its file size.
+- **Live mesh preview on export.** While the quality is chosen, the objects
+  show the exported mesh with its triangle edges.
+- **Draft meshes coarser.** An export no longer reuses a finer mesh left
+  from the screen, so each quality really differs.
 - **Gumball leaves a ghost.** While dragging, faint outlines show where
   the objects started.
 - **Gumball remembers a typed move distance.** Clicking a move arrow offers

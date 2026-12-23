@@ -14,7 +14,7 @@ from xml.sax.saxutils import escape
 
 import numpy as np
 
-from ..core.tessellate import tessellate
+from .mesh_quality import export_mesh
 
 _CORE_NS = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
 
@@ -41,7 +41,8 @@ _RELS = (
     '</Relationships>\n')
 
 
-def export_3mf(named_shapes: list, path: str, *, unit: str = "millimeter"):
+def export_3mf(named_shapes: list, path: str, *, unit: str = "millimeter",
+               quality: str = "standard"):
     """named_shapes: [(name, shape)] or [(name, shape, color)]. Each shape is
     tessellated into its own 3MF object; colour (rgb 0..1) becomes a base
     material. `unit` is a 3MF unit name (see UNIT_3MF)."""
@@ -50,7 +51,7 @@ def export_3mf(named_shapes: list, path: str, *, unit: str = "millimeter"):
     for entry in named_shapes:
         name = entry[0]
         color = entry[2] if len(entry) > 2 else None
-        mesh = tessellate(entry[1])
+        mesh = export_mesh(entry[1], quality)
         if not mesh.has_faces:
             continue
         verts = np.asarray(mesh.vertices, float)
