@@ -27,6 +27,8 @@ HELD_SELECTION_COLOR = (0.62, 0.50, 0.22)
 # The face or edge a click would take: paler than the gold of one taken.
 PART_HOVER_COLOR = (1.0, 0.93, 0.72)
 CLASH_COLOR = (0.95, 0.32, 0.28)              # parts that run into others
+# Where a gumball drag carried objects from: their edges, faint.
+ORIGIN_GHOST_COLOR = (0.6, 0.61, 0.62, 0.6)
 ACCENT = "#e6bd67"
 
 # Control points, when they are on. Cool, because everything else in the

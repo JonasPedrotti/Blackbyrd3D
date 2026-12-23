@@ -2665,6 +2665,7 @@ class Gumball:
         d["live"] = (whole, matrix)
         self.vp.selection.live_preview = {oid: matrix
                                           for oid in d["originals"]}
+        self.vp.selection.live_from = set(d["originals"])
         self._repaint_panes()
 
     def _riders(self, held_ids):
@@ -2694,6 +2695,7 @@ class Gumball:
         matrix[:3] = g.affine_of(whole, tuple(d["anchor"]))
         d["rider_live"] = (whole, matrix)
         self.vp.selection.live_preview = {oid: matrix for oid in d["riders"]}
+        self.vp.selection.live_from = set(d["riders"])
         self._repaint_panes()
 
     def _land_riders(self, d, apply: bool):
@@ -2722,6 +2724,7 @@ class Gumball:
     def _commit_preview(self, d, apply: bool):
         """Drop the preview, and with `apply` make the change it showed."""
         self.vp.selection.live_preview = None
+        self.vp.selection.live_from = None
         live = d.get("live") if d is not None else None
         if live is None:
             return

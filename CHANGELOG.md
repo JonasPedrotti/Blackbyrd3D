@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Gumball leaves a ghost.** While dragging, faint outlines show where
+  the objects started.
 - **Gumball remembers a typed move distance.** Clicking a move arrow offers
   it again until the app closes, Enter takes it.
 - **CloseCurve keeps the selection.** The closed curves stay picked.

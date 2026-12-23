@@ -2267,6 +2267,7 @@ class Viewport(QOpenGLWidget):
         self._preview_tangent = False
         self._ghost = None                     # DisplayMesh of pending result
         self._ghost_picture = None             # textured pending picture
+        self._origin_ghost = None              # (key, edge segments)
         self.ghost_on_top = False
         self._inline_text_editor = None
         self._inline_text_id = None
@@ -7437,6 +7438,38 @@ class Viewport(QOpenGLWidget):
         if on_top:
             GL.glEnable(GL.GL_DEPTH_TEST)
 
+    def _origin_segments(self):
+        """The edges of what a gumball drag carries, where they stood
+        before the drag. None when nothing has moved yet."""
+        live = self._live_preview()
+        carried = getattr(self.selection, "live_from", None)
+        if not live or not carried:
+            return None
+        moved = sorted(oid for oid in carried if oid in live and not
+                       np.allclose(live[oid], np.eye(4), atol=1e-12))
+        objs = [o for o in (self.scene.get(oid) for oid in moved)
+                if o is not None]
+        if not objs:
+            return None
+        key = tuple((o.id, id(o.mesh)) for o in objs)
+        if self._origin_ghost is None or self._origin_ghost[0] != key:
+            parts = [np.asarray(o.mesh.edge_segments, float).reshape(-1, 3)
+                     for o in objs if len(o.mesh.edge_segments)]
+            self._origin_ghost = (key, np.concatenate(parts) if parts
+                                  else None)
+        return self._origin_ghost[1]
+
+    def _draw_origin_ghost(self, mvp):
+        """Where a gumball drag carried objects from, as faint outlines."""
+        if self._preview is None or self.space != "model":
+            return
+        segs = self._origin_segments()
+        if segs is None:
+            self._origin_ghost = None
+            return
+        self._preview.update(rebased(segs, self._frame_anchor))
+        self._draw_lines(self._preview, mvp, theme.ORIGIN_GHOST_COLOR, 1.2)
+
     def _draw_ghost_points(self, mvp):
         """The ghost's free vertices, last of all, so that no snap marker or
         axis drawn for the same pick lies over the point being placed."""
@@ -7469,6 +7502,7 @@ class Viewport(QOpenGLWidget):
         One call, because a paint path that draws the rubber band and forgets
         the ghost turns a rectangle into a line from corner to corner.
         """
+        self._draw_origin_ghost(mvp)
         self._draw_ghost(mvp)
         self._draw_preview(mvp)
         self._draw_script_preview(mvp)
