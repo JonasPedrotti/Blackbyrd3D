@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.23.0
 
 - **Export remembers where it went.** Folder and format of the last export
   are offered again until the app closes.
