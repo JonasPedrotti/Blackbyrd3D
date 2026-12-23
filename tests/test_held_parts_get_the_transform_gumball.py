@@ -291,3 +291,41 @@ def test_a_band_with_a_curve_segment_keeps_the_whole_gumball(pane):
     pts = np.asarray(g.curve_points(pane.scene.get(line.id).shape))
     assert np.allclose(pts[0], (off + 2, off - 2, 10), atol=1e-4)
     assert np.allclose(pts[1], (off + 12, off - 2, 10), atol=1e-4)
+
+
+def test_alt_dragging_a_held_curve_segment_copies_it_off_as_a_line(pane):
+    off = pane.offset
+    rect = pane.scene.add(g.make_polyline(
+        [(off, off, 0), (off + 10, off, 0), (off + 10, off + 6, 0),
+         (off, off + 6, 0)], closed=True), name="Rect")
+    before = g.shape_to_bytes(rect.shape)
+    bottom = next(i for i, e in enumerate(g.edges_of(rect.shape))
+                  if abs(g.centroid(e)[1] - off) < 1e-6)
+    pane.selection.toggle_subobject(rect.id, "edge", bottom)
+    gb = pane.gumball
+    _anchor, axes, at = _arrow(gb, 1)
+    assert gb.begin_drag(("move", 1), *_screen(pane, at), ALT)
+    gb.drag_to(*_screen(pane, at + axes[1] * -5.0), ALT)
+    gb.end_drag()
+
+    assert g.shape_to_bytes(pane.scene.get(rect.id).shape) == before
+    new = [o for o in pane.scene.all() if o.id != rect.id]
+    assert len(new) == 1 and new[0].kind == "curve"
+    lo, hi = g.bbox(new[0].shape)
+    assert lo == pytest.approx((off, off - 5, 0), abs=1e-4)
+    assert hi == pytest.approx((off + 10, off - 5, 0), abs=1e-4)
+
+
+def test_alt_dragging_a_held_solid_edge_copies_it_off_as_a_line(pane):
+    box = _box(pane)
+    before = g.shape_to_bytes(box.shape)
+    pane.selection.toggle_subobject(box.id, "edge", 0)
+    gb = pane.gumball
+    _anchor, axes, at = _arrow(gb, 0)
+    assert gb.begin_drag(("move", 0), *_screen(pane, at), ALT)
+    gb.drag_to(*_screen(pane, at + axes[0] * 20.0), ALT)
+    gb.end_drag()
+
+    assert g.shape_to_bytes(pane.scene.get(box.id).shape) == before
+    new = [o for o in pane.scene.all() if o.id != box.id]
+    assert len(new) == 1 and new[0].kind == "curve"

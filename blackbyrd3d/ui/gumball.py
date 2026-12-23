@@ -1998,6 +1998,12 @@ class Gumball:
             modifiers = Qt.KeyboardModifier(
                 int(getattr(modifiers, "value", modifiers))
                 & ~int(Qt.KeyboardModifier.ControlModifier.value))
+        if (tf is None and _alt_held(modifiers) and not _ctrl_held(modifiers)
+                and kind in ("move", "pad", "rot", "scale", "center")):
+            # Alt on held curve segments copies them off as curves
+            seg = self._segment_target()
+            if seg is not None:
+                tf = ({}, seg[1], (seg[0], seg[2]))
         cv = None if tf is not None else self._cv_target()
         seg = None if (cv is not None or tf is not None) \
             else self._segment_target()
@@ -2036,7 +2042,7 @@ class Gumball:
                     originals[oid] = obj.shape
             if not originals:
                 return False
-            tf_draft = self._tf_draft(tf[0], _alt_held(modifiers))
+            tf_draft = self._tf_draft(tf[0], _alt_held(modifiers), tf[2])
             if tf_draft is None:
                 return False
             self.vp.window_checkpoint("gumball " + handle[0])
@@ -2707,7 +2713,20 @@ class Gumball:
             self._apply(live[0], live[1])
         self._repaint_panes()
 
-    def _tf_draft(self, held, copying):
+    @staticmethod
+    def _named_parts(held, curves=({}, {})):
+        """What a held-parts drag holds, by kind, as commands.transform
+        names it; held curve segments and points come along for a copy."""
+        named = {"face": {}, "edge": {}, "point": {}}
+        for oid, (fidx, eidx, vidx) in held.items():
+            for key, idxs in zip(("face", "edge", "point"), (fidx, eidx, vidx)):
+                if idxs:
+                    named[key][oid] = list(idxs)
+        named["segment"] = {k: list(v) for k, v in curves[0].items() if v}
+        named["curve_point"] = {k: list(v) for k, v in curves[1].items() if v}
+        return {k: v for k, v in named.items() if v}
+
+    def _tf_draft(self, held, copying, curves=({}, {})):
         """The fast stand-in a held-parts drag shows: a function from a 3x4
         matrix to what every pane draws, the moving edges and corners, or
         for an Alt copy the detached parts. None if there is nothing to draw."""
@@ -2716,15 +2735,10 @@ class Gumball:
         from ..commands.transform import _detached_parts, _parts_draft
         from ..core.tessellate import DisplayMesh, tessellate
         ctx = SimpleNamespace(scene=self.vp.scene)
-        named = {"face": {}, "edge": {}, "point": {}}
-        for oid, (fidx, eidx, vidx) in held.items():
-            for key, idxs in zip(("face", "edge", "point"), (fidx, eidx, vidx)):
-                if idxs:
-                    named[key][oid] = list(idxs)
-        named = {k: v for k, v in named.items() if v}
         if not copying:
-            return _parts_draft(ctx, named, lambda matrix: matrix)
-        pieces = _detached_parts(ctx, named)
+            return _parts_draft(ctx, self._named_parts(held),
+                                lambda matrix: matrix)
+        pieces = _detached_parts(ctx, self._named_parts(held, curves))
         if not pieces:
             return None
         drawn = tessellate(g.make_compound([shape for shape, _ in pieces]))
@@ -2779,14 +2793,9 @@ class Gumball:
         matrix = d.get("tf_matrix")
         if whole is None or matrix is None:
             return
-        named = {"face": {}, "edge": {}, "point": {}}
-        for oid, (fidx, eidx, vidx) in d["tf"].items():
-            for key, idxs in zip(("face", "edge", "point"), (fidx, eidx, vidx)):
-                if idxs:
-                    named[key][oid] = list(idxs)
-        named = {k: v for k, v in named.items() if v}
         if d.get("tf_copy"):
             ctx = SimpleNamespace(scene=vp.scene)
+            named = self._named_parts(d["tf"], d["tf_segments"])
             _add_pieces(ctx, _detached_parts(ctx, named), whole)
             return
         moving = d["handle"][0] in ("move", "pad", "center")
