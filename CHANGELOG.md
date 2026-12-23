@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Simulate.** Runs the robot along its paths with a timeline to play,
+  pause and click through; red marks show points it can't reach and parts
+  in the way.
 - **Tool centre point.** Tool marks the tool on the robot and the point it
   works at, its axis read off the nozzle; it moves along when posed.
 - **Tool paths with a tool angle.** Path picks edges, takes drawn curves or
