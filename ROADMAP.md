@@ -89,9 +89,12 @@ needs. Simple jobs stay simple, more detail is there when you ask for it.
 - More detail for robot arms only on request: a tilted tool, orientation
   along a surface, single poses, and the real robot moving live in the
   viewport.
-- Welding with a robot arm: seams picked as edges, drawn on the parts or
-  found where parts meet, the head angled half way between the two faces
-  and tilted along the seam, and a program for the robot.
+- Paths a tool runs along, the same for every machine: picked as edges,
+  drawn on the parts or found where parts meet, the tool angled half way
+  between the two faces and tipped along the path. Welding seams with a
+  robot arm come first, then a program for the robot.
+- Five-axis milling on the same paths, with the machine chosen once and the
+  same steps from path to program.
 
 Ideas and requests are welcome on
 [GitHub](https://github.com/JonasPedrotti/Blackbyrd3D).

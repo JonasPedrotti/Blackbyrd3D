@@ -1291,6 +1291,52 @@ def _draftanalysis(p):
                         (((14.5, 19), (19.5, 5)), QColor("#e0605a"))))
 
 
+def _torch(p, a, b):
+    p.save()
+    p.setPen(QPen(_ACCENT, 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    p.drawLine(QPointF(*a), QPointF(*b))
+    p.restore()
+
+
+def _leadangle(p):
+    """A plate and the tool tipped along it."""
+    p.drawLine(QPointF(2.5, 17.5), QPointF(19.5, 17.5))
+    _torch(p, (10, 14.5), (5, 3.5))
+
+
+def _toolangle(p):
+    """A plate and the tool standing on it, with its ring, as the paths
+    show it."""
+    p.drawLine(QPointF(2.5, 18.5), QPointF(19.5, 18.5))
+    _torch(p, (11, 15.5), (7.5, 6))
+    p.save()
+    p.setPen(QPen(_ACCENT, 1.6))
+    p.drawEllipse(QPointF(7, 4.6), 3.6, 1.6)
+    p.restore()
+
+
+def _path(p):
+    """A part with the way a tool runs across it."""
+    outline = QPainterPath(QPointF(2.5, 17.5))
+    for c in ((8, 6.5), (19.5, 6.5), (14, 17.5)):
+        outline.lineTo(*c)
+    outline.closeSubpath()
+    _part(p, outline)
+    p.save()
+    p.setPen(QPen(_ACCENT, 2.0, Qt.PenStyle.SolidLine,
+                  Qt.PenCapStyle.RoundCap))
+    p.drawLine(QPointF(6.5, 14.5), QPointF(15, 10))
+    _arrowhead(p, (15, 10), (6.5, 14.5), 3.6)
+    p.restore()
+
+
+def _tiltangle(p):
+    """A wall standing on a plate and the tool leant into the corner."""
+    p.drawLine(QPointF(4, 2.5), QPointF(4, 18))
+    p.drawLine(QPointF(4, 18), QPointF(19.5, 18))
+    _torch(p, (7.5, 14.5), (17.5, 4.5))
+
+
 def _part(p, path):
     p.fillPath(path, _FILL)
     p.drawPath(path)
@@ -1435,6 +1481,8 @@ _DRAWERS = {
     "group": _group, "ungroup": _ungroup,
     "custompreview": _custom_preview,
     "draftangle": _draftangle, "draftanalysis": _draftanalysis,
+    "leadangle": _leadangle, "tiltangle": _tiltangle,
+    "path": _path, "toolangle": _toolangle,
     "detailmove": _detailmove, "scalebar": _scalebar,
     "northarrow": _northarrow,
     "savelayout": _savelayout, "loadlayout": _loadlayout,

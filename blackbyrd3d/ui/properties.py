@@ -1644,6 +1644,16 @@ class PropertiesPanel(QWidget):
         self.clip_thickness.valueChanged.connect(self._set_clip_thickness)
         self._clip_thickness_id = None
         form.addRow("Thickness", self.clip_thickness)
+        self.lead_angle = self._tool_angle_box(
+            "lead_angle", "How far the tool tips along the path: "
+            "plus pushes, minus drags. In welding, the travel angle")
+        form.addRow("Lead angle", self.lead_angle)
+        self.tilt_angle = self._tool_angle_box(
+            "tilt_angle", "How far the tool leans to one side of half way "
+            "between the faces: plus to the right of the travel. In "
+            "welding, the work angle")
+        form.addRow("Tilt angle", self.tilt_angle)
+        self._tool_angle_id = None
         form.addRow("Info", self.measure_label)
         self.text_content = QPlainTextEdit()
         self.text_content.setObjectName("text_content")
@@ -2426,7 +2436,9 @@ class PropertiesPanel(QWidget):
         n = len(objs)
         if n == 1:
             obj = objs[0]
-            kind = ("Editable text" if isinstance(obj.shape, TextShape)
+            from ..core import toolpath
+            kind = ("Path" if toolpath.is_path(obj)
+                    else "Editable text" if isinstance(obj.shape, TextShape)
                     else "Dimension" if isinstance(obj.shape, DimensionShape)
                     else "Level" if isinstance(obj.shape, LevelShape)
                     else kind_label(obj.kind, obj.shape))
@@ -2867,6 +2879,49 @@ class PropertiesPanel(QWidget):
         if obj is not None and obj.clip_plane:
             clipping.switch(self.scene, obj.id, view, on,
                             before=self._clip_checkpoint)
+
+    def _tool_angle_box(self, name: str, tip: str) -> QDoubleSpinBox:
+        box = QDoubleSpinBox()
+        box.setObjectName(name)
+        box.setDecimals(1)
+        box.setRange(-89.0, 89.0)
+        box.setSuffix("°")
+        box.setToolTip(tip)
+        box.setKeyboardTracking(False)
+        box.valueChanged.connect(self._set_tool_angles)
+        return box
+
+    def _show_tool_angles(self, obj):
+        """A path's tool angles, which only a path has."""
+        from ..core import toolpath
+        path = obj is not None and toolpath.is_path(obj)
+        for box in (self.lead_angle, self.tilt_angle):
+            self.form.setRowVisible(box, path)
+        if not path:
+            return
+        if self._tool_angle_id != obj.id:
+            self._tool_angle_id = None
+        lead, tilt = toolpath.angles(obj)
+        for box, value in ((self.lead_angle, lead),
+                           (self.tilt_angle, tilt)):
+            box.blockSignals(True)
+            box.setValue(value)
+            box.blockSignals(False)
+
+    def _set_tool_angles(self, _value=None):
+        from ..core import toolpath
+        obj = self._selected()
+        if obj is None or not toolpath.is_path(obj):
+            return
+        lead, tilt = self.lead_angle.value(), self.tilt_angle.value()
+        if (lead, tilt) == toolpath.angles(obj):
+            return
+        # one undo step for a run of edits to the same path
+        if self._tool_angle_id != obj.id:
+            self.history.checkpoint("tool angle")
+            self._tool_angle_id = obj.id
+        self.scene.update(obj.id, user_text=toolpath.with_angles(
+            obj.user_text, lead, tilt))
 
     def _set_clip_thickness(self, value: float):
         obj = self._selected()
@@ -3414,6 +3469,8 @@ class PropertiesPanel(QWidget):
         self.form.setRowVisible(self.faceted_box, False)
         self.form.setRowVisible(self.section_hatch, False)
         self.form.setRowVisible(self.user_text, False)
+        self.form.setRowVisible(self.lead_angle, False)
+        self.form.setRowVisible(self.tilt_angle, False)
         self.section_look.hide()
         self.color_reset.setText("By sheet" if paper else "By layer")
         self.color_reset.setToolTip(
@@ -3468,6 +3525,7 @@ class PropertiesPanel(QWidget):
             self._show_clip_views(obj)
             self._show_drawn_in(obj)
             self._show_section_mark(obj)
+            self._show_tool_angles(obj)
             self.form.setRowVisible(self.user_text, True)
             self.user_text.show_for(obj)
 

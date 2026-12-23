@@ -381,6 +381,14 @@ Commands that need a file open a filtered chooser by default. Append
 | `untrimborder` | Reset the outer border of surfaces and pictures, keep the holes. |
 | `untrimholes` (`untrimhole`) | Remove every hole from surfaces and pictures, keep the outer border. Polysurfaces and solids get every hole, boss and pocket closed. |
 
+## Toolpath
+
+| Command | Does |
+|---|---|
+| `path` (`seam`, `weldseam`, `toolpath`) | Paths a tool runs along, such as weld seams. |
+| `selpath` (`selpaths`, `selseam`, `selseams`) | Select all paths. |
+| `toolangle` (`weldangle`, `headangle`) | How the tool stands along paths. |
+
 ## Transforms
 
 | Command | Does |
@@ -402,10 +410,4 @@ Commands that need a file open a filtered chooser by default. Append
 | `scale2d` | Scale in the CPlane only (thickness along the CPlane normal is kept): type a factor, or grab a reference point and drag it or type the new length it should have. |
 | `scalenu` | Scale by a different amount along each axis: type the three factors, or grab a reference point and drag it to where it should end up (live preview either way). |
 | `setpt` (`setpoints`) | Force chosen coordinates of every control point to one value — the classic way to flatten walls onto a level (Z) or line things up on an axis. |
-
-## Weld
-
-| Command | Does |
-|---|---|
-| `seam` (`weldseam`) | Weld seams for a welding head on a robot arm. |
 
