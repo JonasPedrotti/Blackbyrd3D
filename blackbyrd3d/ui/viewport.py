@@ -8883,8 +8883,22 @@ class Viewport(QOpenGLWidget):
             else:
                 # Ortho holds to right angles, Shift alone also to the
                 # diagonals between them
-                u, v, free = angle_step_point(bu, bv, u, v,
-                                              45.0 if shift else 90.0)
+                step = 45.0 if shift else 90.0
+                angle = self._step_angle_on_screen(px, py, step)
+                if angle is not None:
+                    c = math.cos(math.radians(angle))
+                    s = math.sin(math.radians(angle))
+                    along = c * self.cplane.xdir + s * self.cplane.ydir
+                    base = np.asarray(self.snap_base, float)
+                    t = ray_line_parameter(origin, direction, base, along)
+                    if t is not None:
+                        u, v = bu + t * c, bv + t * s
+                        if self.grid_snap:
+                            u, v, _w = self.cplane.from_world(
+                                self.cplane.snap_to_grid(
+                                    self.cplane.to_world(u, v, bw),
+                                    self.grid_snap_step))
+                u, v, free = angle_step_point(bu, bv, u, v, step, angle)
                 hit = np.asarray(self.cplane.to_world(u, v, bw))
         hit, self._guide_rails = self.snaps.align(
             self.cplane, self.camera, cursor, hit, px, py, self.width(),
@@ -8892,6 +8906,26 @@ class Viewport(QOpenGLWidget):
         if self._guide_rails:
             self._active_snap = (hit, "track")
         return tuple(round(float(c), 9) for c in hit)
+
+    def _step_angle_on_screen(self, px: float, py: float, step: float):
+        """The multiple of `step` degrees in the CPlane, from the snap base,
+        whose drawing on screen points closest to the cursor."""
+        base = np.asarray(self.snap_base, float)
+        w, h = self.width(), self.height()
+        reach = max(float(np.linalg.norm(self.camera.position - base)),
+                    1.0) * 1e-3
+        angles = [k * step for k in range(int(round(360.0 / step)))]
+        ends = [base]
+        for a in angles:
+            r = math.radians(a)
+            ends.append(base + reach * (math.cos(r) * self.cplane.xdir
+                                        + math.sin(r) * self.cplane.ydir))
+        scr = self.camera.project(np.asarray(ends, float), w, h)
+        if scr[0, 2] <= 0:
+            return None
+        tips = [p[:2] if p[2] > 0 else None for p in scr[1:]]
+        i = step_on_screen(scr[0, :2], tips, (px, py))
+        return None if i is None else angles[i]
 
     def _guide_line_snap(self, px: float, py: float):
         """On a line through two guides: (snap, rail), the snap being where
@@ -12093,12 +12127,15 @@ def _side(a: np.ndarray, b: np.ndarray, p: np.ndarray) -> np.ndarray:
             - (b[:, 1] - a[:, 1]) * (p[0] - a[:, 0]))
 
 
-def angle_step_point(bu, bv, u, v, step_deg):
+def angle_step_point(bu, bv, u, v, step_deg, angle_deg=None):
     """(u, v) pulled onto the nearest ray from (bu, bv) at a multiple of
-    `step_deg`, plus which of u, v a guide may still set on that ray."""
+    `step_deg`, plus which of u, v a guide may still set on that ray.
+    `angle_deg` names the ray instead of taking the nearest."""
     du, dv = u - bu, v - bv
-    k = round(math.degrees(math.atan2(dv, du)) / step_deg)
-    angle = math.radians(k * step_deg)
+    if angle_deg is None:
+        k = round(math.degrees(math.atan2(dv, du)) / step_deg)
+        angle_deg = k * step_deg
+    angle = math.radians(angle_deg)
     c, s = math.cos(angle), math.sin(angle)
     if abs(s) < 1e-9:
         return u, bv, (True, False)
@@ -12106,6 +12143,31 @@ def angle_step_point(bu, bv, u, v, step_deg):
         return bu, v, (False, True)
     t = du * c + dv * s
     return bu + t * c, bv + t * s, (False, False)
+
+
+def step_on_screen(base_px, tips_px, cursor_px):
+    """Index of the direction whose drawing from `base_px` to its tip
+    points closest to the cursor, None when the cursor sits on the base.
+
+    In perspective the angle a direction makes in the plane is not the
+    angle it is drawn at, so the step is chosen where the eye sees it."""
+    base = np.asarray(base_px, float)
+    to_cursor = np.asarray(cursor_px, float) - base
+    if np.linalg.norm(to_cursor) < 1e-6:
+        return None
+    best, best_cos = None, -2.0
+    for i, tip in enumerate(tips_px):
+        if tip is None:
+            continue
+        d = np.asarray(tip, float) - base
+        length = float(np.linalg.norm(d))
+        if length < 1e-6:
+            continue
+        cos = float(np.dot(d, to_cursor)) / (length
+                                             * float(np.linalg.norm(to_cursor)))
+        if cos > best_cos:
+            best, best_cos = i, cos
+    return best
 
 
 def square_corner(bu, bv, u, v):

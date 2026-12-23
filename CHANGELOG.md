@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Shift and Ortho follow the cursor on screen.** The axis or diagonal
+  is the one drawn toward the cursor, so a line from a raised corner runs
+  where you point in perspective too.
 - **3Point rectangle follows its axis.** The width point runs along the line
   square to the first edge; Ctrl+click still stands it upright.
 - **Guide lines snap to edges.** The line through two guides snaps where it
