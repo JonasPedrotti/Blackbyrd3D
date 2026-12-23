@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Alt copies a held curve segment.** Dragging it with the gumball and Alt
+  copies it off as a line, the curve stays as it was.
 - **AppInt only in parallel views.** In perspective edges of stacked solids
   seemed to cross almost everywhere.
 - **Band with curve parts keeps the whole gumball.** Segments and points of
