@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Band with curve parts keeps the whole gumball.** Segments and points of
+  curves caught with faces or edges of solids move and stretch along.
 - **Chamfer and fillet on edges meeting at a corner.** Where picking them
   together broke the corner, they are worked one after another.
 - **Shift and Ortho follow the cursor on screen.** The axis or diagonal
