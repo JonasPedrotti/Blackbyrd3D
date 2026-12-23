@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **3Point rectangle follows its axis.** The width point runs along the line
+  square to the first edge; Ctrl+click still stands it upright.
 - **Guide lines snap to edges.** The line through two guides snaps where it
   crosses an edge, ahead of Near; a guide tapped on a face stays on it.
 - **Simulate.** Runs the robot along its paths with a timeline to play,
