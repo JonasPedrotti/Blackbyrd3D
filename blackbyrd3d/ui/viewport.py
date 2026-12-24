@@ -2011,6 +2011,9 @@ class _ThickBatch:
 class Viewport(QOpenGLWidget):
     objectClicked = Signal(str, object)     # object id, modifiers
     deleteChosen = Signal(str)              # Delete on an object chooser row
+    # Delete on a part chooser row: (obj_id, kind, index), or an object id
+    # meaning that one object and not its group
+    deletePartChosen = Signal(object)
     emptyClicked = Signal(object)           # modifiers
     boxSelected = Signal(list, object)      # picked ids, modifiers
     alignRequested = Signal(str)            # an align bar button: how
@@ -10663,6 +10666,9 @@ class Viewport(QOpenGLWidget):
             self.update()
 
         menu.objectChosen.connect(take)
+        menu.deletable = True
+        menu.deleteRequested.connect(
+            lambda key: self.deletePartChosen.emit(by_key[key]))
         menu.aboutToHide.connect(self._chooser_closed)
         menu.popup(self.mapToGlobal(pos.toPoint()) + QPoint(13, 11))
 
@@ -10714,6 +10720,10 @@ class Viewport(QOpenGLWidget):
             self.update()
 
         menu.objectChosen.connect(take)
+        menu.deletable = True
+        menu.deleteRequested.connect(
+            lambda which: self.deletePartChosen.emit(
+                obj_id if which == "whole" else hit))
         menu.aboutToHide.connect(self._chooser_closed)
         menu.popup(self.mapToGlobal(pos.toPoint()) + QPoint(13, 11))
         return True
