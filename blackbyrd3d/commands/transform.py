@@ -122,6 +122,7 @@ def _what_to_transform(ctx, prompt, **kw):
             return {}, None
         return {}, _Sheet(lv)
     held = ctx.held_parts()
+    ctx.parts_chosen = bool(held)
     objs = [] if held else (yield SelectReq(prompt, keep=True, **kw))
     return held, objs
 
@@ -1661,6 +1662,7 @@ def cmd_setpt(ctx):
     up on an axis."""
     held = {kind: parts for kind, parts in ctx.held_parts().items()
             if kind in ("segment", "face", "edge", "point")}
+    ctx.parts_chosen = bool(held)
     objs = [] if held else (yield SelectReq(
         "Select curves, surfaces or points", kinds=("curve", "surface", "point")))
 

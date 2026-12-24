@@ -550,6 +550,9 @@ class CommandContext:
         # every point it asks for after that is on the paper, wherever the
         # click lands (#129).
         self.paper_points = False
+        # Set once a command has taken what is held as its answer instead of
+        # asking: its first point is then a base point, not a drawn one.
+        self.parts_chosen = False
 
     @contextlib.contextmanager
     def progress(self, heading: str, title: str = "Working"):
@@ -1204,9 +1207,10 @@ class CommandProcessor:
     def first_drawn_point(self) -> bool:
         """Is the prompt the first point of a drawing command, the one that
         may take the plane of the face under the cursor? Not a base point
-        asked after a selection, as Move's is."""
+        asked after a selection, as Move's is, held parts included."""
         return (self.active is not None and self.active.mutates
                 and self._points_only and not self.picked_points
+                and not self.ctx.parts_chosen
                 and isinstance(self.request, PointReq))
 
     # -- lifecycle --
@@ -1260,6 +1264,7 @@ class CommandProcessor:
             self.ctx.history.checkpoint(cd.name)
         self.gen = cd.fn(self.ctx)
         self.ctx.paper_points = False
+        self.ctx.parts_chosen = False
         self.ctx.result_ids = []
         self.ctx.result_subobjects = []
         self._select_buffer = []
