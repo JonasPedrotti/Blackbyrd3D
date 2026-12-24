@@ -91,6 +91,31 @@ def test_a_base_point_after_a_selection_keeps_the_cplane(window):
     window.processor.cancel()
 
 
+@pytest.mark.parametrize("command", ["move vertical", "copy vertical"])
+def test_a_base_point_for_held_points_keeps_the_cplane(window, command):
+    line = window.scene.add(g.make_line((2, 0, 1), (8, 0, 4)))
+    window.selection.toggle_subobject(line.id, "cv", 0)
+    vp = window.ctx.viewport
+    was = vp.cplane
+    window.processor.run(command)
+    assert not window.processor.first_drawn_point()
+    _click(window, (2.0, 0.0, 1.0))
+    assert vp.cplane is was
+    window.processor.cancel()
+
+
+def test_move_vertical_lifts_a_held_point_on_a_face(window):
+    line = window.scene.add(g.make_line((2, 0, 1), (8, 0, 4)))
+    window.selection.toggle_subobject(line.id, "cv", 0)
+    window.processor.run("move vertical")
+    _click(window, (2.0, 0.0, 1.0))
+    window._on_point_picked((5.0, -3.0, 3.0))
+    assert not window.processor.busy
+    start = g.curve_endpoints(window.scene.get(line.id).shape)[0]
+    assert start == pytest.approx((2, 0, 3), abs=1e-6), (
+        "Vertical goes up the CPlane, not out of the face clicked on")
+
+
 def test_a_point_off_the_box_stays_on_the_cplane(window):
     vp = window.ctx.viewport
     was = vp.cplane

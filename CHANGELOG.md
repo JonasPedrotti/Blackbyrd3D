@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Move Vertical on held points goes up.** A base point clicked on a face
+  no longer turns the CPlane to that face.
+
 ## 0.23.0
 
 - **Export remembers where it went.** Folder and format of the last export
