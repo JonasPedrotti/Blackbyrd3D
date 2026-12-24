@@ -213,8 +213,8 @@ class ObjectChooser(QMenu):
             self._row_entered(first)
 
     def keyPressEvent(self, ev):
-        """Delete or Backspace takes the lit row's object out of the model,
-        where the rows are whole objects (`deletable`)."""
+        """Delete or Backspace takes the lit row's object or part out of the
+        model, where the chooser allows it (`deletable`)."""
         act = self.activeAction()
         if (self.deletable
                 and ev.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace)

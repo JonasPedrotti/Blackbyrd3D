@@ -1137,6 +1137,7 @@ class MainWindow(QMainWindow):
                 obj_id, mods, pane))
         vp.member_pick = self._pick_member
         vp.deleteChosen.connect(self._delete_chosen)
+        vp.deletePartChosen.connect(self._delete_part_chosen)
         vp.emptyClicked.connect(
             lambda mods, pane=vp: self._on_empty_clicked(mods, pane))
         vp.boxSelected.connect(self._on_box_selected)
@@ -2806,6 +2807,24 @@ class MainWindow(QMainWindow):
             return
         self.selection.set(self.scene.expand_group_ids([obj_id]))
         self._clicked_curves = {obj_id}
+        self.run_command("delete")
+
+    def _delete_part_chosen(self, what):
+        """Delete pressed on a row of a part chooser: that face, edge or
+        point goes, or with an object id that one object alone, not the
+        group it is in."""
+        obj_id = what if isinstance(what, str) else what[0]
+        if self.processor.busy or self.scene.get(obj_id) is None:
+            return
+        if not isinstance(what, str) and what[1] not in ("face", "edge",
+                                                          "cv"):
+            return                    # a solid's corner is not taken away
+        if isinstance(what, str):
+            self.selection.set([obj_id])
+            self._clicked_curves = {obj_id}
+        else:
+            self.selection.set([])
+            self.selection.set_subobjects([tuple(what)])
         self.run_command("delete")
 
     def _copy_selected(self):
