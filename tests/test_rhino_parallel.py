@@ -526,4 +526,6 @@ def test_worker_count_counts_the_cores_we_may_actually_use(monkeypatch):
     and starting a worker per core we cannot run on only adds contention."""
     monkeypatch.delenv("BYRD3D_IMPORT_WORKERS", raising=False)
     monkeypatch.setattr(rp, "_available_cores", lambda: 3)
+    monkeypatch.setattr(rp, "_physical_cores", lambda: 8)
+    monkeypatch.setattr(rp, "_free_memory", lambda: 64 * 1024 ** 3)
     assert rp.worker_count() == 3
