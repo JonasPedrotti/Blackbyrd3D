@@ -4,7 +4,7 @@ import math
 from functools import reduce
 
 from ..core import geometry as g
-from .base import OptionReq, SelectReq, command
+from .base import CancelCommand, OptionReq, SelectReq, command
 
 
 def _parse_radius(ctx, text):
@@ -449,22 +449,67 @@ def cmd_chamferedge(ctx, objs=None):
 
 @command("cap")
 def cmd_cap(ctx):
-    """Close the planar holes of open surfaces to make solids."""
+    """Close the holes of open surfaces to make solids. Openings that are
+    not quite clean, as a traced or scanned model leaves them, are closed
+    within up to ten times the tolerance: slivers and doubled faces are
+    tidied away, and faces hanging off the rest are kept as a separate
+    object. An opening that is no plane, such as the zigzag foot of a
+    spire with gables, is closed with flat pieces, and a curved patch only
+    where no flat one fits. Surfaces that adjoin are joined first. The
+    command line says how far it had to go."""
     objs = yield SelectReq("Select open surfaces to cap",
                            kinds=("surface", "solid", "compound"))
-    done = 0
-    for o in objs:
-        try:
-            capped = g.cap_holes(o.shape)
-            new = ctx.scene.replace_shape(o.id, capped)
-            done += 1
-            ctx.echo(f"{o.name} -> {new.kind}.")
-        except g.GeometryError as exc:
-            ctx.echo(f"{o.name}: {exc}")
+    if _adjoining(objs):
+        # each on its own, a wall would be closed against itself
+        ctx.echo("These surfaces adjoin: Join them first, then run Cap.")
+        raise CancelCommand
+    done = sum(1 for o in objs if cap_open(ctx, o) is not None)
     if done:
         ctx.echo(f"Capped {done} object(s).")
-    elif len(objs) > 1:
-        ctx.echo("For adjoining walls, Join the surfaces first, then run Cap.")
+
+
+def cap_open(ctx, o):
+    """Cap `o` in place and say how far that went: the new object, or None
+    where it could not be closed (said on the command line too)."""
+    report = {}
+    try:
+        capped = g.cap_holes(o.shape, report)
+    except g.GeometryError as exc:
+        ctx.echo(f"{o.name}: {exc}")
+        return None
+    new = ctx.scene.replace_shape(o.id, capped)
+    ctx.echo(f"{o.name} -> {new.kind}.")
+    flat = report.get("caps", 0) - report.get("curved", 0)
+    if report.get("curved") or (report.get("within") and flat > 1):
+        ctx.echo(f"  The opening was not flat: closed with {flat} flat "
+                 f"face(s)" + (f" and {report['curved']} curved patch(es)"
+                               if report.get("curved") else "") + ".")
+    if report.get("within"):
+        ctx.echo(f"  Closed within "
+                 f"{ctx.scene.format_length(report['within'])}"
+                 + (f", {report['dropped']} sliver or doubled face(s) "
+                    f"removed" if report["dropped"] else "") + ".")
+    loose = report.get("loose") or []
+    if loose:
+        ctx.scene.add(g.make_compound(loose) if len(loose) > 1
+                      else loose[0], layer_id=o.layer_id)
+        ctx.echo(f"  {len(loose)} face(s) hanging off it kept as a "
+                 f"separate object.")
+    return new
+
+
+def _adjoining(objs) -> bool:
+    """Whether some of the picked surfaces share edges with each other."""
+    if len(objs) < 2:
+        return False
+    # copies: sewing widens the tolerances of what it is given in place
+    shapes = [g.BRepBuilderAPI_Copy(o.shape).Shape() for o in objs]
+    alone = sum(len(g.joined_pieces(s)) for s in shapes)
+    try:
+        together = g.joined_pieces(g.join_surfaces(shapes))
+    except g.GeometryError:
+        return False
+    return len(together) < alone
 
 
 @command("intersect", aliases=("int",))

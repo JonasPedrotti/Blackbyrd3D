@@ -301,7 +301,7 @@ def _at_origin(scene, obj, origin):
 FROM_FILE = "FromFile"
 
 
-@command("insert")
+@command("insert", checked=False)
 def cmd_insert(ctx):
     """Insert a copy of a block at a point: one of the drawing's blocks, or
     FromFile, which makes a block of a model or point cloud file. That file
@@ -484,7 +484,7 @@ def cmd_pointcloud(ctx):
         ctx.echo(f"{o.name}: {thinned.count:,} points kept.")
 
 
-@command("meshtobrep")
+@command("meshtobrep", checked=False)
 def cmd_meshtobrep(ctx):
     """Convert mesh objects into BREP objects. With MergeFaces=Yes, coplanar
     triangles become one flat face each, faceted holes, bosses, rounded

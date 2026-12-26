@@ -2048,7 +2048,7 @@ class Gumball:
             tf_draft = self._tf_draft(tf[0], _alt_held(modifiers), tf[2])
             if tf_draft is None:
                 return False
-            self.vp.window_checkpoint("gumball " + handle[0])
+            self._checkpoint("gumball " + handle[0])
         elif cv is not None:                  # held control points
             originals = {}
             for oid in cv[0]:
@@ -2057,7 +2057,7 @@ class Gumball:
                     originals[oid] = obj.shape
             if not originals:
                 return False
-            self.vp.window_checkpoint("gumball " + handle[0])
+            self._checkpoint("gumball " + handle[0])
         elif seg is not None:                 # held curve segments
             originals = {}
             for oid in list(seg[0]) + list(seg[2]):
@@ -2066,7 +2066,7 @@ class Gumball:
                     originals[oid] = obj.shape
             if not originals:
                 return False
-            self.vp.window_checkpoint("gumball " + handle[0])
+            self._checkpoint("gumball " + handle[0])
         elif pp is not None:                  # a held face
             planar = bool(pp[4])
             if handle not in self._face_handles(planar, axes):
@@ -2081,7 +2081,7 @@ class Gumball:
             grow = planar and (handle[0] == "ext" or (
                 handle[0] == "move" and handle[1] in out_of
                 and _ctrl_held(modifiers)))
-            self.vp.window_checkpoint(
+            self._checkpoint(
                 self._face_verb(handle, grow, handle[1] in out_of))
         elif parts is not None:               # faces and edges together
             if handle[0] != "move":
@@ -2090,7 +2090,7 @@ class Gumball:
             if obj is None:
                 return False
             originals = {parts[0]: obj.shape}
-            self.vp.window_checkpoint("move parts")
+            self._checkpoint("move parts")
         elif mf is not None:                  # multi-face offset mode
             if handle != ("move", 2):
                 return False
@@ -2098,27 +2098,27 @@ class Gumball:
             if obj is None:
                 return False
             originals = {mf[0]: obj.shape}
-            self.vp.window_checkpoint("push faces")
+            self._checkpoint("push faces")
         elif ex is not None:                  # Ctrl: grow it, do not move it
             # Nothing is built here. A drag that never leaves the anchor has
             # grown nothing, and a surface of no height is not something the
             # drawing should be asked to hold even for a frame.
             originals = {s["into"]: vp.scene.get(s["into"]).shape
                          for s in ex if s["into"] is not None}
-            self.vp.window_checkpoint("gumball extrude")
+            self._checkpoint("gumball extrude")
         elif ft is not None:                  # a held edge
             obj = vp.scene.get(ft[0])
             if obj is None:
                 return False
             if handle == ("move", 2):         # the radius arrow
                 originals = {ft[0]: obj.shape}
-                self.vp.window_checkpoint("fillet")
+                self._checkpoint("fillet")
             elif handle in (("move", 0), ("move", 1)):
                 em = self._edge_move_target()
                 if em is None:
                     return False
                 originals = {ft[0]: obj.shape}
-                self.vp.window_checkpoint("move edge")
+                self._checkpoint("move edge")
             else:
                 return False
         else:
@@ -2127,7 +2127,7 @@ class Gumball:
                 return False
             copy_mode = bool(modifiers & Qt.KeyboardModifier.AltModifier) and \
                 handle[0] in ("move", "pad", "rot", "scale", "center")
-            self.vp.window_checkpoint("gumball " + handle[0])
+            self._checkpoint("gumball " + handle[0])
             if copy_mode:
                 new_objs = self._copies_of(objs)
                 copies = ([o.id for o in objs], [o.id for o in new_objs])
@@ -3248,9 +3248,33 @@ class Gumball:
                 return v[0]
         return None
 
+    def _checkpoint(self, label: str):
+        """The undo step of a drag, and what the drawing held before it, so
+        that the drag can be checked for broken geometry when it ends."""
+        from ..core.soundness import shapes_of
+        selection = getattr(self.vp, "selection", None)
+        self._held_before = (shapes_of(self.vp.scene),
+                             set(getattr(selection, "ids", ())))
+        self.vp.window_checkpoint(label)
+
     def end_drag(self):
         with self.vp.scene.batched():
             self._end_drag()
+        self._refuse_broken()
+
+    def _refuse_broken(self):
+        """Put the drawing back if the drag left broken geometry in it."""
+        held, self._held_before = getattr(self, "_held_before", None), None
+        if held is None:
+            return
+        from ..core.soundness import unsound_change
+        broken = unsound_change(self.vp.scene, *held)
+        history = getattr(self.vp, "history", None)
+        if broken is None or history is None:
+            return
+        history.revert_checkpoint()
+        name, why = broken
+        self._echo(f"That would leave {why} in {name}; nothing was changed.")
 
     def _end_drag(self):
         self.vp._active_snap = None
@@ -3575,6 +3599,7 @@ class Gumball:
             sel.toggle_subobject(oid, "edge", best_i)
 
     def cancel_drag(self):
+        self._held_before = None
         self.vp._active_snap = None
         d = self.drag
         self._commit_preview(d, apply=False)
