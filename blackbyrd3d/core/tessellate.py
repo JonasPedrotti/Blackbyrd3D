@@ -356,7 +356,7 @@ def stretch_of(linear) -> float:
 # Raise whenever a shape is meshed differently, here or in a text, hatch,
 # dimension or level of its own, so meshes a file carries from before are
 # made afresh rather than shown as they were. A new release alone keeps them.
-MESH_CACHE_VERSION = 4
+MESH_CACHE_VERSION = 5
 
 _STORED = ("local", "normals", "triangles", "local_edges", "local_isos",
            "edge_of_segment", "face_of_triangle", "local_points")
@@ -613,7 +613,26 @@ def deflection_for_box(box) -> float:
 
 
 def _deflection_for(shape) -> float:
-    return deflection_for_box(geometry.bbox(shape))
+    return deflection_for_box(_rough_box(shape))
+
+
+def _rough_box(shape):
+    """The box round `shape` near enough to size a mesh by: the exact one
+    took half a second a part on dense freeform faces."""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+    from .mesh import MeshShape
+    from .pointcloud import PointCloudShape
+    from .text_object import TextShape
+    if (not isinstance(shape, occ.TopoDS_Shape)
+            or isinstance(shape, (MeshShape, PointCloudShape, TextShape))):
+        return geometry.bbox(shape)
+    box = Bnd_Box()
+    BRepBndLib.Add_s(shape, box, False)
+    if box.IsVoid():
+        return geometry.bbox(shape)
+    xmin, ymin, zmin, xmax, ymax, zmax = box.Get()
+    return (xmin, ymin, zmin), (xmax, ymax, zmax)
 
 
 def default_deflection(shape) -> float:
@@ -1112,8 +1131,50 @@ def _iso_params(surf, u0, u1, v0, v1) -> tuple[list, list]:
         us, vs = _quarters(u0, u1), _curve_knots(surf.BasisCurve())
     elif kind == T.GeomAbs_SurfaceOfExtrusion:
         us = _curve_knots(surf.BasisCurve())
-    us, vs = _inside(us, u0, u1), _inside(vs, v0, v1)
+    us, vs = _thinned(_inside(us, u0, u1)), _thinned(_inside(vs, v0, v1))
     return us or [(u0 + u1) / 2], vs or [(v0 + v1) / 2]
+
+
+#: The most isocurves a face is drawn with each way. A freeform face from
+#: a scan or another kernel can carry hundreds of knots: drawn at each one
+#: it was a grey felt, and it took seconds a part to draw.
+_ISO_MOST = 16
+
+
+def _thinned(params: list) -> list:
+    if len(params) <= _ISO_MOST:
+        return params
+    step = len(params) / _ISO_MOST
+    return [params[int((i + 0.5) * step)] for i in range(_ISO_MOST)]
+
+
+def _inside_mesh(face, uv: np.ndarray):
+    """Which of the points `uv` lie on the face, read off its mesh: inside
+    the outline its triangles leave in the surface's parameters. One test
+    for them all; the kernel's own took a call a point. None when the
+    mesh carries no parameters."""
+    tri = occ.triangulation(face, TopLoc_Location())
+    if tri is None or not tri.HasUVNodes() or not tri.NbTriangles():
+        return None
+    node = tri.UVNode
+    nodes = np.array([node(i).Coord() for i in range(1, tri.NbNodes() + 1)],
+                     float).reshape(-1, 2)
+    triangle = tri.Triangle
+    idx = np.array([triangle(i).Get()
+                    for i in range(1, tri.NbTriangles() + 1)],
+                   np.int64).reshape(-1, 3) - 1
+    sides = np.sort(np.concatenate([idx[:, [0, 1]], idx[:, [1, 2]],
+                                    idx[:, [2, 0]]]), axis=1)
+    sides, count = np.unique(sides, axis=0, return_counts=True)
+    rim = nodes[sides[count == 1]]                    # (m, 2, 2)
+    if not len(rim):
+        return None
+    a, b = rim[:, 0], rim[:, 1]
+    u, v = uv[:, 0:1], uv[:, 1:2]
+    spans = (a[:, 1] > v) != (b[:, 1] > v)
+    dv = np.where(b[:, 1] == a[:, 1], 1e-300, b[:, 1] - a[:, 1])
+    cross = a[:, 0] + (v - a[:, 1]) * (b[:, 0] - a[:, 0]) / dv
+    return (np.count_nonzero(spans & (u < cross), axis=1) % 2) == 1
 
 
 def _face_isocurves(face) -> list[np.ndarray]:
@@ -1135,19 +1196,26 @@ def _face_isocurves(face) -> list[np.ndarray]:
     if not all(np.isfinite([u0, u1, v0, v1])):
         return []
     us, vs = _iso_params(surf, u0, u1, v0, v1)
-    classifier = BRepTopAdaptor_FClass2d(face, 1e-9)
-    inside = (TopAbs_State.TopAbs_IN, TopAbs_State.TopAbs_ON)
-    perform, value = classifier.Perform, surf.Value
+    value = surf.Value
     steps = [i / _ISO_SAMPLES for i in range(_ISO_SAMPLES + 1)]
+    lines = ([(u, None) for u in us] + [(None, v) for v in vs])
+    samples = np.array([(fu if fu is not None else u0 + (u1 - u0) * t,
+                         fv if fv is not None else v0 + (v1 - v0) * t)
+                        for fu, fv in lines for t in steps], float)
+    keep = _inside_mesh(face, samples)
+    if keep is None:
+        classifier = BRepTopAdaptor_FClass2d(face, 1e-9)
+        inside = (TopAbs_State.TopAbs_IN, TopAbs_State.TopAbs_ON)
+        keep = [classifier.Perform(gp_Pnt2d(u, v)) in inside
+                for u, v in samples]
 
     polylines = []
-    lines = ([(u, None) for u in us] + [(None, v) for v in vs])
-    for fixed_u, fixed_v in lines:
+    at = iter(zip(samples, keep))
+    for _line in lines:
         run = []
-        for t in steps:
-            u = fixed_u if fixed_u is not None else u0 + (u1 - u0) * t
-            v = fixed_v if fixed_v is not None else v0 + (v1 - v0) * t
-            if perform(gp_Pnt2d(u, v)) in inside:
+        for _t in steps:
+            (u, v), ok = next(at)
+            if ok:
                 run.append(value(u, v).Coord())
             else:
                 if len(run) >= 2:
@@ -1297,6 +1365,23 @@ def _triangle_faces_mesh(shape) -> DisplayMesh | None:
     return mesh
 
 
+#: No triangle edge shorter than this many times the deflection: a small
+#: rounding or lettering is otherwise cut into slivers by the angle alone,
+#: as fine on a screw as on a whole housing.
+MIN_SIZE = 1.0
+
+
+def _mesh_shape(shape, deflection: float, angle: float):
+    from OCP.IMeshTools import IMeshTools_Parameters
+    params = IMeshTools_Parameters()
+    params.Deflection = deflection
+    params.Angle = angle
+    params.Relative = False
+    params.InParallel = True
+    params.MinSize = deflection * MIN_SIZE
+    BRepMesh_IncrementalMesh(shape, params)
+
+
 #: A face meshed in no more triangles than this bends too little to be
 #: dear to mesh finely, however far its few triangles stray.
 NEAR_FLAT_TRIANGLES = 8
@@ -1357,7 +1442,7 @@ def tessellate(shape, deflection: float | None = None,
         if quick is not None:
             return quick
     if geometry.shape_kind(shape) != "curve":
-        BRepMesh_IncrementalMesh(shape, deflection, False, angle, True)
+        _mesh_shape(shape, deflection, angle)
         _refine_near_flat(shape, deflection, angle)
 
     all_verts, all_norms, all_tris, all_curv, isos = [], [], [], [], []

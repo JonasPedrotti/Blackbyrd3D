@@ -27,6 +27,9 @@
   stretched edges or a flat solid is undone with a message, Join included.
 - **Big Rhino files open faster.** Hatches and turned blocks take less
   work, and the computer stays usable meanwhile.
+- **Lighter meshes for dense freeform parts.** Smaller files that open
+  faster, with fewer lines on such faces. Older files are meshed again
+  the first time they open.
 
 ## 0.23.0
 
