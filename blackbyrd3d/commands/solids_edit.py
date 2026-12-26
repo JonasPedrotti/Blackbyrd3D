@@ -1123,17 +1123,15 @@ def cmd_copyhole(ctx):
     ctx.echo(f"Copied the holes {count} time(s).")
 
 
-_DRAFT_STICKY = {"DraftAngle": "3", "Neutral": "Bottom", "Pull": "CPlane"}
+_DRAFT_STICKY = {"DraftAngle": "3", "Neutral": "Bottom"}
 
 
 def _draft_choices() -> dict:
     """The options as they stand, the remembered value first."""
     neutral = [_DRAFT_STICKY["Neutral"]] + [
         n for n in ("Bottom", "Top", "Plane") if n != _DRAFT_STICKY["Neutral"]]
-    pull = [_DRAFT_STICKY["Pull"]] + [
-        p for p in ("CPlane", "Pick") if p != _DRAFT_STICKY["Pull"]]
     return {"DraftAngle": [_DRAFT_STICKY["DraftAngle"]],
-            "Neutral": neutral, "Pull": pull}
+            "Neutral": neutral}
 
 
 @command("draftangle", aliases=("adddraft",))
@@ -1145,12 +1143,14 @@ def cmd_draftangle(ctx):
     typed there sets it, and Enter drafts at once. Neutral sets where each
     side keeps its size: Bottom keeps its foot, so a boss keeps the outline
     it stands on, Top keeps its top edge and widens the foot, Plane asks
-    for a point the one neutral plane runs through. Pull=Pick asks for two
-    points giving the pull direction in place of the CPlane's Z. With
+    for a point the one neutral plane runs through. Pull draws another
+    pull direction than the CPlane's Z as an arrow from two points. With
     solids selected beforehand the angle is asked instead. Faces picked
     beforehand with Ctrl+Shift are drafted alone, steep or not. Faces the
     kernel cannot lean, such as a sphere's, stay as they were."""
     from .base import NumberReq, PointReq
+    from .deform_cmds import draw_pull
+    pull = tuple(float(v) for v in ctx.cplane.normal)
     held = {oid: idxs for oid, idxs in ctx.held_parts().get("face", {}).items()
             if getattr(ctx.scene.get(oid), "kind", None) == "solid"}
     preselected = any(o.kind == "solid" for o in ctx.selection.objects())
@@ -1158,10 +1158,16 @@ def cmd_draftangle(ctx):
         objs = [ctx.scene.get(oid) for oid in held]
         ctx.selection.clear()
     else:
-        objs = yield SelectReq("Select solids to draft", kinds=("solid",),
-                               choices=_draft_choices(),
-                               number_option="DraftAngle")
-    pull = tuple(float(v) for v in ctx.cplane.normal)
+        while True:
+            objs = yield SelectReq("Select solids to draft",
+                                   kinds=("solid",), choices=_draft_choices(),
+                                   number_option="DraftAngle",
+                                   extra_options=("Pull",))
+            if objs != "Pull":
+                break
+            drawn = yield from draw_pull(ctx)
+            if drawn is not None:
+                pull = drawn[0]
     neutral_at = None
 
     def _neutral():
@@ -1193,12 +1199,18 @@ def cmd_draftangle(ctx):
 
     if held or preselected:
         while True:
-            angle = float((yield NumberReq(
+            answer = yield NumberReq(
                 "Draft angle in degrees",
                 default=float(_DRAFT_STICKY["DraftAngle"]),
                 choices={k: v for k, v in _draft_choices().items()
                          if k != "DraftAngle"},
-                preview_fn=_preview)))
+                preview_fn=_preview, extra_options=("Pull",))
+            if answer == "Pull":
+                drawn = yield from draw_pull(ctx)
+                if drawn is not None:
+                    pull = drawn[0]
+                continue
+            angle = float(answer)
             if 0.0 < angle < 90.0:
                 break
             ctx.echo("The draft angle must lie between 0 and 90 degrees.")
@@ -1211,17 +1223,7 @@ def cmd_draftangle(ctx):
             ctx.echo("The draft angle must lie between 0 and 90 degrees.")
             return
     _DRAFT_STICKY["DraftAngle"] = f"{angle:g}"
-    for key in ("Neutral", "Pull"):
-        _DRAFT_STICKY[key] = ctx.opt(key, _DRAFT_STICKY[key])
-    if _DRAFT_STICKY["Pull"] == "Pick":
-        base = yield PointReq("Base of the pull direction")
-        tip = yield PointReq("Direction the part comes out of the mould",
-                             rubber_from=base)
-        d = tuple(b - a for a, b in zip(base, tip))
-        if math.sqrt(sum(v * v for v in d)) < 1e-9:
-            ctx.echo("The pull direction has no length.")
-            return
-        pull = d
+    _DRAFT_STICKY["Neutral"] = ctx.opt("Neutral", _DRAFT_STICKY["Neutral"])
     if _DRAFT_STICKY["Neutral"] == "Plane":
         def _preview_at(p):
             nonlocal neutral_at

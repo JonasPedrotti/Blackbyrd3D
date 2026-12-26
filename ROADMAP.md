@@ -30,8 +30,6 @@ into missing tools. That means the core modelling commands that are still
 missing, more dimensions, annotations and layout tools, and better import
 and export for common file formats.
 
-- Draft analysis with a pull direction and parting plane of your choice, so
-  faces on the other mould half no longer show as undercuts.
 - An anaglyph stereo view for red and cyan glasses, with adjustable eye
   separation and focal length.
 - Translations of the interface into other languages.
