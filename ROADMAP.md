@@ -30,12 +30,8 @@ into missing tools. That means the core modelling commands that are still
 missing, more dimensions, annotations and layout tools, and better import
 and export for common file formats.
 
-- Draft angles on single faces: `draftangle` for the faces you pick, with a
-  pull direction and neutral plane of your choice.
 - Draft analysis with a pull direction and parting plane of your choice, so
   faces on the other mould half no longer show as undercuts.
-- Export a ready to render scene for Blender and Cycles, with cameras,
-  lights and materials.
 - An anaglyph stereo view for red and cyan glasses, with adjustable eye
   separation and focal length.
 - Translations of the interface into other languages.

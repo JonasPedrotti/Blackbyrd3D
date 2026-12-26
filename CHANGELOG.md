@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **DraftAngle on single faces.** Faces held with Ctrl+Shift are drafted
+  alone. Pull=Pick takes the pull direction from two points, Neutral=Plane
+  keeps the faces' size at a plane through a picked point.
 - **TweenCurves takes edges.** Edges held with Ctrl+Shift, or clicked at
   its prompts, work like curves. A typed count shows the curves at once
   as thin grey lines; they land on the current layer, and Group puts them

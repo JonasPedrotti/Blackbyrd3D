@@ -1370,14 +1370,18 @@ def _span_along(shape, pull) -> tuple:
 
 
 def draft_solid(shape, pull: Point, angle_deg: float,
-                neutral: str = "Bottom") -> tuple:
+                neutral="Bottom", faces=None) -> tuple:
     """Every side of a solid that stands steeper than `angle_deg` to the
     pull direction leant to exactly that angle in one go, so the whole part
     comes out of a mould along `pull`. Each side keeps its own foot
     ("Bottom": it gets smaller towards its top) or its own top edge ("Top":
     it gets bigger towards its foot), so a boss standing on a plate keeps
-    the outline it meets the plate with. Faces the kernel cannot lean stay
-    as they were.
+    the outline it meets the plate with. A point as `neutral` is one
+    neutral plane through it, square to the pull, where every side keeps
+    its size. Faces the kernel cannot lean stay as they were.
+
+    `faces`, a list of face indices, leans only those, steep or not; a
+    face square to the pull, such as a cap, cannot lean and is skipped.
 
     Returns (result, faces drafted, faces left as they were)."""
     from OCP.BRepCheck import BRepCheck_Analyzer
@@ -1393,22 +1397,43 @@ def draft_solid(shape, pull: Point, angle_deg: float,
     pull = tuple(float(v) / size for v in pull)
     angle = math.radians(float(angle_deg))
     want = math.sin(angle)
-    steep = []
-    for face in faces_of(shape):
-        leans = _leans(face, pull)
-        if leans and max(abs(v) for v in leans) < want * (1 - 1e-6):
-            steep.append(face)
+    steep, skipped = [], 0
+    if faces is not None:
+        every = faces_of(shape)
+        for i in sorted(set(int(i) for i in faces)):
+            if not 0 <= i < len(every):
+                continue
+            leans = _leans(every[i], pull)
+            if leans and min(abs(v) for v in leans) > 1 - 1e-6:
+                skipped += 1                         # a cap cannot lean
+            else:
+                steep.append(every[i])
+    else:
+        for face in faces_of(shape):
+            leans = _leans(face, pull)
+            if leans and max(abs(v) for v in leans) < want * (1 - 1e-6):
+                steep.append(face)
     if not steep:
+        if faces is not None:
+            raise GeometryError("None of the picked faces can lean "
+                                "along that pull")
         return shape, 0, 0
+    fixed = None
+    if not isinstance(neutral, str):
+        fixed = gp_Pln(_pnt(tuple(float(v) for v in neutral)), _dir(pull))
     da = BRepOffsetAPI_DraftAngle(shape)
-    drafted, skipped = [], 0
+    drafted = []
     for face in steep:
         if any(face.IsSame(f) for f in drafted):
             continue
         try:
-            lo, hi = _span_along(face, pull)
-            level = lo if neutral == "Bottom" else hi
-            plane = gp_Pln(_pnt(tuple(level * u for u in pull)), _dir(pull))
+            if fixed is not None:
+                plane = fixed
+            else:
+                lo, hi = _span_along(face, pull)
+                level = lo if neutral == "Bottom" else hi
+                plane = gp_Pln(_pnt(tuple(level * u for u in pull)),
+                               _dir(pull))
             da.Add(face, _dir(pull), angle, plane)
             ok = da.AddDone()
         except Exception:                    # noqa: BLE001
