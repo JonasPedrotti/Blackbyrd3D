@@ -135,9 +135,11 @@ def _physical_cores() -> int | None:
             import glob
             cores = set()
             for topo in glob.glob("/sys/devices/system/cpu/cpu[0-9]*/topology"):
-                with open(os.path.join(topo, "physical_package_id")) as f:
+                with open(os.path.join(topo, "physical_package_id"),
+                          encoding="utf-8") as f:
                     package = f.read().strip()
-                with open(os.path.join(topo, "core_id")) as f:
+                with open(os.path.join(topo, "core_id"),
+                          encoding="utf-8") as f:
                     cores.add((package, f.read().strip()))
             return len(cores) or None
         import subprocess
