@@ -100,6 +100,23 @@ def _flat_fold(ctx, op, objs, faces, verb: str):
     return _place_flat(ctx, target, result, as_curves), len(objs)
 
 
+def _closed(ctx, objs) -> list:
+    """The objects with every open polysurface among them capped first: a
+    solid union with something open fails. One that cannot be closed goes
+    in as it is, as a single surface does."""
+    from .solids_edit import cap_open
+    out = []
+    for o in objs:
+        if (o.kind == "surface" and len(g.faces_of(o.shape)) > 1
+                and g.free_boundaries(o.shape)):
+            ctx.echo(f"{o.name} is open, capping it first.")
+            o = cap_open(ctx, o) or o
+            if g.free_boundaries(o.shape):
+                ctx.echo(f"  {o.name} could not be closed, unioned as it is.")
+        out.append(o)
+    return out
+
+
 def _union(ctx, merge: bool):
     objs = yield SelectReq(
         "Select 2 or more solids, surfaces or closed curves to union",
@@ -111,7 +128,7 @@ def _union(ctx, merge: bool):
         ctx.echo(f"Union of {count} objects -> "
                  f"{', '.join(o.name for o in made)}.")
         return
-    objs = _without_curves(ctx, objs)
+    objs = _closed(ctx, _without_curves(ctx, objs))
     if len(objs) < 2:
         raise CancelCommand
     result = g.union_all([o.shape for o in objs])
@@ -127,7 +144,8 @@ def _union(ctx, merge: bool):
 
 @command("booleanunion", aliases=("union", "bu"))
 def cmd_union(ctx):
-    """Merge two or more solids into one.
+    """Merge two or more solids into one. Open polysurfaces are capped
+    first, as Cap would.
 
     Closed planar curves and flat surfaces work too, when they lie on one
     plane: they merge into one outline and the seams between them go.

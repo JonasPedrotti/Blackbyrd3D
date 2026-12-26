@@ -268,6 +268,16 @@ def test_a_command_that_owns_its_axis_keeps_it_from_the_elevator():
     assert vp.dir_lock is None
 
 
+def test_a_command_can_let_the_elevator_take_over_its_axis():
+    vp = _viewport()
+    vp.point_axis = ((0, 0, 0), (1, 0, 0))
+    vp.point_lift_ok = True
+    assert vp.lock_elevation(550, 220)
+    base, direction = (np.asarray(v, float) for v in vp.dir_lock)
+    pt = np.asarray(vp.world_point_at(300, 120), float)
+    assert np.allclose(np.cross(pt - base, direction), 0, atol=1e-6)
+
+
 def _press(vp, px, py, ctrl=False):
     from PySide6.QtCore import QEvent, QPointF
     from PySide6.QtGui import QMouseEvent

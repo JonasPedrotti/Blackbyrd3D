@@ -48,7 +48,7 @@ class HatchShape(TopoDS_Compound):
         self._initialize(region, pattern, angle, spacing, frame, definition)
 
     def _initialize(self, region, pattern, angle, spacing, frame,
-                    definition=None):
+                    definition=None, built=None):
         from .hatch_patterns import BUILTIN, is_builtin, is_legacy
         pattern = str(pattern).strip()
         if is_builtin(pattern):
@@ -68,12 +68,15 @@ class HatchShape(TopoDS_Compound):
         self._angle = float(angle)
         self._spacing = spacing
         self._frame = tuple(tuple(float(v) for v in row) for row in frame)
-        self._lines, self._dots = (
-            ([], []) if solid
-            else _pattern_segments(region, frame, pattern, self._angle,
-                                   spacing, definition))
-        brep = _assemble(region, solid, self._lines, self._dots,
-                         self.frame[:3, 2])
+        if built is not None:
+            self._lines, self._dots, brep = built
+        else:
+            self._lines, self._dots = (
+                ([], []) if solid
+                else _pattern_segments(region, frame, pattern, self._angle,
+                                       spacing, definition))
+            brep = _assemble(region, solid, self._lines, self._dots,
+                             self.frame[:3, 2])
         self.TShape(brep.TShape())
         self.Location(brep.Location())
         self.Orientation(brep.Orientation())
@@ -242,12 +245,15 @@ class HatchShape(TopoDS_Compound):
 
     # --- as bytes -----------------------------------------------------------
 
-    def to_bytes(self) -> bytes:
+    def _head(self) -> dict:
         head = dict(pattern=self._pattern, angle=self._angle,
                     spacing=self._spacing, frame=self._frame)
         if self._definition is not None:
             head["definition"] = self._definition.to_dict()
-        header = json.dumps(head).encode("utf-8")
+        return head
+
+    def to_bytes(self) -> bytes:
+        header = json.dumps(self._head()).encode("utf-8")
         return (HATCH_TAG + struct.pack("<I", len(header)) + header
                 + geometry.shape_to_bytes(self._region))
 
@@ -257,13 +263,46 @@ class HatchShape(TopoDS_Compound):
         size, = struct.unpack("<I", data[start:start + 4])
         start += 4
         head = json.loads(data[start:start + size])
-        region = geometry.shape_from_bytes(data[start + size:])
+        return cls._from_head(
+            head, geometry.shape_from_bytes(data[start + size:]))
+
+    @classmethod
+    def _from_head(cls, head, region, built=None):
         definition = None
         if head.get("definition"):
             from .hatch_patterns import HatchPattern
             definition = HatchPattern.from_dict(head["definition"])
-        return cls._from_parts(region, head["pattern"], head["angle"],
-                               head["spacing"], head["frame"], definition)
+        out = cls.__new__(cls)
+        out._initialize(region, head["pattern"], head["angle"],
+                        head["spacing"], head["frame"], definition, built)
+        return out
+
+    def to_transport(self) -> tuple:
+        """to_bytes with the pattern as drawn, for another process: a
+        hatch drawn again from its pattern on arrival cost a drawing with
+        sixty hatches eight seconds of the window's own thread."""
+        import io
+        from OCP.BinTools import BinTools
+        buf = io.BytesIO()
+        BinTools.Write_s(self, buf)
+        lines = np.asarray(self._lines, float).reshape(-1, 2, 3)
+        dots = np.asarray([(*c, r) for c, r in self._dots],
+                          float).reshape(-1, 4)
+        return json.dumps(self._head()), buf.getvalue(), lines, dots
+
+    @classmethod
+    def from_transport(cls, parts):
+        import io
+        from OCP.BinTools import BinTools
+        from OCP.TopoDS import TopoDS_Shape
+        head, brep_bytes, lines, dots = parts
+        brep = TopoDS_Shape()
+        BinTools.Read_s(brep, io.BytesIO(brep_bytes))
+        # the region is the compound's first part, as _assemble put it
+        region = occ.TopoDS_Iterator(brep).Value()
+        lines = [(tuple(a), tuple(b)) for a, b in lines.tolist()]
+        dots = [(tuple(d[:3]), d[3]) for d in dots.tolist()]
+        return cls._from_head(json.loads(head), region, (lines, dots, brep))
 
 
 # --- the pieces -------------------------------------------------------------
@@ -382,19 +421,24 @@ def _pattern_segments(region, frame, pattern, angle, spacing,
             "across this region; use a larger spacing")
     frame = np.asarray(frame, float)
 
-    def world(p):
-        return tuple(float(v) for v in
-                     (frame @ np.array([p[0], p[1], 0.0, 1.0]))[:3])
+    def world(points):
+        flat = np.asarray(points, float).reshape(-1, 2)
+        return flat @ frame[:3, :2].T + frame[:3, 3]
 
-    lines = []
-    shortest = geometry.tight()
     segs, dots = fill_segments(rings, definition, pattern, angle, spacing,
                                dots=True)
-    for a, b in segs:
+    lines = []
+    if segs:
+        ends = np.asarray(segs, float).reshape(-1, 2, 2)
         # a dash the boundary cuts to a sliver is no edge the kernel takes
-        if math.dist(a, b) >= shortest:
-            lines.append((world(a), world(b)))
-    return lines, [(world(centre), radius) for centre, radius in dots]
+        ends = ends[np.hypot(*(ends[:, 1] - ends[:, 0]).T)
+                    >= geometry.tight()]
+        placed = world(ends).reshape(-1, 2, 3).tolist()
+        lines = [(tuple(a), tuple(b)) for a, b in placed]
+    if dots:
+        centres = world([c for c, _ in dots]).tolist()
+        dots = [(tuple(c), r) for c, (_, r) in zip(centres, dots)]
+    return lines, list(dots)
 
 
 def _assemble(region, solid, segments, dots=(), normal=(0.0, 0.0, 1.0),

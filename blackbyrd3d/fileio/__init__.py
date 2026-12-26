@@ -430,14 +430,21 @@ def _take_premeshed(obj, shape):
     """The mesh and bbox the import workers made of `shape`, given to the
     object that holds it, so neither is worked out again here. An instance
     is drawn from its definition's mesh, which they made too."""
-    from .rhino_parallel import definition_mesh, premeshed
+    from ..core.scene import DEFINITION_BOX
+    from .rhino_parallel import definition_box, definition_mesh, premeshed
     if obj.block_member is not None:
         found = obj._scene.instance_base(obj) if obj._scene else None
         if found is not None and obj._scene.block_meshes.get(
                 found[0]) is None:
-            mesh = definition_mesh(found[0])
+            base = found[0]
+            mesh = definition_mesh(base)
             if mesh is not None:
-                obj._scene.block_meshes.put(found[0], mesh)
+                obj._scene.block_meshes.put(base, mesh)
+            box = definition_box(base)
+            if box is not None:
+                lo, hi = box
+                obj._scene.block_meshes.derived(
+                    base, DEFINITION_BOX, lambda: (tuple(lo), tuple(hi)))
         return
     found = premeshed(shape)
     if found is None or obj._shape is not shape:
@@ -589,7 +596,8 @@ class _Only:
 
 
 def export_file(scene, path: str, only_ids: list | None = None,
-                thumbnail: bytes | None = None, stl_quality: str = "standard",
+                thumbnail: bytes | None = None,
+                mesh_quality: str = "standard",
                 rhino_version: int = 8, progress=None):
     """Export scene (or subset) to a file, format by extension.
 
@@ -612,13 +620,13 @@ def export_file(scene, path: str, only_ids: list | None = None,
         scene.realise_all(only_ids, progress=report.part(
             0.0, 0.4, "Converting hidden objects…"))
         writing = report.part(0.4, 1.0)
-    note = _export_file(scene, path, ext, only_ids, thumbnail, stl_quality,
+    note = _export_file(scene, path, ext, only_ids, thumbnail, mesh_quality,
                         rhino_version, writing)
     report.done()
     return note
 
 
-def _export_file(scene, path, ext, only_ids, thumbnail, stl_quality,
+def _export_file(scene, path, ext, only_ids, thumbnail, mesh_quality,
                  rhino_version, progress):
     objs = scene.all()
     if only_ids:
@@ -643,10 +651,10 @@ def _export_file(scene, path, ext, only_ids, thumbnail, stl_quality,
         left_note = (f"{len(clouds)} point cloud(s) left out: {ext[1:]} "
                      "cannot carry them (export them as PLY)")
         note = _export_shapes(scene, path, ext, objs, only_ids, thumbnail,
-                              stl_quality, rhino_version, progress)
+                              mesh_quality, rhino_version, progress)
         return f"{note}; {left_note}" if note else left_note
     return _export_shapes(scene, path, ext, objs, only_ids, thumbnail,
-                          stl_quality, rhino_version, progress)
+                          mesh_quality, rhino_version, progress)
 
 
 # Formats whose own coordinates are single precision: a Rhino mesh's
@@ -718,7 +726,7 @@ class _Reporting(list):
             yield item
 
 
-def _export_shapes(scene, path, ext, objs, only_ids, thumbnail, stl_quality,
+def _export_shapes(scene, path, ext, objs, only_ids, thumbnail, mesh_quality,
                    rhino_version, progress=None):
     def counted(items):
         return items if progress is None else _Reporting(items, progress)
@@ -732,24 +740,26 @@ def _export_shapes(scene, path, ext, objs, only_ids, thumbnail, stl_quality,
                 if n else None)
     if ext == ".obj":
         obj.export_obj(counted([(o.name, o.shape, scene.color_of(o))
-                                for o in objs]), path)
+                                for o in objs]), path, quality=mesh_quality)
         return
     if ext == ".fbx":
         from . import fbx
         fbx.export_fbx(counted([(o.name, o.shape, scene.color_of(o))
-                                for o in objs]), path, units=scene.units)
+                                for o in objs]), path, units=scene.units,
+                       quality=mesh_quality)
         return
     if ext == ".stl":
         from . import stl
         stl.export_stl(counted([(o.name, o.shape) for o in objs]), path,
-                       quality=stl_quality)
+                       quality=mesh_quality)
         return _precision_note(_reach(objs), ext)
     if ext == ".3mf":
         from . import threemf
         threemf.export_3mf(
             counted([(o.name, o.shape, scene.color_of(o)) for o in objs]),
             path,
-            unit=threemf.UNIT_3MF.get(scene.units, "millimeter"))
+            unit=threemf.UNIT_3MF.get(scene.units, "millimeter"),
+            quality=mesh_quality)
         return
     if ext == ".3dm":
         from . import rhino

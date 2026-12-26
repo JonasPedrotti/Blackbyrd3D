@@ -2,6 +2,67 @@
 
 ## Unreleased
 
+- **DraftAngle on single faces.** Faces held with Ctrl+Shift are drafted
+  alone. Neutral=Plane keeps the faces' size at a plane through a picked
+  point.
+- **Pull direction drawn as an arrow.** DraftAngle and DraftAnalysis have a
+  Pull option that draws another pull direction than the CPlane's Z.
+- **DraftAnalysis with a parting plane.** Its Parting option takes a point:
+  faces on the other mould half no longer show as undercuts.
+- **TweenCurves takes edges.** Edges held with Ctrl+Shift, or clicked at
+  its prompts, work like curves. A typed count shows the curves at once
+  as thin grey lines; they land on the current layer, and Group puts them
+  in one group. Count and Group are kept until the program closes.
+- **SelSrf skips clipping planes.**
+- **Move Vertical on held points goes up.** A base point clicked on a face
+  no longer turns the CPlane to that face.
+- **Delete from the part list.** Pressing Delete on a row of the Face or
+  Whole object list deletes that face or object right away.
+- **Cap closes untidy openings.** Borders a hair out of plane, slivers and
+  gaps an old Join stretched shut are closed within up to 10x the
+  tolerance; the command line says how far it went.
+- **BooleanUnion caps open polysurfaces first.** No more bare "Boolean
+  union failed" when one of them is open.
+- **No command leaves broken geometry.** A result with zero-length or
+  stretched edges or a flat solid is undone with a message, Join included.
+- **Big Rhino files open faster.** Hatches and turned blocks take less
+  work, and the computer stays usable meanwhile.
+
+## 0.23.0
+
+- **Export remembers where it went.** Folder and format of the last export
+  are offered again until the app closes.
+- **Mesh quality on a slider.** STL, OBJ, 3MF and FBX exports pick Draft to
+  Ultra, each step showing its file size.
+- **Live mesh preview on export.** While the quality is chosen, the objects
+  show the exported mesh with its triangle edges.
+- **Draft meshes coarser.** An export no longer reuses a finer mesh left
+  from the screen, so each quality really differs.
+- **Gumball leaves a ghost.** While dragging, faint outlines show where
+  the objects started.
+- **Gumball remembers a typed move distance.** Clicking a move arrow offers
+  it again until the app closes, Enter takes it.
+- **CloseCurve keeps the selection.** The closed curves stay picked.
+- **No drawing on a face from a shared corner or edge.** Where other faces
+  meet it, the first point keeps the CPlane.
+- **Alt copies a held curve segment.** Dragging it with the gumball and Alt
+  copies it off as a line, the curve stays as it was.
+- **AppInt only in parallel views.** In perspective edges of stacked solids
+  seemed to cross almost everywhere.
+- **Band with curve parts keeps the whole gumball.** Segments and points of
+  curves caught with faces or edges of solids move and stretch along.
+- **Chamfer and fillet on edges meeting at a corner.** Where picking them
+  together broke the corner, they are worked one after another.
+- **Shift and Ortho follow the cursor on screen.** The axis or diagonal
+  is the one drawn toward the cursor, so a line from a raised corner runs
+  where you point in perspective too.
+- **3Point rectangle follows its axis.** The width point runs along the line
+  square to the first edge; Ctrl+click still stands it upright.
+- **Guide lines snap to edges.** The line through two guides snaps where it
+  crosses an edge, ahead of Near; a guide tapped on a face stays on it.
+- **Simulate.** Runs the robot along its paths with a timeline to play,
+  pause and click through; red marks show points it can't reach and parts
+  in the way.
 - **Tool centre point.** Tool marks the tool on the robot and the point it
   works at, its axis read off the nozzle; it moves along when posed.
 - **Tool paths with a tool angle.** Path picks edges, takes drawn curves or

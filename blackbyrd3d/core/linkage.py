@@ -592,6 +592,62 @@ class Linkage:
         self.u = u if moved else start
         return moved
 
+    def aim(self, obj_id, point, beam, target, goal, tries=80) -> tuple:
+        """Bring `point` of an object, as it stood at the start, onto
+        `target` with its direction `beam` along `goal`, as a robot holds
+        its tool: the turn about the beam is left free, so the joints move
+        as little as they can. (reached, how far off in mm, how far off in
+        degrees); `u` stays where it got to."""
+        node = self.node_of.get(obj_id)
+        if node is None or node in self.roots or node not in self.paths:
+            return False, math.inf, math.inf
+        p0 = np.asarray(point, float) - self.centre
+        b0 = np.asarray(beam, float) / np.linalg.norm(beam)
+        goal_p = np.asarray(target, float) - self.centre
+        goal_b = np.asarray(goal, float) / np.linalg.norm(goal)
+        u = self.u.copy()
+
+        def off_at(u):
+            m = self._placed(u)[0][node]
+            p, b = m[:3, :3] @ p0 + m[:3, 3], m[:3, :3] @ b0
+            return p, b, np.concatenate([goal_p - p,
+                                         self.size * (goal_b - b)])
+
+        p, b, off = off_at(u)
+        for _ in range(tries):
+            if (np.linalg.norm(off[:3]) < 1e-3
+                    and np.linalg.norm(off[3:]) < 1e-5 * self.size):
+                break
+            at, _own = self._placed(u)
+            go = self._of_node(self._twists(at), node)
+            turn, move = go[:3], go[3:] + _cross(go[:3].T, p).T
+            # the beam swings as the turn crosses it
+            rows = np.vstack([move, self.size * _cross(turn.T, b).T])
+            self.u = u
+            free = self.freedom().T
+            if not free.shape[1]:
+                break
+            j = rows @ free
+            damp = (0.01 * float(np.abs(j).max())) ** 2 + 1e-300
+            by = free @ np.linalg.solve(j.T @ j + damp * np.eye(j.shape[1]),
+                                        j.T @ off)
+            far = float(np.abs(by).max())
+            if far < 1e-12 * self.size:
+                break
+            by *= min(1.0, 0.2 * self.size / far)
+            new, _stuck = self._within(np.clip(u + by, self.low, self.high),
+                                       ())
+            if new is None:
+                break
+            q, c, again = off_at(new)
+            if np.linalg.norm(again) >= np.linalg.norm(off) * (1 - 1e-9):
+                break                   # as near as it comes
+            u, p, b, off = new, q, c, again
+        self.u = u
+        miss = float(np.linalg.norm(off[:3]))
+        bent = math.degrees(math.acos(max(-1.0, min(1.0, float(b @ goal_b)))))
+        return miss < 0.5 and bent < 1.0, miss, bent
+
     def part_path(self, u) -> dict:
         """object id -> 4x4 in the world for a state between."""
         at, _own = self._placed(u)

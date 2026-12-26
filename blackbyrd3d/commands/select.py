@@ -139,8 +139,9 @@ def cmd_seltext(ctx):
 
 @command("selsrf", aliases=("selsurfaces",), mutates=False)
 def cmd_selsrf(ctx):
-    """Select all surfaces."""
-    _select_kind(ctx, "surface", "surface(s)")
+    """Select all surfaces (clipping planes excluded)."""
+    _select_where(ctx, lambda o: o.kind == "surface" and not o.clip_plane,
+                  "surface(s)")
     yield from ()
 
 

@@ -1,7 +1,9 @@
 """draftangle gives a whole solid a draft angle at once, as ArtCAM's Add
 Draft does for a relief: every side steeper than the angle to the CPlane's
 Z leans to exactly that angle, holes widen upwards, and the Neutral option
-decides whether the foot or the top keeps its size."""
+decides whether the foot or the top keeps its size. Faces picked
+beforehand are drafted alone, along a pull and about a neutral plane of
+your choice."""
 
 import math
 
@@ -170,3 +172,82 @@ def test_the_angle_must_lie_between_0_and_90():
         g.draft_solid(_box(), (0, 0, 1), 90)
     with pytest.raises(g.GeometryError):
         g.draft_solid(_box(), (0, 0, 1), 0)
+
+
+def _face(shape, normal):
+    return next(i for i, f in enumerate(g.faces_of(shape))
+                if all(abs(a - b) < 1e-6
+                       for a, b in zip(g.face_normal(f), normal)))
+
+
+def _run_faces(shape, normals, angle, options=(), points=(), before=()):
+    scene = Scene()
+    ctx = CommandContext(scene, SelectionManager(scene), History(scene))
+    proc = CommandProcessor(ctx)
+    obj = scene.add(shape)
+    ctx.selection.set_subobjects([(obj.id, "face", _face(shape, n))
+                                  for n in normals])
+    proc.run("draftangle")
+    for step in before:
+        if isinstance(step, str):
+            proc.provide_text(step)
+        else:
+            proc.provide(step)
+    for opt in options:
+        proc.provide_text(opt)
+    proc.provide_text(str(angle))
+    for p in points:
+        proc.provide(p)
+    assert not proc.busy
+    return scene.get(obj.id)
+
+
+def test_a_picked_face_leans_alone():
+    obj = _run_faces(_box(), [(-1, 0, 0)], 5)
+    (lo, hi), = _section(obj.shape, 19.9)
+    assert lo[0] == pytest.approx(19.9 * math.tan(math.radians(5)), abs=1e-3)
+    assert lo[1] == pytest.approx(0, abs=1e-3)
+    assert hi[0] == pytest.approx(40, abs=1e-3)
+
+
+def test_a_neutral_plane_keeps_the_face_where_it_cuts_it():
+    obj = _run_faces(_box(), [(-1, 0, 0)], 5, options=["Neutral=Plane"],
+                     points=[(0, 0, 10)])
+    lean = math.tan(math.radians(5))
+    (lo, _hi), = _section(obj.shape, 10)
+    assert lo[0] == pytest.approx(0, abs=1e-3)
+    (lo, _hi), = _section(obj.shape, 0.01)
+    assert lo[0] == pytest.approx(-9.99 * lean, abs=1e-3)
+    assert g.volume(obj.shape) == pytest.approx(40 * 40 * 20, rel=1e-6)
+
+
+def test_a_picked_pull_leans_the_face_along_it():
+    obj = _run_faces(_box(), [(0, 0, 1)], 5,
+                     before=["Pull", (0, 0, 0), (1, 0, 0)])
+    lost = 40 * 40 * math.tan(math.radians(5)) / 2 * 40
+    assert g.volume(obj.shape) == pytest.approx(40 * 40 * 20 - lost,
+                                                rel=1e-6)
+
+
+def test_a_cap_square_to_the_pull_cannot_lean():
+    obj = _run_faces(_box(), [(0, 0, 1)], 5)
+    assert g.volume(obj.shape) == pytest.approx(40 * 40 * 20)
+
+
+def test_pull_can_be_drawn_before_picking_the_solids():
+    scene = Scene()
+    ctx = CommandContext(scene, SelectionManager(scene), History(scene))
+    proc = CommandProcessor(ctx)
+    obj = scene.add(_box())
+    proc.run("draftangle")
+    proc.provide_text("Pull")
+    proc.provide((0, 0, 0))
+    proc.provide((0, 1, 0))
+    proc.click_object(obj.id)
+    proc.provide_text("5")
+    proc.finish_selection()
+    assert not proc.busy
+    (_mn, mx) = g.bbox(scene.get(obj.id).shape)
+    assert mx[1] == pytest.approx(40, abs=1e-3)
+    assert mx[2] == pytest.approx(20, abs=1e-3)
+    assert g.volume(scene.get(obj.id).shape) < 40 * 40 * 20 - 1

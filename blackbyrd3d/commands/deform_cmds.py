@@ -174,17 +174,77 @@ def cmd_curvaturegraph(ctx):
     ctx.echo(f"Curvature graph toggled on {changed} curve(s).")
 
 
+def pull_arrow(base, tip) -> list:
+    """A line from `base` to `tip` with an arrowhead, as guide polylines."""
+    a = np.asarray(base, float)
+    b = np.asarray(tip, float)
+    d = b - a
+    length = float(np.linalg.norm(d))
+    if length < 1e-9:
+        return []
+    d /= length
+    side = np.cross(d, (0.0, 0.0, 1.0))
+    if np.linalg.norm(side) < 1e-6:
+        side = np.cross(d, (1.0, 0.0, 0.0))
+    side /= np.linalg.norm(side)
+    head = length * 0.15
+    back = b - d * head
+    return [[tuple(a), tuple(b)],
+            [tuple(back + side * head * 0.4), tuple(b),
+             tuple(back - side * head * 0.4)]]
+
+
+def draw_pull(ctx):
+    """Ask for the pull direction as an arrow from two points. Returns
+    (unit direction, arrow polylines), or None for one of no length."""
+    base = yield PointReq("Start of the pull direction")
+    tip = yield PointReq("End of the pull direction, the way the part "
+                         "comes out of the mould",
+                         rubber_from=base, rubber_band=False,
+                         guide_fn=lambda p: pull_arrow(base, p))
+    d = np.subtract(tip, base)
+    size = float(np.linalg.norm(d))
+    if size < 1e-9:
+        ctx.echo("The pull direction has no length.")
+        return None
+    return tuple(float(v) / size for v in d), pull_arrow(base, tip)
+
+
 @command("draftanalysis", aliases=("draft",), mutates=False)
 def cmd_draftanalysis(ctx):
-    """Colour faces by draft angle relative to the pull direction (+Z):
-    green = enough draft, blue = vertical-side risk, red = undercut."""
+    """Colour faces by draft angle to the pull direction, the CPlane's Z:
+    green has enough draft, blue stands too steep, red is an undercut.
+    Pull draws another pull direction as an arrow from two points. Parting
+    asks for a point on the parting plane, square to the pull: below it
+    the other mould half pulls the other way, so its faces show green
+    rather than as undercuts. Run it again to switch the colours off."""
     vp = ctx.viewport
     if vp.display_mode == "draft":
         vp.set_display_mode("shaded")
         ctx.echo("Draft analysis off.")
         return
-    angle = yield NumberReq("Required draft angle (degrees)", default=3.0,
-                            minimum=0.0)
-    vp.draft_angle = float(angle)
+    pull = tuple(float(v) for v in ctx.cplane.normal)
+    arrow = []
+    parting = None
+    while True:
+        answer = yield NumberReq("Required draft angle (degrees)",
+                                 default=float(vp.draft_angle), minimum=0.0,
+                                 extra_options=("Pull", "Parting"))
+        if answer == "Pull":
+            drawn = yield from draw_pull(ctx)
+            if drawn is not None:
+                pull, arrow = drawn
+            continue
+        if answer == "Parting":
+            parting = tuple(float(v) for v in (yield PointReq(
+                "Point on the parting plane",
+                guide_fn=(lambda _p: arrow) if arrow else None)))
+            continue
+        angle = float(answer)
+        break
+    vp.draft_angle = angle
+    vp.draft_pull = pull
+    vp.draft_parting = parting
     vp.set_display_mode("draft")
-    ctx.echo(f"Draft analysis on ({angle:g}° from +Z; run again to exit).")
+    where = "" if parting is None else ", with a parting plane"
+    ctx.echo(f"Draft analysis on ({angle:g}°{where}; run again to exit).")

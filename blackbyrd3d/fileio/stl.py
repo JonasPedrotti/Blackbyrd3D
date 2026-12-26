@@ -18,18 +18,9 @@ import struct
 import numpy as np
 
 from ..core.mesh import MeshShape
-from ..core.tessellate import FACE_ANGLE, default_deflection, tessellate
+from .mesh_quality import QUALITY, export_mesh  # noqa: F401
 
 _HEADER = b"Blackbyrd3D binary STL"
-
-# Print-quality presets: multipliers on the adaptive display deflection.
-# Smaller deflection -> finer mesh -> smoother curved surfaces (bigger file).
-QUALITY = {
-    "draft": 2.5,       # coarse, small file, fast slicing
-    "standard": 1.0,    # matches the on-screen display mesh
-    "fine": 0.25,       # smooth curves — good default for printing
-    "ultra": 0.1,       # maximum detail
-}
 
 
 def export_stl(named_shapes: list, path: str, *, binary: bool = True,
@@ -41,14 +32,24 @@ def export_stl(named_shapes: list, path: str, *, binary: bool = True,
     Mesh fineness is set by `quality` (one of QUALITY) or, for full control, an
     explicit `deflection` (chord tolerance in model units) that overrides it.
     """
-    factor = QUALITY.get(quality, 1.0)
+    tris, normals = _triangles(named_shapes, quality, deflection)
+    name = os.path.splitext(os.path.basename(path))[0] or "Blackbyrd3D"
+    if binary:
+        _write_binary(tris, normals, path)
+    else:
+        _write_ascii(tris, normals, path, name)
+
+
+def binary_size(named_shapes: list, quality: str = "standard") -> int:
+    """How many bytes export_stl writes for these shapes as binary STL."""
+    return 84 + 50 * len(_triangles(named_shapes, quality)[0])
+
+
+def _triangles(named_shapes, quality, deflection=None):
+    """The triangle soup and facet normals an export writes."""
     blocks = []
     for entry in named_shapes:
-        shape = entry[1]
-        defl = deflection if deflection is not None \
-            else default_deflection(shape) * factor
-        # coarser presets loosen the angle too, or it alone would set the mesh
-        mesh = tessellate(shape, defl, FACE_ANGLE * max(factor, 1.0))
+        mesh = export_mesh(entry[1], quality, deflection)
         if not mesh.has_faces:
             continue
         v = np.asarray(mesh.vertices, np.float64)
@@ -65,12 +66,7 @@ def export_stl(named_shapes: list, path: str, *, binary: bool = True,
     # slicers choke on them.
     keep = np.any(normals != 0.0, axis=1) if len(normals) else np.zeros(0, bool)
     tris, normals = tris[keep], normals[keep]
-
-    name = os.path.splitext(os.path.basename(path))[0] or "Blackbyrd3D"
-    if binary:
-        _write_binary(tris, normals, path)
-    else:
-        _write_ascii(tris, normals, path, name)
+    return tris, normals
 
 
 def import_stl(path: str) -> list:

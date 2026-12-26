@@ -16,7 +16,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QAction, QCursor, QIcon, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QDockWidget, QFileDialog, QInputDialog, QMainWindow,
+    QApplication, QDialog, QDockWidget, QFileDialog, QMainWindow,
     QLineEdit, QMenu, QMessageBox, QPlainTextEdit,
     QStackedWidget, QStatusBar, QTabBar, QTextEdit, QToolBar, QVBoxLayout,
     QWidget,
@@ -1137,6 +1137,7 @@ class MainWindow(QMainWindow):
                 obj_id, mods, pane))
         vp.member_pick = self._pick_member
         vp.deleteChosen.connect(self._delete_chosen)
+        vp.deletePartChosen.connect(self._delete_part_chosen)
         vp.emptyClicked.connect(
             lambda mods, pane=vp: self._on_empty_clicked(mods, pane))
         vp.boxSelected.connect(self._on_box_selected)
@@ -1464,6 +1465,8 @@ class MainWindow(QMainWindow):
                                       "path Touching")),
                             ("Tool angle along paths", "toolangle"),
                             ("Tool: its centre point on the robot", "tool"),
+                            ("Simulate: run the robot along paths",
+                             "simulate"),
                             ("Draft angle", "draftangle"),
                             ("Draft analysis", "draftanalysis")]),
         ]
@@ -2021,8 +2024,10 @@ class MainWindow(QMainWindow):
         # them leaves a preview on the others that no command owns any more
         ghost = self._standing_ghost()
         on_top = bool(getattr(req, "ghost_on_top", False))
+        faint = bool(getattr(req, "ghost_faint", False))
         for vp in self.all_viewports():
             vp.ghost_on_top = on_top
+            vp.ghost_faint = faint
             vp.set_ghost(ghost)
         if not getattr(req, "hover_turned", False):
             self._turned_last = None
@@ -2071,6 +2076,7 @@ class MainWindow(QMainWindow):
                 vp.set_point_mode(True)
                 vp.snap_base = base
                 vp.point_axis = req.axis_lock
+                vp.point_lift_ok = req.lift_ok
                 vp.point_plane = req.pick_plane
                 vp.point_true_height = req.true_height
                 # a prompt that drags out sides is a frame, which ortho
@@ -2092,6 +2098,7 @@ class MainWindow(QMainWindow):
                 vp.set_point_mode(False)
                 vp.snap_base = None
                 vp.point_axis = None
+                vp.point_lift_ok = False
                 vp.point_plane = None
                 vp.point_true_height = False
                 vp.point_frame = False
@@ -2385,7 +2392,8 @@ class MainWindow(QMainWindow):
         try:
             path = self._pick_file(
                 save=req.save, title=req.title, name=name,
-                directory=os.path.dirname(name), filters=req.filters)
+                directory=os.path.dirname(name), filters=req.filters,
+                name_filter=req.name_filter)
         finally:
             self._file_picker_open = False
         if path:
@@ -2801,6 +2809,24 @@ class MainWindow(QMainWindow):
             return
         self.selection.set(self.scene.expand_group_ids([obj_id]))
         self._clicked_curves = {obj_id}
+        self.run_command("delete")
+
+    def _delete_part_chosen(self, what):
+        """Delete pressed on a row of a part chooser: that face, edge or
+        point goes, or with an object id that one object alone, not the
+        group it is in."""
+        obj_id = what if isinstance(what, str) else what[0]
+        if self.processor.busy or self.scene.get(obj_id) is None:
+            return
+        if not isinstance(what, str) and what[1] not in ("face", "edge",
+                                                          "cv"):
+            return                    # a solid's corner is not taken away
+        if isinstance(what, str):
+            self.selection.set([obj_id])
+            self._clicked_curves = {obj_id}
+        else:
+            self.selection.set([])
+            self.selection.set_subobjects([tuple(what)])
         self.run_command("delete")
 
     def _copy_selected(self):
@@ -3230,7 +3256,8 @@ class MainWindow(QMainWindow):
         self.command_line.echo(f"New model ({units}).")
 
     def _pick_file(self, *, save: bool, title: str, name: str = "",
-                   filters: str = "", directory: str = "") -> str:
+                   filters: str = "", directory: str = "",
+                   name_filter: str = "") -> str:
         """A file chooser that behaves. On Linux the native GNOME chooser gets
         glued to the main window and fills the screen under
         attach-modal-dialogs, so use Qt's own dialog as a normal, resizable,
@@ -3247,10 +3274,11 @@ class MainWindow(QMainWindow):
             # back as "part.stl" — follow whichever format is selected.
             def _suffix(f):
                 dlg.setDefaultSuffix(fileio.suffix_for_filter(f))
-            if name:
+            fitting = name_filter if name_filter in filters.split(";;") else ""
+            if name and not fitting:
                 fitting = fileio.filter_for_name(filters, name)
-                if fitting:
-                    dlg.selectNameFilter(fitting)
+            if fitting:
+                dlg.selectNameFilter(fitting)
             _suffix(dlg.selectedNameFilter())
             dlg.filterSelected.connect(_suffix)
             if name:
@@ -3810,33 +3838,38 @@ class MainWindow(QMainWindow):
         finally:
             self._importing_file = False
 
-    # STL export mesh-quality presets, shown in the export prompt.
-    _STL_QUALITY = [("Draft — coarse, small file", "draft"),
-                    ("Standard", "standard"),
-                    ("Fine — smooth curves (recommended)", "fine"),
-                    ("Ultra fine — maximum detail", "ultra")]
-
     def _file_export(self):
         """The Export command: what is picked goes straight to the file
         chooser, and with nothing picked it asks for objects first."""
         self.run_command("export")
 
-    def _pick_stl_quality(self) -> str | None:
-        """STL quality picker. Built as an instance (not QInputDialog.getItem)
-        so it can be untethered from the main window. Returns a QUALITY key,
-        or None if cancelled."""
-        labels = [lbl for lbl, _ in self._STL_QUALITY]
-        dlg = QInputDialog(self)
-        dlg.setWindowTitle("STL mesh quality")
-        dlg.setLabelText(
-            "Finer meshes print smoother curves but make larger files:")
-        dlg.setComboBoxItems(labels)
-        dlg.setComboBoxEditable(False)
-        dlg.setTextValue(labels[2])            # default to "Fine" for printing
-        untether(dlg, over=self)
-        if not dlg.exec():
-            return None
-        return dict(self._STL_QUALITY)[dlg.textValue()]
+    def _pick_mesh_quality(self, objs, ext: str) -> str | None:
+        """How fine to mesh `objs` for a mesh format, showing the mesh and
+        the file each choice makes; None if cancelled. The last choice
+        stays until the app closes."""
+        import tempfile
+        from .ui.export_preview import MeshPreview
+        from .ui.mesh_quality import DEFAULT, MeshQualityPrompt
+        ids = [o.id for o in objs]
+
+        def size_of(key):
+            with tempfile.TemporaryDirectory() as folder:
+                path = os.path.join(folder, "size" + ext)
+                fileio.export_file(self.scene, path, only_ids=ids,
+                                   mesh_quality=key)
+                return os.path.getsize(path)
+
+        preview = MeshPreview(self, objs)
+        dlg = MeshQualityPrompt(
+            self, size_of, getattr(self, "_mesh_quality", DEFAULT),
+            fmt=ext[1:].upper(), on_step=preview.show)
+        try:
+            if not dlg.exec():
+                return None
+        finally:
+            preview.close()
+        self._mesh_quality = dlg.quality
+        return dlg.quality
 
     # ------------------------------------------------------------- autosave
 

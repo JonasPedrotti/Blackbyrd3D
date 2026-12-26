@@ -11,7 +11,7 @@ Commands that need a file open a filtered chooser by default. Append
 |---|---|
 | `booleandifference` (`difference`, `bd`) | Subtract solids from solids, in place. DeleteInput=No, the default, keeps what they were cut with; Yes removes it too. |
 | `booleanintersection` (`intersection`, `bi`) | Keep only the volume two or more solids share. |
-| `booleanunion` (`union`, `bu`) | Merge two or more solids into one. |
+| `booleanunion` (`union`, `bu`) | Merge two or more solids into one. Open polysurfaces are capped first, as Cap would. |
 | `booleanunionmerge` (`unionmerge`) | Boolean union, then MergeAllCoplanarFaces on the result. |
 | `curveboolean` (`curvebool`) | Closed curves around the regions of overlapping planar curves. |
 
@@ -45,7 +45,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `points` | Place point objects one after another until Enter. Undo (Ctrl+Z) takes back the last one while the command runs. |
 | `polyline` (`pl`, `pline`) | Polyline through picked points; Close or a click back on the start closes it, Enter finishes it open. |
 | `rectangle` (`rect`, `rec`) | Rectangle corner to corner; or Center out, or 3Point to lean it. |
-| `tweencurves` (`tween`) | Curves in even steps between two curves. |
+| `tweencurves` (`tween`) | Curves in even steps between two curves or edges. Curves selected and edges Ctrl+Shift-picked beforehand are taken as they are. |
 
 ## Deformation
 
@@ -53,7 +53,7 @@ Commands that need a file open a filtered chooser by default. Append
 |---|---|
 | `bend` | Bend objects along a spine by an angle. |
 | `curvaturegraph` (`combs`) | Toggle curvature combs on selected curves. |
-| `draftanalysis` (`draft`) | Colour faces by draft angle relative to the pull direction (+Z): green = enough draft, blue = vertical-side risk, red = undercut. |
+| `draftanalysis` (`draft`) | Colour faces by draft angle to the pull direction, the CPlane's Z: green has enough draft, blue stands too steep, red is an undercut. Pull draws another pull direction as an arrow from two points. Parting asks for a point on the parting plane, square to the pull: below it the other mould half pulls the other way, so its faces show green rather than as undercuts. Run it again to switch the colours off. |
 | `extend` | Lengthen curves at the end, the start or both, by dragging or typing a length. |
 | `flow` (`flowalongcrv`) | Flow objects from a base line onto a target curve. |
 | `matchcrv` (`match`) | Change a curve's end so it meets another curve with Position or Tangent continuity. |
@@ -312,7 +312,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `selprev` | Restore the previous selection. |
 | `selpt` (`selpoints`) | Select all point objects. |
 | `selsolid` (`selsolids`) | Select all solids. |
-| `selsrf` (`selsurfaces`) | Select all surfaces. |
+| `selsrf` (`selsurfaces`) | Select all surfaces (clipping planes excluded). |
 | `seltext` (`seltexts`) | Select all text objects. |
 | `unisolate` | Show again what 'isolate' hid. |
 
@@ -321,11 +321,11 @@ Commands that need a file open a filtered chooser by default. Append
 | Command | Does |
 |---|---|
 | `booleansplit` (`bsplit`) | Split solids with cutters, keeping every piece. |
-| `cap` | Close the planar holes of open surfaces to make solids. |
+| `cap` | Close the holes of open surfaces to make solids. Openings that are not quite clean, as a traced or scanned model leaves them, are closed within up to ten times the tolerance: slivers and doubled faces are tidied away, and faces hanging off the rest are kept as a separate object. An opening that is no plane, such as the zigzag foot of a spire with gables, is closed with flat pieces, and a curved patch only where no flat one fits. Surfaces that adjoin are joined first. The command line says how far it had to go. |
 | `chamferedge` (`che`) | Chamfer edges: click the edges to bevel, Enter, then the distance. All picks every edge of the solid clicked on. Edges Ctrl+Shift-picked beforehand are taken as they are, and a solid picked whole has every edge bevelled. |
 | `contour` | Section curves through objects at even spacing along Z, X, Y or the CPlane normal. |
 | `copyhole` | Copy holes, bosses or pockets of a solid: click an edge of each, Enter, then the point to copy from and as many points to copy to as wanted, on the same solid or others, Enter when done. |
-| `draftangle` (`adddraft`) | Give a whole solid a draft angle in one go, as ArtCAM's Add Draft does: every side standing steeper than the angle to the CPlane's Z leans to exactly that angle, holes widen the same way, so the part comes out of a mould. DraftAngle is set while selecting, a number typed there sets it, and Enter drafts at once. Neutral sets where each side keeps its size: Bottom keeps its foot, so a boss keeps the outline it stands on, Top keeps its top edge and widens the foot. With solids selected beforehand the angle is asked instead. Faces the kernel cannot lean, such as a sphere's, stay as they were. |
+| `draftangle` (`adddraft`) | Give a whole solid a draft angle in one go, as ArtCAM's Add Draft does: every side standing steeper than the angle to the CPlane's Z leans to exactly that angle, holes widen the same way, so the part comes out of a mould. DraftAngle is set while selecting, a number typed there sets it, and Enter drafts at once. Neutral sets where each side keeps its size: Bottom keeps its foot, so a boss keeps the outline it stands on, Top keeps its top edge and widens the foot, Plane asks for a point the one neutral plane runs through. Pull draws another pull direction than the CPlane's Z as an arrow from two points. With solids selected beforehand the angle is asked instead. Faces picked beforehand with Ctrl+Shift are drafted alone, steep or not. Faces the kernel cannot lean, such as a sphere's, stay as they were. |
 | `filletedge` (`fe`) | Fillet edges: click the edges to round, Enter, then the radius. All picks every edge of the solid clicked on. Edges Ctrl+Shift-picked beforehand are taken as they are, and a solid picked whole has every edge rounded. |
 | `insetface` (`inset`) | Inset a flat face: a smaller copy of it is cut into the face, its outline the same distance inside all round, holes grown by as much. Straight outlines are joined to it at the corners, so the ring parts into trapezoids and the arrow lifts the inner face into a frustum. Drag inside the face or type the distance. The object stays whole, and pushpull then raises or sinks the inner face. |
 | `intersect` (`int`) | Curves where surfaces or solids meet, every pair of them at once. |
@@ -387,6 +387,7 @@ Commands that need a file open a filtered chooser by default. Append
 |---|---|
 | `path` (`seam`, `weldseam`, `toolpath`) | Paths a tool runs along, such as weld seams. |
 | `selpath` (`selpaths`, `selseam`, `selseams`) | Select all paths. |
+| `simulate` (`robotsim`, `runpaths`) | Run the robot along paths, to see that it reaches them. |
 | `tool` (`tcp`, `toolcenter`) | The tool on the robot and the point it works at, its tool centre point (TCP). |
 | `toolangle` (`weldangle`, `headangle`) | How the tool stands along paths. |
 

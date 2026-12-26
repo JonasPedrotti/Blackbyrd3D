@@ -20,7 +20,7 @@ _TIPS = {
     "center": "Snap to centers of circles, closed curves and faces",
     "quad": "Snap to circle quadrant points",
     "int": "Snap where curves meet, and where edges pass through faces",
-    "appint": "Snap where two curves cross on screen without meeting",
+    "appint": "Snap where two curves cross on screen without meeting, in parallel views",
     "perp": "Snap perpendicular from the previous point",
     "near": "Snap to the nearest point on a curve",
 }

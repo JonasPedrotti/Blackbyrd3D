@@ -268,3 +268,27 @@ def test_rotate_takes_no_coordinate():
     vp.gumball.type_char("9")
     assert not vp.gumball.type_char(",")
     vp.gumball.cancel_drag()
+
+
+def test_a_typed_move_distance_is_offered_again(monkeypatch):
+    from blackbyrd3d.ui import gumball as gm
+    monkeypatch.setattr(gm, "_last_move", "")
+    vp, scene, sel = _vp()
+    box = scene.add(g.make_box((0, 0, 0), 2, 2, 2))
+    sel.set([box.id])
+    _begin(vp, "move", 0)
+    vp.gumball.type_char("7")
+    assert vp.gumball.commit_typed()
+
+    _begin(vp, "move", 1)
+    vp.gumball.arm()
+    assert vp.gumball.readout()[0] == "distance: 7, Enter"
+    assert not vp.gumball.commit_typed()       # a click elsewhere: no move
+    assert vp.gumball.commit_typed(recall=True)
+    assert g.bbox(scene.get(box.id).shape)[0][1] == pytest.approx(7)
+
+    _begin(vp, "move", 2)
+    vp.gumball.arm()
+    vp.gumball.type_char("3")                  # a new number replaces it
+    assert vp.gumball.commit_typed(recall=True)
+    assert gm._last_move == "3"

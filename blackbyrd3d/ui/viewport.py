@@ -305,6 +305,10 @@ uniform float uAlpha;
 uniform int uZebra;
 uniform int uDraft;         // 1 = draft-angle analysis
 uniform float uDraftCos;    // cos(90deg - required draft)
+uniform mat4 uEyeToWorld;   // the camera's view, inverted
+uniform vec3 uPull;         // unit pull direction, in the world
+uniform int uParting;       // 1 = past the parting plane the pull turns
+uniform vec3 uPartAt;       // a point on the parting plane
 uniform float uCurvRange;   // >0 enables curvature false-colour
 uniform int uRendered;      // 1 = environment-lit rendered mode
 uniform float uMetallic;
@@ -333,11 +337,15 @@ void main() {
         return;
     }
     if (uDraft == 1) {
-        // world-space normal ~ view-space transformed back is overkill:
-        // use the mesh normal via uView inverse-free trick — pass world
-        // normals: vNormal is view-space, so compare against view up of
-        // world +Z transformed. Instead we approximate with vWorldN.
-        float c = vWorldZ;                  // world normal z component
+        // back from the eye into the world, so far and carried objects
+        // read their own normals and positions
+        vec3 wn = normalize(mat3(uEyeToWorld) * normalize(vNormal));
+        vec3 pull = uPull;
+        if (uParting == 1) {
+            vec3 wp = (uEyeToWorld * vec4(vPosView, 1.0)).xyz;
+            if (dot(wp - uPartAt, uPull) < 0.0) pull = -uPull;
+        }
+        float c = dot(wn, pull);
         vec3 col;
         if (c < -0.02)      col = vec3(0.85, 0.25, 0.2);    // undercut
         else if (c < uDraftCos) col = vec3(0.3, 0.5, 0.9);  // needs draft
@@ -2011,6 +2019,9 @@ class _ThickBatch:
 class Viewport(QOpenGLWidget):
     objectClicked = Signal(str, object)     # object id, modifiers
     deleteChosen = Signal(str)              # Delete on an object chooser row
+    # Delete on a part chooser row: (obj_id, kind, index), or an object id
+    # meaning that one object and not its group
+    deletePartChosen = Signal(object)
     emptyClicked = Signal(object)           # modifiers
     boxSelected = Signal(list, object)      # picked ids, modifiers
     alignRequested = Signal(str)            # an align bar button: how
@@ -2174,6 +2185,7 @@ class Viewport(QOpenGLWidget):
         self._guide_rails = []              # (guide, point) the cursor is on
         self.snap_base = None               # reference point for perp snap
         self.point_axis = None              # (base, axis) while axis-locked
+        self.point_lift_ok = False          # Ctrl may override point_axis
         self.point_plane = None             # (origin, normal) to pick on
         self.point_true_height = False      # Project leaves the height be
         self.snap_on = None                 # curve the pick lies on
@@ -2185,6 +2197,8 @@ class Viewport(QOpenGLWidget):
         self._face_from = None              # the CPlane it stands in for
         self._face_cplane = None
         self._face_held = None              # (key, frame) last looked up
+        self._face_pick = None              # (obj_id, face index) under it
+        self._face_shared = None            # (key, answer) last looked up
         self.dir_lock = None                # (base, dir) frozen by Tab/Ctrl
         # which point the lock was taken for. Tab's base *is* that point, but
         # the elevator stands its axis up somewhere else entirely, so the
@@ -2199,6 +2213,8 @@ class Viewport(QOpenGLWidget):
         self.frame_aspect = None            # cinema frame guide (e.g. 2.39)
         self.comb_enabled: set[str] = set() # curvature combs on curves
         self.draft_angle = 3.0              # draft analysis threshold (deg)
+        self.draft_pull = (0.0, 0.0, 1.0)   # draft analysis pull direction
+        self.draft_parting = None           # a point on the parting plane
         self._cv_cache: dict = {}
         self._dir_cache: dict = {}          # direction arrows, per mesh uid
         self._tools_cache: dict = {}        # tools along paths, per mesh uid
@@ -2264,7 +2280,9 @@ class Viewport(QOpenGLWidget):
         self._preview_tangent = False
         self._ghost = None                     # DisplayMesh of pending result
         self._ghost_picture = None             # textured pending picture
+        self._origin_ghost = None              # (key, edge segments)
         self.ghost_on_top = False
+        self.ghost_faint = False
         self._inline_text_editor = None
         self._inline_text_id = None
         self._marker_points: list = []
@@ -2617,6 +2635,7 @@ class Viewport(QOpenGLWidget):
         self._draw_direction_arrows(mvp)
         self._draw_path_tools(mvp)
         self._draw_tcp_rings(mvp)
+        self._draw_missed_points(mvp)
         self._draw_clip_normals(mvp)
         if not self._capturing:       # its letters are not in one either
             self._draw_section_lines(mvp)
@@ -3454,6 +3473,22 @@ class Viewport(QOpenGLWidget):
         """`anchored`, the unanchored case shared (see `_as_f32`)."""
         return (self._as_f32(matrix) if anchor is None
                 else anchored(matrix, anchor))
+
+    def _set_draft_uniforms(self, view):
+        """Pull direction and parting plane for the draft analysis."""
+        prog = self._mesh_prog
+        to_world = np.linalg.inv(np.asarray(view, np.float64))
+        GL.glUniformMatrix4fv(self._uloc(prog, "uEyeToWorld"), 1,
+                              GL.GL_TRUE, to_world.astype(np.float32))
+        pull = np.asarray(self.draft_pull, np.float64)
+        pull = pull / max(float(np.linalg.norm(pull)), 1e-12)
+        GL.glUniform3f(self._uloc(prog, "uPull"), *map(float, pull))
+        parting = self.draft_parting
+        GL.glUniform1i(self._uloc(prog, "uParting"),
+                       0 if parting is None else 1)
+        GL.glUniform3f(self._uloc(prog, "uPartAt"),
+                       *map(float, parting if parting is not None
+                            else (0.0, 0.0, 0.0)))
 
     def _set_mvp(self, prog: int, mvp):
         """Upload uMVP, unless this very matrix is already the one in place.
@@ -4420,6 +4455,8 @@ class Viewport(QOpenGLWidget):
                        1 if mode == "draft" else 0)
         GL.glUniform1f(self._uloc(self._mesh_prog, "uDraftCos"),
                        math.sin(math.radians(self.draft_angle)))
+        if mode == "draft":
+            self._set_draft_uniforms(view)
         GL.glUniform1f(self._uloc(self._mesh_prog, "uCurvRange"), curv_range)
         GL.glUniform1i(self._uloc(self._mesh_prog, "uRendered"),
                        1 if mode == "rendered" else 0)
@@ -6908,6 +6945,16 @@ class Viewport(QOpenGLWidget):
             self._draw_lines(self._preview, mvp, color, 1.5)
         GL.glEnable(GL.GL_DEPTH_TEST)
 
+    def _draw_missed_points(self, mvp):
+        """The points of paths a robot run cannot reach, in red."""
+        missed = getattr(self.selection, "missed_points", None)
+        if not missed:
+            return
+        self._draw_point_markers(mvp, np.asarray(missed, float),
+                                 theme.CONTROL_POINT_EDGE, False,
+                                 anchor=self._frame_anchor,
+                                 fill=(*theme.CLASH_COLOR, 1.0))
+
     def _draw_tcp_rings(self, mvp):
         """Each tool centre point drawn as the tools along a path are, a
         ring at the top of its line, and a dot where it works."""
@@ -7413,7 +7460,11 @@ class Viewport(QOpenGLWidget):
         if segs is not None:
             segs = rebased(segs, self._frame_anchor)
             self._preview.update(segs)
-            self._draw_lines(self._preview, mvp, (*gold, 0.85), 1.6)
+            if self.ghost_faint:
+                self._draw_lines(self._preview, mvp,
+                                 theme.FAINT_GHOST_COLOR, 1.0)
+            else:
+                self._draw_lines(self._preview, mvp, (*gold, 0.85), 1.6)
         if not flat:
             for text in getattr(self, "_ghost_texts", ()):
                 corners = rebased(text.frame_box(), self._frame_anchor)
@@ -7422,6 +7473,38 @@ class Viewport(QOpenGLWidget):
                     self._draw_thick_segments(dots, mvp, (*gold, 1.0), 2.0)
         if on_top:
             GL.glEnable(GL.GL_DEPTH_TEST)
+
+    def _origin_segments(self):
+        """The edges of what a gumball drag carries, where they stood
+        before the drag. None when nothing has moved yet."""
+        live = self._live_preview()
+        carried = getattr(self.selection, "live_from", None)
+        if not live or not carried:
+            return None
+        moved = sorted(oid for oid in carried if oid in live and not
+                       np.allclose(live[oid], np.eye(4), atol=1e-12))
+        objs = [o for o in (self.scene.get(oid) for oid in moved)
+                if o is not None]
+        if not objs:
+            return None
+        key = tuple((o.id, id(o.mesh)) for o in objs)
+        if self._origin_ghost is None or self._origin_ghost[0] != key:
+            parts = [np.asarray(o.mesh.edge_segments, float).reshape(-1, 3)
+                     for o in objs if len(o.mesh.edge_segments)]
+            self._origin_ghost = (key, np.concatenate(parts) if parts
+                                  else None)
+        return self._origin_ghost[1]
+
+    def _draw_origin_ghost(self, mvp):
+        """Where a gumball drag carried objects from, as faint outlines."""
+        if self._preview is None or self.space != "model":
+            return
+        segs = self._origin_segments()
+        if segs is None:
+            self._origin_ghost = None
+            return
+        self._preview.update(rebased(segs, self._frame_anchor))
+        self._draw_lines(self._preview, mvp, theme.ORIGIN_GHOST_COLOR, 1.2)
 
     def _draw_ghost_points(self, mvp):
         """The ghost's free vertices, last of all, so that no snap marker or
@@ -7455,6 +7538,7 @@ class Viewport(QOpenGLWidget):
         One call, because a paint path that draws the rubber band and forgets
         the ghost turns a rectangle into a line from corner to corner.
         """
+        self._draw_origin_ghost(mvp)
         self._draw_ghost(mvp)
         self._draw_preview(mvp)
         self._draw_script_preview(mvp)
@@ -7720,6 +7804,14 @@ class Viewport(QOpenGLWidget):
             del snaps.guides[near]
         else:
             pt = self.world_point_at(px, py)
+            if self._active_snap is None and not self.face_start:
+                # on a face it lands on the face, as a first point does,
+                # not on the CPlane hidden under it
+                self.face_start = True
+                try:
+                    pt = self.world_point_at(px, py) or pt
+                finally:
+                    self.face_start = False
             if pt is None:
                 return False
             snaps.guides.append(tuple(float(c) for c in pt))
@@ -7766,6 +7858,7 @@ class Viewport(QOpenGLWidget):
         the viewer, or None. Its Y runs up the face, as the CPlane's normal
         leans across it, and its X stays the CPlane's on a level face."""
         hit = self.pick_subobject(px, py, only="face", with_locked=True)
+        self._face_pick = None if hit is None else (hit[0], hit[2])
         if hit is None:
             return None
         frame = self._flat_frame(hit[0], hit[2])
@@ -7828,6 +7921,70 @@ class Viewport(QOpenGLWidget):
             self.cplane = self._face_from
             self.update()
         self._face_from = self._face_cplane = None
+
+    def _faces_meet_at(self, point) -> bool:
+        """Whether another face, of this object or another, meets the face
+        under the cursor at `point`: a corner or edge they share says
+        nothing about which of them to draw on. A face lying in the same
+        plane is no other plane, and the free edge of a surface is its own."""
+        pick = self._face_pick
+        if pick is None:
+            return False
+        key = (self.scene.revision, pick,
+               tuple(round(float(c), 6) for c in point))
+        held = self._face_shared
+        if held is not None and held[0] == key:
+            return held[1]
+        answer = self._faces_meet_at_of(pick, np.asarray(point, float))
+        self._face_shared = (key, answer)
+        return answer
+
+    def _faces_meet_at_of(self, pick, point) -> bool:
+        from ..core import geometry as g
+        from ..core.tolerance import tol
+        own = self._flat_frame(*pick)
+        if own is None:
+            return False
+        near = 10.0 * tol()
+        obj_id, index = pick
+        obj = self.scene.get(obj_id)
+        try:
+            face = g.faces_of(obj.shape)[index]
+            rim = g.make_compound(g.edges_of(face))
+            if g.distance_point_to_shape(rim, tuple(point)) > near:
+                return False                  # inside the face
+        except (g.GeometryError, IndexError, AttributeError):
+            return False
+
+        def other_plane(f) -> bool:
+            try:
+                found = g.mate_frame(f)
+            except Exception:                              # noqa: BLE001
+                return True
+            if found is None or found[0] != "plane":
+                return True
+            n = normalize(np.asarray(found[2], float))
+            if abs(abs(float(n @ own[1])) - 1.0) > 1e-6:
+                return True
+            return abs(float(own[1] @ (np.asarray(found[1], float)
+                                       - own[0]))) > near
+
+        for other in self._shown_here():
+            if other.kind not in ("solid", "surface"):
+                continue
+            try:
+                lo, hi = (np.asarray(v, float) for v in other.bbox())
+                if ((point < lo - near) | (point > hi + near)).any():
+                    continue
+                for i, f in enumerate(g.faces_of(other.shape)):
+                    if other.id == obj_id and i == index:
+                        continue
+                    if (g.distance_point_to_shape(f, tuple(point)) <= near
+                            and other_plane(f)):
+                        return True
+            except (g.GeometryError, AttributeError):
+                continue
+        return False
 
     def _on_face(self, point) -> bool:
         plane = self._face_plane
@@ -7902,7 +8059,7 @@ class Viewport(QOpenGLWidget):
         height comes from the mouse, or from a typed number, exactly as the
         distance along a Tab lock does.
         """
-        if self.point_axis is not None:
+        if self.point_axis is not None and not self.point_lift_ok:
             return False                    # the command owns its direction
         if px is None:
             if self._last_mouse is None:
@@ -8778,22 +8935,27 @@ class Viewport(QOpenGLWidget):
                 and self.section is None and not self._projecting()):
             face = self._flat_face_at(px, py)
         snap = self._snap_at(px, py)
+        track = None
+        if snap is None or snap[1] == "near":
+            track = self._guide_line_snap(px, py)
+            # beside an edge Near would take the point off the line
+            if snap is not None and track is not None \
+                    and track[0][1] != "int":
+                track = None
+        if track is not None:
+            self._guide_rails = [track[1]]
+            self._active_snap = track[0]
+            return track[0][0]
         if snap is not None:
             self._active_snap = snap
             self._face_plane = face
-            if not self._on_face(snap[0]):
+            if not self._on_face(snap[0]) or self._faces_meet_at(snap[0]):
                 self._face_plane = None
             if snap[1] in ("mid", "perp"):
                 line = self.snaps.guide_line_through(snap[0])
                 if line is not None:
                     self._guide_rails = [line]
             return snap[0]
-        on_line = self.snaps.on_guide_line(self.camera, px, py, self.width(),
-                                           self.height())
-        if on_line is not None:
-            self._guide_rails = [on_line[1]]
-            self._active_snap = (on_line[0], "track")
-            return on_line[0]
         self._active_snap = None
         origin, direction = self.camera.ray_through(px, py, self.width(),
                                                     self.height())
@@ -8858,8 +9020,22 @@ class Viewport(QOpenGLWidget):
             else:
                 # Ortho holds to right angles, Shift alone also to the
                 # diagonals between them
-                u, v, free = angle_step_point(bu, bv, u, v,
-                                              45.0 if shift else 90.0)
+                step = 45.0 if shift else 90.0
+                angle = self._step_angle_on_screen(px, py, step)
+                if angle is not None:
+                    c = math.cos(math.radians(angle))
+                    s = math.sin(math.radians(angle))
+                    along = c * self.cplane.xdir + s * self.cplane.ydir
+                    base = np.asarray(self.snap_base, float)
+                    t = ray_line_parameter(origin, direction, base, along)
+                    if t is not None:
+                        u, v = bu + t * c, bv + t * s
+                        if self.grid_snap:
+                            u, v, _w = self.cplane.from_world(
+                                self.cplane.snap_to_grid(
+                                    self.cplane.to_world(u, v, bw),
+                                    self.grid_snap_step))
+                u, v, free = angle_step_point(bu, bv, u, v, step, angle)
                 hit = np.asarray(self.cplane.to_world(u, v, bw))
         hit, self._guide_rails = self.snaps.align(
             self.cplane, self.camera, cursor, hit, px, py, self.width(),
@@ -8867,6 +9043,44 @@ class Viewport(QOpenGLWidget):
         if self._guide_rails:
             self._active_snap = (hit, "track")
         return tuple(round(float(c), 9) for c in hit)
+
+    def _step_angle_on_screen(self, px: float, py: float, step: float):
+        """The multiple of `step` degrees in the CPlane, from the snap base,
+        whose drawing on screen points closest to the cursor."""
+        base = np.asarray(self.snap_base, float)
+        w, h = self.width(), self.height()
+        reach = max(float(np.linalg.norm(self.camera.position - base)),
+                    1.0) * 1e-3
+        angles = [k * step for k in range(int(round(360.0 / step)))]
+        ends = [base]
+        for a in angles:
+            r = math.radians(a)
+            ends.append(base + reach * (math.cos(r) * self.cplane.xdir
+                                        + math.sin(r) * self.cplane.ydir))
+        scr = self.camera.project(np.asarray(ends, float), w, h)
+        if scr[0, 2] <= 0:
+            return None
+        tips = [p[:2] if p[2] > 0 else None for p in scr[1:]]
+        i = step_on_screen(scr[0, :2], tips, (px, py))
+        return None if i is None else angles[i]
+
+    def _guide_line_snap(self, px: float, py: float):
+        """On a line through two guides: (snap, rail), the snap being where
+        the line crosses an edge near the cursor, else the point on it."""
+        on_line = self.snaps.on_guide_line(self.camera, px, py, self.width(),
+                                           self.height())
+        if on_line is None:
+            return None
+        a, b = (np.asarray(g, float) for g in on_line[1])
+        clip = self._clip_vectors(self.cut_key)
+        crossing = self.snaps.find(
+            self.camera, px, py, self.width(), self.height(),
+            base_point=self.snap_base, clip=clip, along=(a, b - a),
+            exclude_ids=self._unseen(self.cut_key),
+            hidden=self.snap_hider(clip))
+        if crossing is not None and crossing[1] == "int":
+            return crossing, on_line[1]
+        return (on_line[0], "track"), on_line[1]
 
     def _reject_boxes(self, boxes: list, x0, y0, x1, y1, w, h) -> np.ndarray:
         """Mask over `boxes`: True where one projects clear of the rect.
@@ -10485,6 +10699,9 @@ class Viewport(QOpenGLWidget):
             self.update()
 
         menu.objectChosen.connect(take)
+        menu.deletable = True
+        menu.deleteRequested.connect(
+            lambda key: self.deletePartChosen.emit(by_key[key]))
         menu.aboutToHide.connect(self._chooser_closed)
         menu.popup(self.mapToGlobal(pos.toPoint()) + QPoint(13, 11))
 
@@ -10536,6 +10753,10 @@ class Viewport(QOpenGLWidget):
             self.update()
 
         menu.objectChosen.connect(take)
+        menu.deletable = True
+        menu.deleteRequested.connect(
+            lambda which: self.deletePartChosen.emit(
+                obj_id if which == "whole" else hit))
         menu.aboutToHide.connect(self._chooser_closed)
         menu.popup(self.mapToGlobal(pos.toPoint()) + QPoint(13, 11))
         return True
@@ -11702,7 +11923,7 @@ class Viewport(QOpenGLWidget):
         if gb.drag is not None:
             key = ev.key()
             if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-                if gb.commit_typed():
+                if gb.commit_typed(recall=True):
                     self.update()
                     return
             elif key == Qt.Key.Key_Escape:
@@ -12050,12 +12271,15 @@ def _side(a: np.ndarray, b: np.ndarray, p: np.ndarray) -> np.ndarray:
             - (b[:, 1] - a[:, 1]) * (p[0] - a[:, 0]))
 
 
-def angle_step_point(bu, bv, u, v, step_deg):
+def angle_step_point(bu, bv, u, v, step_deg, angle_deg=None):
     """(u, v) pulled onto the nearest ray from (bu, bv) at a multiple of
-    `step_deg`, plus which of u, v a guide may still set on that ray."""
+    `step_deg`, plus which of u, v a guide may still set on that ray.
+    `angle_deg` names the ray instead of taking the nearest."""
     du, dv = u - bu, v - bv
-    k = round(math.degrees(math.atan2(dv, du)) / step_deg)
-    angle = math.radians(k * step_deg)
+    if angle_deg is None:
+        k = round(math.degrees(math.atan2(dv, du)) / step_deg)
+        angle_deg = k * step_deg
+    angle = math.radians(angle_deg)
     c, s = math.cos(angle), math.sin(angle)
     if abs(s) < 1e-9:
         return u, bv, (True, False)
@@ -12063,6 +12287,31 @@ def angle_step_point(bu, bv, u, v, step_deg):
         return bu, v, (False, True)
     t = du * c + dv * s
     return bu + t * c, bv + t * s, (False, False)
+
+
+def step_on_screen(base_px, tips_px, cursor_px):
+    """Index of the direction whose drawing from `base_px` to its tip
+    points closest to the cursor, None when the cursor sits on the base.
+
+    In perspective the angle a direction makes in the plane is not the
+    angle it is drawn at, so the step is chosen where the eye sees it."""
+    base = np.asarray(base_px, float)
+    to_cursor = np.asarray(cursor_px, float) - base
+    if np.linalg.norm(to_cursor) < 1e-6:
+        return None
+    best, best_cos = None, -2.0
+    for i, tip in enumerate(tips_px):
+        if tip is None:
+            continue
+        d = np.asarray(tip, float) - base
+        length = float(np.linalg.norm(d))
+        if length < 1e-6:
+            continue
+        cos = float(np.dot(d, to_cursor)) / (length
+                                             * float(np.linalg.norm(to_cursor)))
+        if cos > best_cos:
+            best, best_cos = i, cos
+    return best
 
 
 def square_corner(bu, bv, u, v):

@@ -223,3 +223,28 @@ def test_points_apart_on_the_screen_do_not_ask(pane):
     _click(pane, (x0 + 4.0, y0, 0.0))
     assert pane._chooser is None
     assert pane.selection.subobjects[0][:2] == (a.id, "vertex")
+
+
+def _press_delete(menu):
+    from PySide6.QtGui import QKeyEvent
+    menu.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Delete,
+                                 Qt.KeyboardModifier.NoModifier))
+
+
+@pytest.mark.parametrize("row, sent", [("part", "hit"), ("whole", "id")])
+def test_delete_on_a_row_asks_to_delete_that_part_or_object(pane, row, sent):
+    box, _other = _grouped(pane.scene, g.make_box((0, 0, 0), 4, 3, 2),
+                           g.make_line((8, 0, 0), (9, 0, 0)))
+    pane.set_display_mode("shaded")
+    _click(pane, (2.0, 1.5, 2.0))
+    menu = pane._chooser
+    asked = []
+    pane.deletePartChosen.connect(asked.append)
+    act = next(a for a in menu._widgets if a.data() == row)
+    menu.setActiveAction(act)
+    _press_delete(menu)
+    [what] = asked
+    if sent == "id":
+        assert what == box.id, "the object alone, not its group"
+    else:
+        assert tuple(what[:2]) == (box.id, "face")

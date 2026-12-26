@@ -100,6 +100,7 @@ CENTER_COLOR = (0.92, 0.92, 0.95)
 #             choose what the axes are aligned to
 #             ("ext",axis) — the filled box, where there is something to grow
 _ONE_DOF = ("move", "rot", "scale", "ext")   # take a single typed value
+_last_move = ""     # the last typed move distance, kept until the app closes
 
 
 class Gumball:
@@ -506,16 +507,32 @@ class Gumball:
             return False
 
     def _tf_target_of(self):
+        """Segments and points of curves a band caught with the parts ride
+        along, stretched as the curve gumball stretches them."""
         subs = list(getattr(self.vp.selection, "subobjects", ()))
         names = {"face": 0, "edge": 1, "vertex": 2}
         held, at = {}, []
+        segments, points = {}, {}
         for oid, kind, idx in subs:
             obj = self.vp.scene.get(oid)
-            if (kind not in names or obj is None
-                    or obj.kind not in ("surface", "solid")):
+            if kind not in names or obj is None:
+                return None
+            if obj.kind == "curve" and kind != "face":
+                (segments if kind == "edge" else points).setdefault(
+                    oid, []).append(int(idx))
+                continue
+            if obj.kind not in ("surface", "solid"):
                 return None
             held.setdefault(oid, ([], [], []))[names[kind]].append(int(idx))
+        if not held:
+            return None
         try:
+            for oid, idxs in segments.items():
+                elist = g.edges_of(self.vp.scene.get(oid).shape)
+                at += [np.asarray(g.centroid(elist[i]), float) for i in idxs]
+            for oid, idxs in points.items():
+                corners = self.vp.held_points(self.vp.scene.get(oid))
+                at += [np.asarray(corners[i], float) for i in idxs]
             for oid, (fidx, eidx, vidx) in held.items():
                 shape = self.vp.scene.get(oid).shape
                 flist, elist = g.faces_of(shape), g.edges_of(shape)
@@ -527,7 +544,7 @@ class Gumball:
             return None
         if not at:
             return None
-        return held, np.mean(at, axis=0)
+        return held, np.mean(at, axis=0), (segments, points)
 
     def alternative_hint(self) -> str | None:
         """What holding Ctrl would offer instead, while the transform
@@ -1796,6 +1813,8 @@ class Gumball:
             if d["typed"].endswith(","):
                 prompt = "coordinate"
             text = f"{prompt}: {d['typed']}{unit}"
+        elif d.get("armed") and self._recalls():
+            text = f"distance: {_last_move}, Enter"
         elif d.get("armed"):
             prompt = {"move": "distance", "rot": "angle",
                       "scale": "factor"}.get(kind, "")
@@ -1982,6 +2001,12 @@ class Gumball:
             modifiers = Qt.KeyboardModifier(
                 int(getattr(modifiers, "value", modifiers))
                 & ~int(Qt.KeyboardModifier.ControlModifier.value))
+        if (tf is None and _alt_held(modifiers) and not _ctrl_held(modifiers)
+                and kind in ("move", "pad", "rot", "scale", "center")):
+            # Alt on held curve segments copies them off as curves
+            seg = self._segment_target()
+            if seg is not None:
+                tf = ({}, seg[1], (seg[0], seg[2]))
         cv = None if tf is not None else self._cv_target()
         seg = None if (cv is not None or tf is not None) \
             else self._segment_target()
@@ -2014,16 +2039,16 @@ class Gumball:
             if handle[0] not in ("move", "pad", "rot", "scale", "center"):
                 return False
             originals = {}
-            for oid in tf[0]:
+            for oid in list(tf[0]) + list(tf[2][0]) + list(tf[2][1]):
                 obj = vp.scene.get(oid)
                 if obj is not None:
                     originals[oid] = obj.shape
             if not originals:
                 return False
-            tf_draft = self._tf_draft(tf[0], _alt_held(modifiers))
+            tf_draft = self._tf_draft(tf[0], _alt_held(modifiers), tf[2])
             if tf_draft is None:
                 return False
-            self.vp.window_checkpoint("gumball " + handle[0])
+            self._checkpoint("gumball " + handle[0])
         elif cv is not None:                  # held control points
             originals = {}
             for oid in cv[0]:
@@ -2032,7 +2057,7 @@ class Gumball:
                     originals[oid] = obj.shape
             if not originals:
                 return False
-            self.vp.window_checkpoint("gumball " + handle[0])
+            self._checkpoint("gumball " + handle[0])
         elif seg is not None:                 # held curve segments
             originals = {}
             for oid in list(seg[0]) + list(seg[2]):
@@ -2041,7 +2066,7 @@ class Gumball:
                     originals[oid] = obj.shape
             if not originals:
                 return False
-            self.vp.window_checkpoint("gumball " + handle[0])
+            self._checkpoint("gumball " + handle[0])
         elif pp is not None:                  # a held face
             planar = bool(pp[4])
             if handle not in self._face_handles(planar, axes):
@@ -2056,7 +2081,7 @@ class Gumball:
             grow = planar and (handle[0] == "ext" or (
                 handle[0] == "move" and handle[1] in out_of
                 and _ctrl_held(modifiers)))
-            self.vp.window_checkpoint(
+            self._checkpoint(
                 self._face_verb(handle, grow, handle[1] in out_of))
         elif parts is not None:               # faces and edges together
             if handle[0] != "move":
@@ -2065,7 +2090,7 @@ class Gumball:
             if obj is None:
                 return False
             originals = {parts[0]: obj.shape}
-            self.vp.window_checkpoint("move parts")
+            self._checkpoint("move parts")
         elif mf is not None:                  # multi-face offset mode
             if handle != ("move", 2):
                 return False
@@ -2073,27 +2098,27 @@ class Gumball:
             if obj is None:
                 return False
             originals = {mf[0]: obj.shape}
-            self.vp.window_checkpoint("push faces")
+            self._checkpoint("push faces")
         elif ex is not None:                  # Ctrl: grow it, do not move it
             # Nothing is built here. A drag that never leaves the anchor has
             # grown nothing, and a surface of no height is not something the
             # drawing should be asked to hold even for a frame.
             originals = {s["into"]: vp.scene.get(s["into"]).shape
                          for s in ex if s["into"] is not None}
-            self.vp.window_checkpoint("gumball extrude")
+            self._checkpoint("gumball extrude")
         elif ft is not None:                  # a held edge
             obj = vp.scene.get(ft[0])
             if obj is None:
                 return False
             if handle == ("move", 2):         # the radius arrow
                 originals = {ft[0]: obj.shape}
-                self.vp.window_checkpoint("fillet")
+                self._checkpoint("fillet")
             elif handle in (("move", 0), ("move", 1)):
                 em = self._edge_move_target()
                 if em is None:
                     return False
                 originals = {ft[0]: obj.shape}
-                self.vp.window_checkpoint("move edge")
+                self._checkpoint("move edge")
             else:
                 return False
         else:
@@ -2102,7 +2127,7 @@ class Gumball:
                 return False
             copy_mode = bool(modifiers & Qt.KeyboardModifier.AltModifier) and \
                 handle[0] in ("move", "pad", "rot", "scale", "center")
-            self.vp.window_checkpoint("gumball " + handle[0])
+            self._checkpoint("gumball " + handle[0])
             if copy_mode:
                 new_objs = self._copies_of(objs)
                 copies = ([o.id for o in objs], [o.id for o in new_objs])
@@ -2150,6 +2175,7 @@ class Gumball:
             "tf": ({k: tuple(list(x) for x in v) for k, v in tf[0].items()}
                    if tf is not None else None),
             "tf_copy": tf is not None and _alt_held(modifiers),
+            "tf_segments": tf[2] if tf is not None else ({}, {}),
             "riders": riders, "rider_live": None,
             "tf_draft": tf_draft, "tf_matrix": None, "tf_moved": None,
             "center_normal": center_normal,
@@ -2574,13 +2600,27 @@ class Gumball:
         else:
             self.apply_scalar(val)
 
-    def commit_typed(self) -> bool:
+    def _recalls(self) -> bool:
+        """An armed move arrow with nothing typed offers the last distance."""
+        d = self.drag
+        return (bool(_last_move) and d is not None and not d["typed"]
+                and d["handle"][0] == "move" and not d.get("extrude"))
+
+    def commit_typed(self, recall=False) -> bool:
+        """Apply the typed value; with `recall`, an armed move arrow with
+        nothing typed takes the last distance typed on one."""
+        global _last_move
         d = self.drag
         if d is None:
             return False
+        if recall and d.get("armed") and self._recalls():
+            d["typed"] = _last_move
         val = self._parse_typed()
         if val is None:
             return False
+        if (d["handle"][0] == "move" and not d.get("extrude")
+                and not d["typed"].endswith(",")):
+            _last_move = d["typed"]
         self.apply_scalar(val)
         self.end_drag()
         return True
@@ -2601,6 +2641,8 @@ class Gumball:
         `whole`."""
         if self.drag.get("tf") is not None:
             self._apply_tf(whole)
+            if not self.drag.get("tf_copy"):
+                self._apply_segments(at, *self.drag["tf_segments"])
             self._carry_riders(whole)
         elif self.drag.get("cvs"):
             self._apply_cvs(at)
@@ -2623,6 +2665,7 @@ class Gumball:
         d["live"] = (whole, matrix)
         self.vp.selection.live_preview = {oid: matrix
                                           for oid in d["originals"]}
+        self.vp.selection.live_from = set(d["originals"])
         self._repaint_panes()
 
     def _riders(self, held_ids):
@@ -2652,6 +2695,7 @@ class Gumball:
         matrix[:3] = g.affine_of(whole, tuple(d["anchor"]))
         d["rider_live"] = (whole, matrix)
         self.vp.selection.live_preview = {oid: matrix for oid in d["riders"]}
+        self.vp.selection.live_from = set(d["riders"])
         self._repaint_panes()
 
     def _land_riders(self, d, apply: bool):
@@ -2680,6 +2724,7 @@ class Gumball:
     def _commit_preview(self, d, apply: bool):
         """Drop the preview, and with `apply` make the change it showed."""
         self.vp.selection.live_preview = None
+        self.vp.selection.live_from = None
         live = d.get("live") if d is not None else None
         if live is None:
             return
@@ -2688,7 +2733,20 @@ class Gumball:
             self._apply(live[0], live[1])
         self._repaint_panes()
 
-    def _tf_draft(self, held, copying):
+    @staticmethod
+    def _named_parts(held, curves=({}, {})):
+        """What a held-parts drag holds, by kind, as commands.transform
+        names it; held curve segments and points come along for a copy."""
+        named = {"face": {}, "edge": {}, "point": {}}
+        for oid, (fidx, eidx, vidx) in held.items():
+            for key, idxs in zip(("face", "edge", "point"), (fidx, eidx, vidx)):
+                if idxs:
+                    named[key][oid] = list(idxs)
+        named["segment"] = {k: list(v) for k, v in curves[0].items() if v}
+        named["curve_point"] = {k: list(v) for k, v in curves[1].items() if v}
+        return {k: v for k, v in named.items() if v}
+
+    def _tf_draft(self, held, copying, curves=({}, {})):
         """The fast stand-in a held-parts drag shows: a function from a 3x4
         matrix to what every pane draws, the moving edges and corners, or
         for an Alt copy the detached parts. None if there is nothing to draw."""
@@ -2697,15 +2755,10 @@ class Gumball:
         from ..commands.transform import _detached_parts, _parts_draft
         from ..core.tessellate import DisplayMesh, tessellate
         ctx = SimpleNamespace(scene=self.vp.scene)
-        named = {"face": {}, "edge": {}, "point": {}}
-        for oid, (fidx, eidx, vidx) in held.items():
-            for key, idxs in zip(("face", "edge", "point"), (fidx, eidx, vidx)):
-                if idxs:
-                    named[key][oid] = list(idxs)
-        named = {k: v for k, v in named.items() if v}
         if not copying:
-            return _parts_draft(ctx, named, lambda matrix: matrix)
-        pieces = _detached_parts(ctx, named)
+            return _parts_draft(ctx, self._named_parts(held),
+                                lambda matrix: matrix)
+        pieces = _detached_parts(ctx, self._named_parts(held, curves))
         if not pieces:
             return None
         drawn = tessellate(g.make_compound([shape for shape, _ in pieces]))
@@ -2760,14 +2813,9 @@ class Gumball:
         matrix = d.get("tf_matrix")
         if whole is None or matrix is None:
             return
-        named = {"face": {}, "edge": {}, "point": {}}
-        for oid, (fidx, eidx, vidx) in d["tf"].items():
-            for key, idxs in zip(("face", "edge", "point"), (fidx, eidx, vidx)):
-                if idxs:
-                    named[key][oid] = list(idxs)
-        named = {k: v for k, v in named.items() if v}
         if d.get("tf_copy"):
             ctx = SimpleNamespace(scene=vp.scene)
+            named = self._named_parts(d["tf"], d["tf_segments"])
             _add_pieces(ctx, _detached_parts(ctx, named), whole)
             return
         moving = d["handle"][0] in ("move", "pad", "center")
@@ -3079,15 +3127,17 @@ class Gumball:
             refused[obj_id] = str(refusal)
             self.vp.scene.replace_shape(obj_id, d["originals"][obj_id])
 
-    def _apply_segments(self, at):
+    def _apply_segments(self, at, segments=None, points=None):
         """Put each held segment where `at` says, from the shape the drag
         began with every time (see _apply_cvs), and note where its middle
         went so the selection can find it again when the drag ends."""
         d = self.drag
         vp = self.vp
-        points = d.get("segment_points") or {}
-        for obj_id in dict.fromkeys(list(d["segments"]) + list(points)):
-            idxs = d["segments"].get(obj_id, [])
+        if segments is None:
+            segments = d["segments"]
+            points = d.get("segment_points") or {}
+        for obj_id in dict.fromkeys(list(segments) + list(points)):
+            idxs = segments.get(obj_id, [])
             vidx = points.get(obj_id, [])
             original = d["originals"].get(obj_id)
             if original is None or vp.scene.get(obj_id) is None:
@@ -3198,9 +3248,33 @@ class Gumball:
                 return v[0]
         return None
 
+    def _checkpoint(self, label: str):
+        """The undo step of a drag, and what the drawing held before it, so
+        that the drag can be checked for broken geometry when it ends."""
+        from ..core.soundness import shapes_of
+        selection = getattr(self.vp, "selection", None)
+        self._held_before = (shapes_of(self.vp.scene),
+                             set(getattr(selection, "ids", ())))
+        self.vp.window_checkpoint(label)
+
     def end_drag(self):
         with self.vp.scene.batched():
             self._end_drag()
+        self._refuse_broken()
+
+    def _refuse_broken(self):
+        """Put the drawing back if the drag left broken geometry in it."""
+        held, self._held_before = getattr(self, "_held_before", None), None
+        if held is None:
+            return
+        from ..core.soundness import unsound_change
+        broken = unsound_change(self.vp.scene, *held)
+        history = getattr(self.vp, "history", None)
+        if broken is None or history is None:
+            return
+        history.revert_checkpoint()
+        name, why = broken
+        self._echo(f"That would leave {why} in {name}; nothing was changed.")
 
     def _end_drag(self):
         self.vp._active_snap = None
@@ -3221,6 +3295,7 @@ class Gumball:
             self._clear_tf_ghost()
             if changed:
                 self._finish_tf(d)
+                self._resync_segments(d)
             else:
                 self.vp.window_discard_checkpoint()
             self.vp.selection.rebuilding = None
@@ -3524,6 +3599,7 @@ class Gumball:
             sel.toggle_subobject(oid, "edge", best_i)
 
     def cancel_drag(self):
+        self._held_before = None
         self.vp._active_snap = None
         d = self.drag
         self._commit_preview(d, apply=False)

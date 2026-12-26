@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import uuid
 
 import numpy as np
@@ -9,8 +10,8 @@ import numpy as np
 from ..core import geometry as g
 from ..core import toolpath
 from ..core import user_text
-from .base import (FormField, FormReq, NumberReq, PointReq, SelectReq,
-                   command)
+from .base import (FormField, FormReq, NumberReq, OptionReq, PointReq,
+                   SelectReq, command)
 from .edit import flip_objects
 from .solids_edit import _more_edges, _subobject_edge_map
 
@@ -258,3 +259,258 @@ def cmd_tool(ctx):
     where = " on the robot" if mount else ""
     ctx.echo(f"Made {tcp.name}{where}, {standoff:g} beyond the tip.")
 
+
+
+class _Player:
+    """Runs a planned robot run on a timer in the app, drawing the parts
+    where it stands, with a timeline along the bottom of the viewport.
+    Meanwhile it looks ahead along the whole run for parts that run into
+    each other and marks them on the timeline."""
+
+    TICK_MS = 33
+
+    def __init__(self, ctx, run, watch):
+        from ..core import robot_sim
+        self.ctx, self.run, self.watch = ctx, run, watch
+        self.scan = robot_sim.Scan(ctx.scene, run)
+        self.t, self.running = 0.0, False
+        self._since = None
+        self._timer = self._scanner = self.bar = None
+
+    def open(self):
+        """The timeline, and the look ahead started."""
+        from ..core import robot_sim
+        window = getattr(self.ctx, "window", None)
+        vp = getattr(window, "viewport", None)
+        if vp is None:
+            return
+        from PySide6.QtCore import QTimer
+        from ..ui.run_timeline import RunTimeline
+        bar = self.bar = RunTimeline(vp)
+        bar.set_run(self.run.length,
+                    [(a, b, self._name(p) if p else "")
+                     for a, b, p in robot_sim.sections(self.run)])
+        bar.seek.connect(self.to)
+        bar.toggle.connect(self.toggle)
+        self._marks()
+        self._scanner = QTimer(window)
+        self._scanner.timeout.connect(self._look)
+        self._scanner.start(0)
+
+    def close(self):
+        self.pause()
+        if self._scanner is not None:
+            self._scanner.stop()
+        if self.bar is not None:
+            self.bar.close_bar()
+            self.bar = None
+
+    def _name(self, obj_id) -> str:
+        obj = self.ctx.scene.get(obj_id) if obj_id else None
+        return (obj.name or "A part") if obj is not None else ""
+
+    def _look(self):
+        scan = self.scan
+        scan.step()
+        if scan.done:
+            self._scanner.stop()
+        if scan.done or len(scan.found) % 10 == 0:
+            self._marks()
+        if not self.running and scan.at(self.t) is not None:
+            self._show_clashes()
+
+    def _marks(self):
+        if self.bar is None:
+            return
+        marks = [(a, b, f"{self._name(p)}: out of reach")
+                 for a, b, p in self.run.missed_spans()]
+        for a, b, ids in self.scan.spans():
+            names = sorted(self._name(i) for i in ids)
+            marks.append((a, b, f"{', '.join(names)} run into each other"))
+        scan = self.scan
+        checking = "" if scan.done else (
+            f"checking {100 * len(scan.found) // len(scan.times)}%")
+        self.bar.set_marks(marks, checking)
+
+    def toggle(self):
+        if self.running:
+            self.pause()
+        else:
+            self.go()
+
+    def go(self):
+        window = getattr(self.ctx, "window", None)
+        if self.t >= self.run.length:
+            self.t = 0.0
+        if window is None:
+            return
+        from PySide6.QtCore import QTimer
+        if self._timer is None:
+            self._timer = QTimer(window)
+            self._timer.timeout.connect(self._tick)
+        self.running, self._since = True, time.monotonic() - self.t
+        self._timer.start(self.TICK_MS)
+        self._show_time()
+
+    def pause(self):
+        if self._timer is not None:
+            self._timer.stop()
+        self.running = False
+        self._show_time()
+
+    def _tick(self):
+        self.to(time.monotonic() - self._since)
+        if self.t >= self.run.length:
+            self.pause()
+
+    def to(self, t: float):
+        from ..core import joints
+        self.t = min(max(0.0, float(t)), self.run.length)
+        if self.running:
+            self._since = time.monotonic() - self.t
+        self.ctx.selection.live_preview = joints.squared(
+            self.run.parts_at(self.t))
+        self._show_clashes()
+        self._show_time()
+        from .joint import _repaint
+        _repaint(self.ctx)
+
+    def _show_clashes(self):
+        """Those the look ahead found here, else looked for now."""
+        known = self.scan.at(self.t)
+        if known is None:
+            self.watch.soon()
+            return
+        sel = self.ctx.selection
+        if known != (getattr(sel, "clashes", None) or frozenset()):
+            sel.clashes = known or None
+            from .joint import _repaint
+            _repaint(self.ctx)
+
+    def _show_time(self):
+        if self.bar is not None:
+            self.bar.set_time(self.t, self.running)
+
+    def where(self) -> str:
+        """The path the tool is on now, by name."""
+        on = ""
+        for stop in self.run.stops:
+            if stop.t > self.t:
+                break
+            on = stop.path
+        return self._name(on) or "the way"
+
+
+def _seen_clashes(ctx):
+    """A clash watch that also keeps every part it saw running into
+    another during the run."""
+    from .joint import Clashes
+
+    class _Kept(Clashes):
+        def check(self, say: bool = False):
+            super().check(say)
+            self.seen |= getattr(self.ctx.selection, "clashes", None) or set()
+
+    watch = _Kept(ctx)
+    watch.seen = set()
+    return watch
+
+
+@command("simulate", aliases=("robotsim", "runpaths"))
+def cmd_simulate(ctx):
+    """Run the robot along paths, to see that it reaches them.
+
+    Select the paths, in the order to run them, and Enter. The robot
+    brings its tool centre point (Tool) onto each point of a path, the tool
+    pointing as the path's tool angle says, coming in and leaving along the
+    tool's axis. Points it cannot reach turn red, and parts that run into
+    each other are marked as in Pose. A timeline along the bottom of the
+    viewport shows the paths in gold and the moves between in grey; drag
+    it to go anywhere in the run. Red ticks on it mark points out of reach
+    and, looked for ahead over the whole run, parts running into each
+    other: click one to go there. Pause stops it, a typed number goes to
+    that second, Restart to the start. Done or Esc leaves the robot where
+    it stood: nothing in the drawing changes."""
+    from ..core import robot_sim
+    from .joint import _seconds
+    tools = toolpath.tcps(ctx.scene)
+    if not tools:
+        ctx.echo("No tool yet: make one with Tool, on the robot.")
+        return
+    paths = yield SelectReq("Select the paths to run, in order",
+                            kinds=("curve",), accept=toolpath.is_path,
+                            gumball=False)
+    tcp = tools[0]
+    if len(tools) > 1:
+        picked = yield SelectReq("Click the tool centre point to run",
+                                 kinds=("curve",), accept=toolpath.is_tcp,
+                                 max_count=1, allow_preselected=False,
+                                 gumball=False)
+        tcp = picked[0]
+    run = robot_sim.plan(ctx.scene, tcp, paths)
+    if len(run.link.links) == 0:
+        ctx.echo(f"{tcp.name} is on no robot: in Tool, click the robot part "
+                 "it is mounted on.")
+        return
+    ctx.echo(_summary(ctx, run))
+    sel = ctx.selection
+    sel.missed_points = [s.at for s in run.missed()] or None
+    watch = sel.clash_watch = _seen_clashes(ctx)
+    player = _Player(ctx, run, watch)
+    player.open()
+    player.to(0.0)
+    player.go()
+    try:
+        while True:
+            pause = "Pause" if player.running else "Play"
+            answer = yield OptionReq(
+                f"Running {player.where()} at {player.t:.1f} of "
+                f"{run.length:.1f} s. Type a second to go to",
+                options=[pause, "Restart", "Done"], default="Done",
+                gumball=False, read=_seconds)
+            if answer == "Done":
+                break
+            if answer == "Pause":
+                player.pause()
+            elif answer == "Play":
+                player.go()
+            else:
+                player.pause()
+                player.to(0.0 if answer == "Restart" else answer)
+            if not player.running:
+                watch.check(say=True)
+        seen = watch.seen | player.scan.seen()
+        if seen:
+            names = sorted({ctx.scene.get(i).name or "A part"
+                            for i in seen if ctx.scene.get(i)})
+            ctx.echo(f"On the way, these ran into others: "
+                     f"{', '.join(names)}.")
+    finally:
+        player.close()
+        watch.stop()
+        sel.clash_watch = None
+        sel.live_preview = None
+        sel.missed_points = None
+        from .joint import _repaint
+        _repaint(ctx)
+
+
+def _summary(ctx, run) -> str:
+    by_path: dict = {}
+    for s in run.stops:
+        if s.on_path:
+            got = by_path.setdefault(s.path, [0, 0])
+            got[0] += 1
+            got[1] += not s.reached
+    flips = {p for p, _at in run.flips}
+    said = []
+    for path_id, (count, missed) in by_path.items():
+        name = ctx.scene.get(path_id).name
+        if missed:
+            said.append(f"{name}: {missed} of {count} points out of reach "
+                        "(red)")
+        if path_id in flips:
+            said.append(f"{name}: the arm has to turn over on the way")
+    if not said:
+        return f"All {len(by_path)} path(s) in reach."
+    return "; ".join(said) + "."
