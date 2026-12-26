@@ -11,7 +11,7 @@ Commands that need a file open a filtered chooser by default. Append
 |---|---|
 | `booleandifference` (`difference`, `bd`) | Subtract solids from solids, in place. DeleteInput=No, the default, keeps what they were cut with; Yes removes it too. |
 | `booleanintersection` (`intersection`, `bi`) | Keep only the volume two or more solids share. |
-| `booleanunion` (`union`, `bu`) | Merge two or more solids into one. |
+| `booleanunion` (`union`, `bu`) | Merge two or more solids into one. Open polysurfaces are capped first, as Cap would. |
 | `booleanunionmerge` (`unionmerge`) | Boolean union, then MergeAllCoplanarFaces on the result. |
 | `curveboolean` (`curvebool`) | Closed curves around the regions of overlapping planar curves. |
 
@@ -321,7 +321,7 @@ Commands that need a file open a filtered chooser by default. Append
 | Command | Does |
 |---|---|
 | `booleansplit` (`bsplit`) | Split solids with cutters, keeping every piece. |
-| `cap` | Close the planar holes of open surfaces to make solids. |
+| `cap` | Close the holes of open surfaces to make solids. Openings that are not quite clean, as a traced or scanned model leaves them, are closed within up to ten times the tolerance: slivers and doubled faces are tidied away, and faces hanging off the rest are kept as a separate object. An opening that is no plane, such as the zigzag foot of a spire with gables, is closed with flat pieces, and a curved patch only where no flat one fits. Surfaces that adjoin are joined first. The command line says how far it had to go. |
 | `chamferedge` (`che`) | Chamfer edges: click the edges to bevel, Enter, then the distance. All picks every edge of the solid clicked on. Edges Ctrl+Shift-picked beforehand are taken as they are, and a solid picked whole has every edge bevelled. |
 | `contour` | Section curves through objects at even spacing along Z, X, Y or the CPlane normal. |
 | `copyhole` | Copy holes, bosses or pockets of a solid: click an edge of each, Enter, then the point to copy from and as many points to copy to as wanted, on the same solid or others, Enter when done. |

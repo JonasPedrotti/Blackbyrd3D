@@ -91,7 +91,7 @@ def cmd_save(ctx):
     ctx.echo(f"Saved {len(ctx.scene.all())} object(s) to {path}")
 
 
-@command("open", mutates=True)
+@command("open", mutates=True, checked=False)
 def cmd_open(ctx):
     """Open a model, replacing the current one."""
     path = yield FileReq("File to open (.byrd)", title="Open model",
@@ -109,7 +109,8 @@ def cmd_open(ctx):
         ctx.viewport.zoom_extents()
 
 
-@command("import", aliases=("imp",), mutates=True, space="any")
+@command("import", aliases=("imp",), mutates=True, space="any",
+         checked=False)
 def cmd_import(ctx):
     """Import a model file into the current one, or place an image as a
     picture, at its map position when it has a world file."""
@@ -133,7 +134,7 @@ def cmd_import(ctx):
         ctx.viewport.zoom_extents()
 
 
-@command("attach", aliases=("xref",), mutates=True)
+@command("attach", aliases=("xref",), mutates=True, checked=False)
 def cmd_attach(ctx):
     """Attach a model file or a point cloud by link: it shows where the file
     places it, but its geometry stays in its own file and is read from there
@@ -274,7 +275,8 @@ def cmd_embed(ctx):
     ctx.echo(f"'{choice}' is embedded in the drawing now.")
 
 
-@command("reload", aliases=("reloadattached",), mutates=True)
+@command("reload", aliases=("reloadattached",), mutates=True,
+         checked=False)
 def cmd_reload(ctx):
     """Read again every attached file that changed on disk since it was
     read, keeping each copy where it stands. Files that cannot be found
@@ -375,7 +377,7 @@ def cmd_setdefaultapp(ctx):
     yield from ()
 
 
-@command("new", mutates=True)
+@command("new", mutates=True, checked=False)
 def cmd_new(ctx):
     """Clear the scene and start a new document."""
     confirm = yield OptionReq("Clear the scene?", options=["Yes", "No"],

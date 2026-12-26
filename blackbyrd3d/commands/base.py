@@ -456,6 +456,10 @@ class CommandDef:
     # change to one is kept for the rest of the session, so the next run
     # opens on what was last chosen, and a new session on these again.
     session_options: dict = field(default_factory=dict)
+    # Whether what it leaves is checked for broken geometry (see
+    # _unsound_result). Not for what brings geometry in from outside: an
+    # import is taken as it comes.
+    checked: bool = True
 
 
 _REGISTRY: dict[str, CommandDef] = {}
@@ -464,12 +468,14 @@ _ALIASES: dict[str, str] = {}
 
 def command(name: str, aliases: tuple = (), label: str = "",
             mutates: bool = True, space: str = "model",
-            repeatable: bool = True, session_options: dict | None = None):
+            repeatable: bool = True, session_options: dict | None = None,
+            checked: bool = True):
     def wrap(fn):
         cd = CommandDef(name=name.lower(), fn=fn, aliases=aliases,
                         label=label or name.capitalize(), mutates=mutates,
                         space=space, repeatable=repeatable,
-                        session_options=dict(session_options or {}))
+                        session_options=dict(session_options or {}),
+                        checked=checked)
         _REGISTRY[cd.name] = cd
         for a in aliases:
             _ALIASES[a.lower()] = cd.name
@@ -1261,6 +1267,10 @@ class CommandProcessor:
             # what there was before, so what the command made can be told
             # from it when it is done (see _finish)
             self._ids_before = set(self.ctx.scene.objects)
+            # and what each held, so what it changed can be checked
+            from ..core.soundness import shapes_of
+            self._shapes_before = shapes_of(self.ctx.scene)
+            self._used_ids = set()
             self.ctx.history.checkpoint(cd.name)
         self.gen = cd.fn(self.ctx)
         self.ctx.paper_points = False
@@ -1296,6 +1306,7 @@ class CommandProcessor:
         elif (journal and self.journal is not None
                 and not self._journal_priming):
             self.journal.value(value, self.ctx)
+        self._note_used(value)
         try:
             # one notification for whatever this step changes: one per
             # object moved made moving a plan of thousands take minutes
@@ -1489,6 +1500,19 @@ class CommandProcessor:
                 if e[0] in self.ctx.scene.objects]
         self.ctx.result_ids = []
         self.ctx.result_subobjects = []
+        refused = None
+        if was and was.mutates and success and was.checked:
+            refused = self._unsound_result()
+        self._shapes_before = self._used_ids = None
+        if refused is not None:
+            # put back as it was, its checkpoint along with it
+            self.ctx.history.revert_checkpoint()
+            name, why = refused
+            self.ctx.echo(f"{was.label} would leave {why} in {name}; "
+                          f"nothing was changed.")
+            self._ids_before = None
+            self._notify()
+            return
         if was and was.mutates and success:
             # command is over: release the selection (Rhino-style);
             # 'sellast' / 'selprev' habits bring it back. Unless it said what
@@ -1521,6 +1545,27 @@ class CommandProcessor:
         if not success and was:
             self.ctx.echo(f"{was.label} cancelled.")
         self._notify()
+
+    def _note_used(self, value):
+        """Remember the objects a command was given, as what its results
+        came from."""
+        used = getattr(self, "_used_ids", None)
+        if used is None or not isinstance(value, (list, tuple)):
+            return
+        edges = isinstance(self.request, EdgeReq)
+        for v in value:
+            if hasattr(v, "id") and hasattr(v, "_shape"):
+                used.add(v.id)
+            elif edges and isinstance(v, str):
+                used.add(v)
+
+    def _unsound_result(self):
+        """(name, what is wrong) where the command left broken geometry."""
+        before = getattr(self, "_shapes_before", None)
+        if before is None:
+            return None
+        from ..core.soundness import unsound_change
+        return unsound_change(self.ctx.scene, before, self._used_ids)
 
     def _keep_in_the_section(self):
         """What was drawn in a section's view belongs to the section."""

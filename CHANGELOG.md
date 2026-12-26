@@ -6,6 +6,13 @@
   no longer turns the CPlane to that face.
 - **Delete from the part list.** Pressing Delete on a row of the Face or
   Whole object list deletes that face or object right away.
+- **Cap closes untidy openings.** Borders a hair out of plane, slivers and
+  gaps an old Join stretched shut are closed within up to 10x the
+  tolerance; the command line says how far it went.
+- **BooleanUnion caps open polysurfaces first.** No more bare "Boolean
+  union failed" when one of them is open.
+- **No command leaves broken geometry.** A result with zero-length or
+  stretched edges or a flat solid is undone with a message, Join included.
 
 ## 0.23.0
 
