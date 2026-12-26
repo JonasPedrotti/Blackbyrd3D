@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **SelSrf skips clipping planes.**
 - **Move Vertical on held points goes up.** A base point clicked on a face
   no longer turns the CPlane to that face.
 - **Delete from the part list.** Pressing Delete on a row of the Face or

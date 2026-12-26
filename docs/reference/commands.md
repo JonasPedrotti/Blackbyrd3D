@@ -312,7 +312,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `selprev` | Restore the previous selection. |
 | `selpt` (`selpoints`) | Select all point objects. |
 | `selsolid` (`selsolids`) | Select all solids. |
-| `selsrf` (`selsurfaces`) | Select all surfaces. |
+| `selsrf` (`selsurfaces`) | Select all surfaces (clipping planes excluded). |
 | `seltext` (`seltexts`) | Select all text objects. |
 | `unisolate` | Show again what 'isolate' hid. |
 
