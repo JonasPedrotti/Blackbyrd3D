@@ -26,8 +26,7 @@ import blackbyrd3d.commands  # noqa: F401
 @pytest.fixture(autouse=True)
 def _fresh_options(monkeypatch):
     monkeypatch.setattr(solids_edit, "_DRAFT_STICKY",
-                        {"DraftAngle": "3", "Neutral": "Bottom",
-                         "Pull": "CPlane"})
+                        {"DraftAngle": "3", "Neutral": "Bottom"})
 
 
 def _box(size=40.0, height=20.0):
@@ -84,8 +83,7 @@ def test_enter_after_selecting_drafts_with_the_options_as_they_stand():
     (lo, hi), = _section(obj.shape, 0.01)
     assert lo[0] == pytest.approx(-19.99 * math.tan(math.radians(5)),
                                   abs=1e-3)
-    assert solids_edit._DRAFT_STICKY == {"DraftAngle": "5", "Neutral": "Top",
-                                         "Pull": "CPlane"}
+    assert solids_edit._DRAFT_STICKY == {"DraftAngle": "5", "Neutral": "Top"}
 
 
 def test_solids_selected_beforehand_are_asked_the_angle():
@@ -182,7 +180,7 @@ def _face(shape, normal):
                        for a, b in zip(g.face_normal(f), normal)))
 
 
-def _run_faces(shape, normals, angle, options=(), points=()):
+def _run_faces(shape, normals, angle, options=(), points=(), before=()):
     scene = Scene()
     ctx = CommandContext(scene, SelectionManager(scene), History(scene))
     proc = CommandProcessor(ctx)
@@ -190,6 +188,11 @@ def _run_faces(shape, normals, angle, options=(), points=()):
     ctx.selection.set_subobjects([(obj.id, "face", _face(shape, n))
                                   for n in normals])
     proc.run("draftangle")
+    for step in before:
+        if isinstance(step, str):
+            proc.provide_text(step)
+        else:
+            proc.provide(step)
     for opt in options:
         proc.provide_text(opt)
     proc.provide_text(str(angle))
@@ -219,8 +222,8 @@ def test_a_neutral_plane_keeps_the_face_where_it_cuts_it():
 
 
 def test_a_picked_pull_leans_the_face_along_it():
-    obj = _run_faces(_box(), [(0, 0, 1)], 5, options=["Pull=Pick"],
-                     points=[(0, 0, 0), (1, 0, 0)])
+    obj = _run_faces(_box(), [(0, 0, 1)], 5,
+                     before=["Pull", (0, 0, 0), (1, 0, 0)])
     lost = 40 * 40 * math.tan(math.radians(5)) / 2 * 40
     assert g.volume(obj.shape) == pytest.approx(40 * 40 * 20 - lost,
                                                 rel=1e-6)
@@ -229,3 +232,22 @@ def test_a_picked_pull_leans_the_face_along_it():
 def test_a_cap_square_to_the_pull_cannot_lean():
     obj = _run_faces(_box(), [(0, 0, 1)], 5)
     assert g.volume(obj.shape) == pytest.approx(40 * 40 * 20)
+
+
+def test_pull_can_be_drawn_before_picking_the_solids():
+    scene = Scene()
+    ctx = CommandContext(scene, SelectionManager(scene), History(scene))
+    proc = CommandProcessor(ctx)
+    obj = scene.add(_box())
+    proc.run("draftangle")
+    proc.provide_text("Pull")
+    proc.provide((0, 0, 0))
+    proc.provide((0, 1, 0))
+    proc.click_object(obj.id)
+    proc.provide_text("5")
+    proc.finish_selection()
+    assert not proc.busy
+    (_mn, mx) = g.bbox(scene.get(obj.id).shape)
+    assert mx[1] == pytest.approx(40, abs=1e-3)
+    assert mx[2] == pytest.approx(20, abs=1e-3)
+    assert g.volume(scene.get(obj.id).shape) < 40 * 40 * 20 - 1

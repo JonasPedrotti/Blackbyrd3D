@@ -3,8 +3,12 @@
 ## Unreleased
 
 - **DraftAngle on single faces.** Faces held with Ctrl+Shift are drafted
-  alone. Pull=Pick takes the pull direction from two points, Neutral=Plane
-  keeps the faces' size at a plane through a picked point.
+  alone. Neutral=Plane keeps the faces' size at a plane through a picked
+  point.
+- **Pull direction drawn as an arrow.** DraftAngle and DraftAnalysis have a
+  Pull option that draws another pull direction than the CPlane's Z.
+- **DraftAnalysis with a parting plane.** Its Parting option takes a point:
+  faces on the other mould half no longer show as undercuts.
 - **TweenCurves takes edges.** Edges held with Ctrl+Shift, or clicked at
   its prompts, work like curves. A typed count shows the curves at once
   as thin grey lines; they land on the current layer, and Group puts them

@@ -200,6 +200,7 @@ class NumberReq(Req):
     choices: dict | None = None
     preview_fn: object = None
     unit: str = ""                        # shown in a popup's box, as "°"
+    extra_options: tuple = ()             # clicked or typed words, returned
 
 
 @dataclass
@@ -1064,6 +1065,9 @@ def parse_value(req: Req, text: str, ctx: CommandContext,
         try:
             v = float(text)
         except ValueError:
+            for opt in req.extra_options:
+                if text and opt.lower().startswith(text.lower()):
+                    return True, opt
             return False, "Expected a number"
         if req.minimum is not None and v < req.minimum:
             return False, f"Value must be >= {req.minimum}"

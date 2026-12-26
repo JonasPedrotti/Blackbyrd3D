@@ -305,6 +305,10 @@ uniform float uAlpha;
 uniform int uZebra;
 uniform int uDraft;         // 1 = draft-angle analysis
 uniform float uDraftCos;    // cos(90deg - required draft)
+uniform mat4 uEyeToWorld;   // the camera's view, inverted
+uniform vec3 uPull;         // unit pull direction, in the world
+uniform int uParting;       // 1 = past the parting plane the pull turns
+uniform vec3 uPartAt;       // a point on the parting plane
 uniform float uCurvRange;   // >0 enables curvature false-colour
 uniform int uRendered;      // 1 = environment-lit rendered mode
 uniform float uMetallic;
@@ -333,11 +337,15 @@ void main() {
         return;
     }
     if (uDraft == 1) {
-        // world-space normal ~ view-space transformed back is overkill:
-        // use the mesh normal via uView inverse-free trick — pass world
-        // normals: vNormal is view-space, so compare against view up of
-        // world +Z transformed. Instead we approximate with vWorldN.
-        float c = vWorldZ;                  // world normal z component
+        // back from the eye into the world, so far and carried objects
+        // read their own normals and positions
+        vec3 wn = normalize(mat3(uEyeToWorld) * normalize(vNormal));
+        vec3 pull = uPull;
+        if (uParting == 1) {
+            vec3 wp = (uEyeToWorld * vec4(vPosView, 1.0)).xyz;
+            if (dot(wp - uPartAt, uPull) < 0.0) pull = -uPull;
+        }
+        float c = dot(wn, pull);
         vec3 col;
         if (c < -0.02)      col = vec3(0.85, 0.25, 0.2);    // undercut
         else if (c < uDraftCos) col = vec3(0.3, 0.5, 0.9);  // needs draft
@@ -2205,6 +2213,8 @@ class Viewport(QOpenGLWidget):
         self.frame_aspect = None            # cinema frame guide (e.g. 2.39)
         self.comb_enabled: set[str] = set() # curvature combs on curves
         self.draft_angle = 3.0              # draft analysis threshold (deg)
+        self.draft_pull = (0.0, 0.0, 1.0)   # draft analysis pull direction
+        self.draft_parting = None           # a point on the parting plane
         self._cv_cache: dict = {}
         self._dir_cache: dict = {}          # direction arrows, per mesh uid
         self._tools_cache: dict = {}        # tools along paths, per mesh uid
@@ -3464,6 +3474,22 @@ class Viewport(QOpenGLWidget):
         return (self._as_f32(matrix) if anchor is None
                 else anchored(matrix, anchor))
 
+    def _set_draft_uniforms(self, view):
+        """Pull direction and parting plane for the draft analysis."""
+        prog = self._mesh_prog
+        to_world = np.linalg.inv(np.asarray(view, np.float64))
+        GL.glUniformMatrix4fv(self._uloc(prog, "uEyeToWorld"), 1,
+                              GL.GL_TRUE, to_world.astype(np.float32))
+        pull = np.asarray(self.draft_pull, np.float64)
+        pull = pull / max(float(np.linalg.norm(pull)), 1e-12)
+        GL.glUniform3f(self._uloc(prog, "uPull"), *map(float, pull))
+        parting = self.draft_parting
+        GL.glUniform1i(self._uloc(prog, "uParting"),
+                       0 if parting is None else 1)
+        GL.glUniform3f(self._uloc(prog, "uPartAt"),
+                       *map(float, parting if parting is not None
+                            else (0.0, 0.0, 0.0)))
+
     def _set_mvp(self, prog: int, mvp):
         """Upload uMVP, unless this very matrix is already the one in place.
 
@@ -4429,6 +4455,8 @@ class Viewport(QOpenGLWidget):
                        1 if mode == "draft" else 0)
         GL.glUniform1f(self._uloc(self._mesh_prog, "uDraftCos"),
                        math.sin(math.radians(self.draft_angle)))
+        if mode == "draft":
+            self._set_draft_uniforms(view)
         GL.glUniform1f(self._uloc(self._mesh_prog, "uCurvRange"), curv_range)
         GL.glUniform1i(self._uloc(self._mesh_prog, "uRendered"),
                        1 if mode == "rendered" else 0)
