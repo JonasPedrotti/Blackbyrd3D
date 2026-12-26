@@ -357,6 +357,10 @@ def test_selection_filter_commands(env):
     assert len(sel.ids) == 2
     proc.run("sellast")
     assert sel.ids == [srf.id]
+    plane = scene.add(g.planar_face(g.make_circle((0, 0, 9), 3)))
+    scene.update(plane.id, clip_plane={"enabled": True})
+    proc.run("selsrf")
+    assert sel.ids == [srf.id]
 
 
 def test_selection_by_state_commands(env):
