@@ -32,6 +32,7 @@ class Req:
     prompt: str = ""
     choices: dict | None = None      # {"Cap": ["Yes","No"]} option chips
     preview_fn = None                # callable(value) -> shape for ghosts
+    ghost_faint = False              # ghost in thin dark grey, not gold
 
 
 @dataclass

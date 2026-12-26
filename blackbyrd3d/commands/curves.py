@@ -718,16 +718,90 @@ def cmd_divide(ctx):
     ctx.echo(f"Placed {total} division points.")
 
 
+def _held_curves(ctx) -> list:
+    """(shape, (obj_id, edge index or None)) of the curves and
+    Ctrl+Shift-picked edges held before the command, in picking order."""
+    out = []
+    for o in ctx.selection.objects():
+        if o.kind == "curve":
+            out.append((o.shape, (o.id, None)))
+    for obj_id, kind, idx in ctx.selection.subobjects:
+        obj = ctx.scene.get(obj_id)
+        if kind != "edge" or obj is None:
+            continue
+        edges = g.edges_of(obj.shape)
+        if 0 <= idx < len(edges):
+            out.append((edges[idx], (obj_id, idx)))
+    return out
+
+
+def _curve_or_edge(ctx, prompt):
+    """Ask for a curve or an edge, as `_held_curves` gives them."""
+    while True:
+        picked = yield SelectReq(prompt, kinds=("curve", "solid", "surface"),
+                                 max_count=1, want_edge=True,
+                                 allow_preselected=False)
+        obj = picked[0]
+        if obj.kind == "curve" and obj.id not in ctx.pick_edges:
+            return obj.shape, (obj.id, None)
+        idx = ctx.pick_edges.get(obj.id)
+        edges = g.edges_of(obj.shape)
+        if idx is not None and 0 <= idx < len(edges):
+            return edges[idx], (obj.id, idx)
+        ctx.echo("Pick a curve or an edge.")
+
+
+def _keep_lit(ctx, sources):
+    """Leave the curves and edges picked so far selected."""
+    marks = [m for _, m in sources]
+    ctx.selection.set([oid for oid, idx in marks if idx is None])
+    ctx.selection.set_subobjects(
+        [(oid, "edge", idx) for oid, idx in marks if idx is not None])
+
+
+_TWEEN_STICKY = {"n": 1, "Group": "No"}   # kept until the program closes
+
+
 @command("tweencurves", aliases=("tween",))
 def cmd_tweencurves(ctx):
-    """Curves in even steps between two curves."""
+    """Curves in even steps between two curves or edges. Curves selected
+    and edges Ctrl+Shift-picked beforehand are taken as they are."""
     from .base import IntReq
-    first = yield SelectReq("Select first curve", kinds=("curve",),
-                            max_count=1)
-    second = yield SelectReq("Select second curve", kinds=("curve",),
-                             max_count=1, allow_preselected=False)
-    n = yield IntReq("Number of tween curves", default=1, minimum=1)
-    curves = g.tween_curves(first[0].shape, second[0].shape, int(n))
-    for c in curves:
-        ctx.scene.add(c, layer_id=first[0].layer_id)
+    held = _held_curves(ctx)
+    if len(held) > 2:
+        held = []
+    first = held[0] if held else (
+        yield from _curve_or_edge(ctx, "Select first curve or edge"))
+    _keep_lit(ctx, [first])
+    second = held[1] if len(held) > 1 else (
+        yield from _curve_or_edge(ctx, "Select second curve or edge"))
+    _keep_lit(ctx, [first, second])
+
+    def preview(count):
+        if int(count) < 1:
+            return None
+        return g.make_compound(
+            g.tween_curves(first[0], second[0], int(count)))
+
+    group = _TWEEN_STICKY["Group"]
+    choices = {"Group": [group, "Yes" if group == "No" else "No"]}
+    req = IntReq("Number of tween curves", default=_TWEEN_STICKY["n"],
+                 minimum=1, choices=choices,
+                 preview_fn=preview)
+    req.ghost_faint = True
+    n = yield req
+    _TWEEN_STICKY["n"] = int(n)
+    _TWEEN_STICKY["Group"] = ctx.opt("Group", group)
+    try:
+        curves = g.tween_curves(first[0], second[0], int(n))
+    except g.GeometryError as exc:
+        ctx.echo(f"TweenCurves: {exc}")
+        return
+    made = [ctx.scene.add(c) for c in curves]
+    if _TWEEN_STICKY["Group"] == "Yes" and len(made) > 1:
+        import uuid
+        gid = uuid.uuid4().hex[:8]
+        with ctx.scene.batched():
+            for o in made:
+                ctx.scene.update(o.id, group_id=gid)
     ctx.echo(f"Created {len(curves)} tween curve(s).")

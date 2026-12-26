@@ -45,7 +45,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `points` | Place point objects one after another until Enter. Undo (Ctrl+Z) takes back the last one while the command runs. |
 | `polyline` (`pl`, `pline`) | Polyline through picked points; Close or a click back on the start closes it, Enter finishes it open. |
 | `rectangle` (`rect`, `rec`) | Rectangle corner to corner; or Center out, or 3Point to lean it. |
-| `tweencurves` (`tween`) | Curves in even steps between two curves. |
+| `tweencurves` (`tween`) | Curves in even steps between two curves or edges. Curves selected and edges Ctrl+Shift-picked beforehand are taken as they are. |
 
 ## Deformation
 

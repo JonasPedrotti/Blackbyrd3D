@@ -2024,8 +2024,10 @@ class MainWindow(QMainWindow):
         # them leaves a preview on the others that no command owns any more
         ghost = self._standing_ghost()
         on_top = bool(getattr(req, "ghost_on_top", False))
+        faint = bool(getattr(req, "ghost_faint", False))
         for vp in self.all_viewports():
             vp.ghost_on_top = on_top
+            vp.ghost_faint = faint
             vp.set_ghost(ghost)
         if not getattr(req, "hover_turned", False):
             self._turned_last = None
