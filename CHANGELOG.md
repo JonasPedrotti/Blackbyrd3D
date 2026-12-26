@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **TweenCurves takes edges.** Edges held with Ctrl+Shift, or clicked at
+  its prompts, work like curves. A typed count shows the curves at once
+  as thin grey lines; they land on the current layer, and Group puts them
+  in one group. Count and Group are kept until the program closes.
 - **SelSrf skips clipping planes.**
 - **Move Vertical on held points goes up.** A base point clicked on a face
   no longer turns the CPlane to that face.

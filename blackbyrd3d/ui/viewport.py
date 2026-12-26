@@ -2272,6 +2272,7 @@ class Viewport(QOpenGLWidget):
         self._ghost_picture = None             # textured pending picture
         self._origin_ghost = None              # (key, edge segments)
         self.ghost_on_top = False
+        self.ghost_faint = False
         self._inline_text_editor = None
         self._inline_text_id = None
         self._marker_points: list = []
@@ -7431,7 +7432,11 @@ class Viewport(QOpenGLWidget):
         if segs is not None:
             segs = rebased(segs, self._frame_anchor)
             self._preview.update(segs)
-            self._draw_lines(self._preview, mvp, (*gold, 0.85), 1.6)
+            if self.ghost_faint:
+                self._draw_lines(self._preview, mvp,
+                                 theme.FAINT_GHOST_COLOR, 1.0)
+            else:
+                self._draw_lines(self._preview, mvp, (*gold, 0.85), 1.6)
         if not flat:
             for text in getattr(self, "_ghost_texts", ()):
                 corners = rebased(text.frame_box(), self._frame_anchor)
