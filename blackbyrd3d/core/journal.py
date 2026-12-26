@@ -548,13 +548,17 @@ class SessionJournal:
         from .deferred import DeferredShape
         made, chg, moved, gone = [], [], [], []
         realised = False
+        source = None
         for oid in self.scene._order:
             obj = self.scene.objects[oid]
             if oid not in self._shadow:
                 # an object that is itself still a promise was put there
                 # by a load, not a hand; note_load covers those
                 if not isinstance(obj._shape, DeferredShape):
-                    made.append([oid, obj.name, _b64(obj.shape)])
+                    if source is None:
+                        source = self._sources()
+                    made.append([oid, obj.name,
+                                 source(obj) or _b64(obj.shape)])
             elif obj._shape is not self._shadow[oid]:
                 if isinstance(self._shadow[oid], DeferredShape):
                     realised = True
@@ -577,6 +581,40 @@ class SessionJournal:
             # with no drag in flight, whatever appeared came from it
             made = []
         return made, chg, moved, gone
+
+    def _sources(self):
+        """A function from a new object to [the id of the object
+        it copies, the twelve numbers it was moved by], None when it copies
+        nothing here. Written out whole, the copy of a floor plan of
+        sixteen thousand curves took over a second to record."""
+        from . import blocks
+        from .deferred import DeferredShape
+        shared, own = {}, {}
+        for oid, shape in self._shadow.items():
+            if isinstance(shape, DeferredShape):
+                continue
+            own[id(shape)] = oid
+
+        def source(obj):
+            shape = obj._shape
+            came = obj.__dict__.get("_came")
+            if came is not None and came[0] is shape and came[1] in own:
+                return [own[came[1]], came[2]]
+            made_from = getattr(shape, "moved_from", None)
+            if made_from is not None:
+                oid = own.get(id(made_from[0]()))
+            elif blocks.shareable(shape):
+                # copied, then moved again before this was written
+                if not shared:
+                    shared.update((blocks._identity(s), i) for i, s
+                                  in self._shadow.items()
+                                  if blocks.shareable(s))
+                oid = shared.get(blocks._identity(shape))
+            else:
+                oid = None
+            by = None if oid is None else _moved_by(self._shadow[oid], shape)
+            return None if by is None else [oid, by]
+        return source
 
     def _refresh_shadow(self):
         self._shadow = {oid: self.scene.objects[oid]._shape

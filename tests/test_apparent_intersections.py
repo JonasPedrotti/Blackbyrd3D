@@ -131,15 +131,10 @@ def test_the_cursor_has_to_be_near_the_crossing(crossing):
     assert _find(idx, vp, px + 120.0, py) is None
 
 
-def test_perspective_puts_the_point_where_the_curve_really_is():
-    """Halfway across the screen is not halfway along the rail.
-
-    A perspective view packs the far half of a line into fewer pixels, so
-    the fraction the crossing sits at on screen is not the fraction it sits
-    at in space. Both rails here run through one pixel and the near one runs
-    through a point worked out in advance, so a snap that took the screen
-    fraction for the real one would land off the rail altogether.
-    """
+def test_perspective_offers_nothing():
+    """Where two edges seem to cross in perspective depends on where the
+    eye stands, and solids stacked in a model seem to cross almost
+    everywhere, so AppInt is for parallel views only."""
     scene = Scene()
     vp = _vp(scene)
     _look(vp, "perspective")
@@ -155,10 +150,7 @@ def test_perspective_puts_the_point_where_the_curve_really_is():
     scene.add(line(far, (1.0, 0.0, 0.0)))
     scene.add(line(near, (0.0, 1.0, 0.0)))
     idx = _index(scene, appint=True)
-    hit = _find(idx, vp, *_px(vp, tuple(far)))
-    assert hit is not None
-    assert hit[1] == "appint"
-    assert np.allclose(hit[0], near, atol=1e-6)
+    assert _find(idx, vp, *_px(vp, tuple(far))) is None
 
 
 def test_a_long_run_of_segments_is_not_skipped():

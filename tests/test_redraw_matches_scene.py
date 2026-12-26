@@ -34,8 +34,9 @@ class _Recorder:
         self.tri_count = self.line_count = self.iso_count = 0
         self.released = False
 
-    def carried(self, mesh, dash_key):
-        return None                  # uploaded, so never carried over
+    @classmethod
+    def lazy_for(cls, mesh, dash_key, group, said=None):
+        return cls(mesh, dash_key=dash_key, lazy=True)
 
     def release(self):
         self.released = True

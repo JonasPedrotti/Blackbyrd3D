@@ -75,6 +75,14 @@ def _fresh_fillet_options():
         sticky.update(was)
 
 
+@pytest.fixture(autouse=True)
+def _no_curvature_left_on():
+    """A viewport showing curvature turns it on for every mesh made after,
+    for as long as the program runs."""
+    from blackbyrd3d.core import tessellate
+    tessellate.set_curvature_enabled(False)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _isolated_session_data(tmp_path_factory):
     """Journals, autosaves and cached attached files of the suite's own,
@@ -215,12 +223,16 @@ def pytest_collection_modifyitems(config, items):
 
 
 def shown(proc, ghost):
-    """What a transform's preview shows: its ghost, or else the objects it
-    carries by a matrix (Move and Rotate, see transform._carried), as one
-    compound to measure."""
+    """What a transform's preview shows: its ghost, for copies the lines of
+    their meshes, or else the objects it carries by a matrix (see
+    transform._carry), as one compound to measure."""
+    from blackbyrd3d.core import geometry as g
+    from blackbyrd3d.core.tessellate import DisplayMesh
+    if isinstance(ghost, DisplayMesh):
+        return g.make_compound([g.make_line(tuple(a), tuple(b))
+                                for a, b in ghost.edge_segments.tolist()])
     if ghost is not None:
         return ghost
-    from blackbyrd3d.core import geometry as g
     selection = proc.ctx.selection
     carried = getattr(selection, "live_preview", None) or {}
     if not carried:

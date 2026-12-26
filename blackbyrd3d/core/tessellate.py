@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 from OCP.GeomAbs import GeomAbs_CurveType
 
-from ..utils.math3d import offsets_from, origin_between
+from ..utils.math3d import ANCHOR_NEAR, offsets_from, origin_between
 from . import occ, geometry
 from .occ import (
     BRepMesh_IncrementalMesh, TopExp_Explorer, TopLoc_Location,
@@ -103,6 +103,9 @@ class DisplayMesh:
     # Set on a shifted() copy: the uid of the mesh whose arrays it shares,
     # so the card's copy of them can be shared too.
     data_uid: int = field(default=0, repr=False, compare=False)
+    # how far turned() has stretched this one way against another since it
+    # was meshed: a curve's chords grow coarser with it
+    stretched: float = field(default=1.0, repr=False, compare=False)
     _far: bool = field(default=False, repr=False, compare=False)
     _bounds: tuple | None = field(default=None, repr=False, compare=False)
     # spatial indexes for picking, built on first click and kept: None means
@@ -211,6 +214,18 @@ class DisplayMesh:
             self._seg_index = build_index(self.local_edges) or _UNINDEXED
         return None if self._seg_index is _UNINDEXED else self._seg_index
 
+    def drawn_edges(self) -> np.ndarray:
+        """The edge segments to draw: for faces, no finer than the faces
+        are meshed (see thinned_edges)."""
+        if (not self.has_faces or len(self.local_edges) < 2
+                or getattr(self, "edges_drawn", False)):
+            return self.local_edges
+        box = self.bounds()
+        if box is None:
+            return self.local_edges
+        return thinned_edges(self.local_edges, self.edge_of_segment,
+                             deflection_for_box(box))
+
     def bounds(self) -> tuple | None:
         """Cached (min_xyz, max_xyz) over vertices, edge and point data.
 
@@ -232,6 +247,14 @@ class DisplayMesh:
             self._bounds = (np.min(los, axis=0) + self.origin,
                             np.max(his, axis=0) + self.origin)
         return self._bounds
+
+    def emptied(self) -> "DisplayMesh":
+        """A mesh that says where this one is and how far it reaches, and
+        holds nothing."""
+        out = DisplayMesh()
+        out.origin, out._far, out._bounds = (self.origin, self._far,
+                                             self.bounds())
+        return out
 
     def shifted(self, move) -> "DisplayMesh":
         """This mesh moved by `move`, sharing its arrays and its picking
@@ -261,10 +284,11 @@ class DisplayMesh:
         return out
 
 
-    def turned(self, matrix) -> "DisplayMesh":
-        """This mesh turned and moved by the rigid 4x4 `matrix`: its
-        coordinates turned once, rather than the shape meshed again, which
-        rotating a plan of sixteen thousand curves did."""
+    def turned(self, matrix, stretch=1.0) -> "DisplayMesh":
+        """This mesh put through the 4x4 `matrix`, a turn, a scale, a
+        mirror or a stretch: its coordinates mapped once, rather than the
+        shape meshed again, which rotating a plan of sixteen thousand curves
+        did. `stretch` is the matrix's `stretch_of`."""
         m = np.asarray(matrix, np.float64)
         rot, move = m[:3, :3], m[:3, 3]
         out = object.__new__(DisplayMesh)
@@ -273,6 +297,7 @@ class DisplayMesh:
         out.uid = next(_uids)
         out.data_uid = 0
         out._bounds = out._tri_index = out._seg_index = None
+        out.stretched = self.stretched * stretch
         if self.far:
             out.origin = rot @ np.asarray(self.origin, np.float64) + move
         for name in _LOCALS:
@@ -281,18 +306,57 @@ class DisplayMesh:
                 flat = pts.reshape(-1, 3).astype(np.float64) @ rot.T
                 if not self.far:
                     flat += move
+                    if np.abs(flat).max() > ANCHOR_NEAR:
+                        return self._turned_far(out, rot, move)
                 setattr(out, name, np.ascontiguousarray(
                     flat.reshape(pts.shape), np.float32))
-        if len(self.normals):
-            out.normals = np.ascontiguousarray(self.normals @ rot.T,
-                                               np.float32)
+        self._face_turned(out, rot)
         return out
+
+    def _turned_far(self, out, rot, move) -> "DisplayMesh":
+        """turned() taking a mesh from near home to far out, where it needs
+        an origin of its own to keep its digits."""
+        for name in _LOCALS:
+            setattr(out, name, np.zeros((0, *getattr(self, name).shape[1:]),
+                                        np.float32))
+        out.place(**{given: (pts.reshape(-1, 3).astype(np.float64) @ rot.T
+                             + move).reshape(pts.shape)
+                     for given, pts in (
+                         ("vertices", self.local),
+                         ("edge_segments", self.local_edges),
+                         ("iso_segments", self.local_isos),
+                         ("points", self.local_points))})
+        self._face_turned(out, rot)
+        return out
+
+    def _face_turned(self, out, rot):
+        """Give `out` this mesh's normals and triangles put through `rot`:
+        a mirror turns the triangles' winding round."""
+        if len(self.normals):
+            across = np.linalg.inv(rot)
+            normals = self.normals @ across
+            size = np.linalg.norm(normals, axis=1, keepdims=True)
+            out.normals = np.ascontiguousarray(
+                normals / np.where(size > 0, size, 1.0), np.float32)
+        if len(self.triangles) and np.linalg.det(rot) < 0:
+            out.triangles = np.ascontiguousarray(self.triangles[:, ::-1])
+
+
+# A curve's mesh is carried through a stretch up to this much, all told.
+MAX_STRETCH = 4.0
+
+
+def stretch_of(linear) -> float:
+    """How much more the 3x3 `linear` scales one way than another."""
+    sizes = np.linalg.svd(linear,
+                          compute_uv=False)
+    return float(sizes[0] / max(sizes[2], 1e-300))
 
 
 # Raise whenever a shape is meshed differently, here or in a text, hatch,
 # dimension or level of its own, so meshes a file carries from before are
 # made afresh rather than shown as they were. A new release alone keeps them.
-MESH_CACHE_VERSION = 3
+MESH_CACHE_VERSION = 4
 
 _STORED = ("local", "normals", "triangles", "local_edges", "local_isos",
            "edge_of_segment", "face_of_triangle", "local_points")
@@ -508,6 +572,40 @@ def npz_arrays(data: bytes) -> dict | None:
     return out if out else None
 
 
+def thinned_edges(segments, edge_ids, min_len: float) -> np.ndarray:
+    """`segments` (n, 2, 3) with the points of each run of joined ones of
+    one edge kept only where its length since the run began passes another
+    `min_len`: a curved edge is sampled by angle, so a bolt hole of four
+    millimetres had as many segments as a flange, and drawing a robot's
+    edges was most of every frame. The ends of every run stay."""
+    segments = np.asarray(segments)
+    n = len(segments)
+    if n < 2 or min_len <= 0:
+        return segments
+    a = segments[:, 0].astype(np.float64)
+    b = segments[:, 1].astype(np.float64)
+    ids = np.asarray(edge_ids)
+    begins = np.ones(n, bool)
+    begins[1:] = ((ids[1:] != ids[:-1]) if len(ids) == n else True) | (
+        np.abs(a[1:] - b[:-1]).max(axis=1) > 1e-9 * (1.0 + np.abs(b).max()))
+    run = np.cumsum(begins) - 1
+    length = np.linalg.norm(b - a, axis=1)
+    done = np.cumsum(length)
+    since = done - (done - length)[begins][run]
+    ends = np.ones(n, bool)
+    ends[:-1] = begins[1:]
+    step = np.floor(since / min_len)
+    keep = ends.copy()
+    keep[:-1] |= step[:-1] != step[1:]
+    kept = np.flatnonzero(keep)
+    before = np.concatenate([[0], kept[:-1]])
+    fresh = np.ones(len(kept), bool)
+    fresh[1:] = run[kept[1:]] != run[kept[:-1]]
+    first = np.flatnonzero(begins)[run[kept]]
+    start = np.where(fresh[:, None], a[first], b[before])
+    return np.stack([start, b[kept]], axis=1).astype(segments.dtype)
+
+
 def deflection_for_box(box) -> float:
     (mn, mx) = box
     diag = float(np.linalg.norm(np.subtract(mx, mn)))
@@ -522,6 +620,22 @@ def default_deflection(shape) -> float:
     """The adaptive mesh deflection tessellate() uses when none is given —
     exposed so callers (e.g. STL export) can scale off it for quality presets."""
     return _deflection_for(shape)
+
+
+def span_along(meshes, axes) -> tuple | None:
+    """(lo, hi) of everything `meshes` draw along each of `axes`, or None
+    when they draw nothing."""
+    parts = [(m.origin, pts) for m in meshes
+             for pts in (m.local, m.local_edges.reshape(-1, 3),
+                         m.local_points) if len(pts)]
+    if not parts:
+        return None
+    axes = np.asarray(axes, float)
+    along = (np.concatenate([pts for _o, pts in parts]).astype(np.float64)
+             @ axes.T)
+    along += np.repeat(np.array([o for o, _pts in parts], float) @ axes.T,
+                       [len(pts) for _o, pts in parts], axis=0)
+    return along.min(axis=0), along.max(axis=0)
 
 
 def merged(meshes, origin=None) -> DisplayMesh:
@@ -561,10 +675,12 @@ def merged(meshes, origin=None) -> DisplayMesh:
             [m.curvature if len(m.curvature) == len(m.local)
              else np.zeros(len(m.local), np.float32) for m in faced])
     for name in ("local_edges", "local_isos"):
-        parts = [moved(m, getattr(m, name)) for m in meshes
+        parts = [moved(m, m.drawn_edges() if name == "local_edges"
+                       else getattr(m, name)) for m in meshes
                  if len(getattr(m, name))]
         if parts:
             setattr(mesh, name, np.concatenate(parts))
+    mesh.edges_drawn = True             # each thinned by its own size
     return mesh
 
 
@@ -1181,6 +1297,31 @@ def _triangle_faces_mesh(shape) -> DisplayMesh | None:
     return mesh
 
 
+#: A face meshed in no more triangles than this bends too little to be
+#: dear to mesh finely, however far its few triangles stray.
+NEAR_FLAT_TRIANGLES = 8
+
+
+def _refine_near_flat(shape, deflection: float, angle: float):
+    """Faces that are nearly flat meshed again close to the tolerance.
+
+    The deflection grows with the whole shape, so a large twisted patch
+    comes out as two triangles that stray centimetres from it, and what
+    meets it seems to pass through or stop short. Such a face takes few
+    triangles even meshed finely; a curved one is left as it was.
+    """
+    from .tolerance import tol
+    fine = max(tol(), deflection / 50)
+    if fine >= deflection:
+        return
+    loc = TopLoc_Location()
+    for face in geometry.faces_of(shape):
+        tri = occ.triangulation(face, loc)
+        if (tri is not None and tri.NbTriangles() <= NEAR_FLAT_TRIANGLES
+                and tri.Deflection() > fine):
+            BRepMesh_IncrementalMesh(face, fine, False, angle, True)
+
+
 def tessellate(shape, deflection: float | None = None,
                angle: float = FACE_ANGLE) -> DisplayMesh:
     from .mesh import MeshShape, mesh_to_display
@@ -1217,6 +1358,7 @@ def tessellate(shape, deflection: float | None = None,
             return quick
     if geometry.shape_kind(shape) != "curve":
         BRepMesh_IncrementalMesh(shape, deflection, False, angle, True)
+        _refine_near_flat(shape, deflection, angle)
 
     all_verts, all_norms, all_tris, all_curv, isos = [], [], [], [], []
     tri_face_ids = []

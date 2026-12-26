@@ -1,9 +1,10 @@
 """Solid editing: edge fillets/chamfers, capping, intersection, contours."""
 
+import math
 from functools import reduce
 
 from ..core import geometry as g
-from .base import OptionReq, SelectReq, command
+from .base import CancelCommand, OptionReq, SelectReq, command
 
 
 def _parse_radius(ctx, text):
@@ -213,7 +214,7 @@ def _run_of_curves(ctx, first) -> list:
     def ends(obj):
         return list(g.curve_endpoints(obj.shape))
 
-    loose = [(o, ends(o)) for o in ctx.scene.visible_objects()
+    loose = [(o, ends(o)) for o in ctx.scene.shown_objects()
              if o.kind == "curve" and ctx.scene.is_selectable(o.id)
              and not g.is_closed_curve(o.shape)]
     run, taken = [first], {first.id}
@@ -448,35 +449,91 @@ def cmd_chamferedge(ctx, objs=None):
 
 @command("cap")
 def cmd_cap(ctx):
-    """Close the planar holes of open surfaces to make solids."""
+    """Close the holes of open surfaces to make solids. Openings that are
+    not quite clean, as a traced or scanned model leaves them, are closed
+    within up to ten times the tolerance: slivers and doubled faces are
+    tidied away, and faces hanging off the rest are kept as a separate
+    object. An opening that is no plane, such as the zigzag foot of a
+    spire with gables, is closed with flat pieces, and a curved patch only
+    where no flat one fits. Surfaces that adjoin are joined first. The
+    command line says how far it had to go."""
     objs = yield SelectReq("Select open surfaces to cap",
                            kinds=("surface", "solid", "compound"))
-    done = 0
-    for o in objs:
-        try:
-            capped = g.cap_holes(o.shape)
-            new = ctx.scene.replace_shape(o.id, capped)
-            done += 1
-            ctx.echo(f"{o.name} -> {new.kind}.")
-        except g.GeometryError as exc:
-            ctx.echo(f"{o.name}: {exc}")
+    if _adjoining(objs):
+        # each on its own, a wall would be closed against itself
+        ctx.echo("These surfaces adjoin: Join them first, then run Cap.")
+        raise CancelCommand
+    done = sum(1 for o in objs if cap_open(ctx, o) is not None)
     if done:
         ctx.echo(f"Capped {done} object(s).")
-    elif len(objs) > 1:
-        ctx.echo("For adjoining walls, Join the surfaces first, then run Cap.")
+
+
+def cap_open(ctx, o):
+    """Cap `o` in place and say how far that went: the new object, or None
+    where it could not be closed (said on the command line too)."""
+    report = {}
+    try:
+        capped = g.cap_holes(o.shape, report)
+    except g.GeometryError as exc:
+        ctx.echo(f"{o.name}: {exc}")
+        return None
+    new = ctx.scene.replace_shape(o.id, capped)
+    ctx.echo(f"{o.name} -> {new.kind}.")
+    flat = report.get("caps", 0) - report.get("curved", 0)
+    if report.get("curved") or (report.get("within") and flat > 1):
+        ctx.echo(f"  The opening was not flat: closed with {flat} flat "
+                 f"face(s)" + (f" and {report['curved']} curved patch(es)"
+                               if report.get("curved") else "") + ".")
+    if report.get("within"):
+        ctx.echo(f"  Closed within "
+                 f"{ctx.scene.format_length(report['within'])}"
+                 + (f", {report['dropped']} sliver or doubled face(s) "
+                    f"removed" if report["dropped"] else "") + ".")
+    loose = report.get("loose") or []
+    if loose:
+        ctx.scene.add(g.make_compound(loose) if len(loose) > 1
+                      else loose[0], layer_id=o.layer_id)
+        ctx.echo(f"  {len(loose)} face(s) hanging off it kept as a "
+                 f"separate object.")
+    return new
+
+
+def _adjoining(objs) -> bool:
+    """Whether some of the picked surfaces share edges with each other."""
+    if len(objs) < 2:
+        return False
+    # copies: sewing widens the tolerances of what it is given in place
+    shapes = [g.BRepBuilderAPI_Copy(o.shape).Shape() for o in objs]
+    alone = sum(len(g.joined_pieces(s)) for s in shapes)
+    try:
+        together = g.joined_pieces(g.join_surfaces(shapes))
+    except g.GeometryError:
+        return False
+    return len(together) < alone
 
 
 @command("intersect", aliases=("int",))
 def cmd_intersect(ctx):
-    """Curves where two surfaces or solids meet."""
-    a = yield SelectReq("Select first object", kinds=("surface", "solid"),
-                        max_count=1)
-    b = yield SelectReq("Select second object", kinds=("surface", "solid"),
-                        max_count=1, allow_preselected=False)
-    curves = g.intersect_shapes(a[0].shape, b[0].shape)
-    for c in curves:
-        ctx.scene.add(c)
-    ctx.echo(f"Created {len(curves)} intersection curve(s).")
+    """Curves where surfaces or solids meet, every pair of them at once.
+
+    Objects already selected are intersected right away; the curves come
+    back selected.
+    """
+    objs = yield SelectReq("Select objects to intersect",
+                           kinds=("surface", "solid"), min_count=2)
+    made = []
+    for i, a in enumerate(objs):
+        for b in objs[i + 1:]:
+            try:
+                curves = g.intersect_shapes(a.shape, b.shape)
+            except g.GeometryError:
+                continue
+            made += [ctx.scene.add(c) for c in curves]
+    if not made:
+        ctx.echo("The objects do not intersect.")
+        return
+    ctx.select_result(made)
+    ctx.echo(f"Created {len(made)} intersection curve(s).")
 
 
 @command("contour")
@@ -693,8 +750,9 @@ def cmd_merge_all_coplanar_faces(ctx):
     """Fuse coplanar neighbouring faces of each selected polysurface.
 
     Rhino's MergeAllCoplanarFaces. A union that left a side split along a
-    seam reads back as one face. An object with nothing to merge is left
-    alone, so running this on a clean box does nothing and says so.
+    seam reads back as one face, and so does a flat cap over a notch in a
+    slightly twisted face. An object with nothing to merge is left alone,
+    so running this on a clean box does nothing and says so.
     """
     objs = yield SelectReq("Select solids or surfaces to merge coplanar faces",
                            kinds=("solid", "surface", "compound"))
@@ -800,6 +858,139 @@ def cmd_pushpull(ctx):
     if done:
         ctx.echo(f"Push/pulled {done} face(s) by "
                  f"{ctx.scene.format_length(dist)}.")
+
+
+def _pick_face(ctx, prompt):
+    """(object, face index) of the face clicked, or None."""
+    picked = yield SelectReq(prompt, kinds=("solid", "surface"), max_count=1,
+                             allow_preselected=False, want_face=True)
+    obj = picked[0]
+    idx = ctx.pick_faces.get(obj.id)
+    if idx is None:
+        ctx.echo("Click on the face itself.")
+        return None
+    return obj, idx
+
+
+@command("splitface", aliases=("sf",))
+def cmd_splitface(ctx):
+    """Split one face of a solid or polysurface into several, the object
+    staying whole: click the face, then pick cutting curves, or press
+    Enter and draw a line across it. When one line does not part the
+    face yet, a ring say, draw the next until it does. Curves off the face are projected
+    onto it. A cut must cross the face from edge to edge or close on it.
+    Curves selected beforehand are the cutting curves, so only the face is
+    asked for."""
+    from .base import PointReq
+    held = [o for o in ctx.selection.objects() if o.kind == "curve"]
+    picked = yield from _pick_face(ctx, "Select the face to split")
+    if picked is None:
+        return
+    obj, idx = picked
+    face = g.faces_of(obj.shape)[idx]
+    cutters = held or (yield SelectReq(
+        "Select cutting curves (Enter to draw a line)", kinds=("curve",),
+        allow_preselected=False, min_count=0, gumball=False))
+    if cutters:
+        try:
+            out = g.split_face(obj.shape, idx, [c.shape for c in cutters])
+        except g.GeometryError as exc:
+            ctx.echo(f"{obj.name}: {exc}.")
+            return
+    else:
+        out = yield from _split_by_lines(ctx, obj, idx, face)
+        if out is None:
+            return
+    made = len(g.faces_of(out)) - len(g.faces_of(obj.shape)) + 1
+    ctx.scene.replace_shape(obj.id, out)
+    ctx.selection.clear()
+    ctx.echo(f"Split the face into {made} faces.")
+
+
+def _split_by_lines(ctx, obj, idx, face):
+    """The object with the face split by lines drawn across it, or None.
+    A ring needs a cut on each side before it comes apart, so lines are
+    asked for until the ones drawn so far part the face."""
+    from ..core.tessellate import tessellate
+    from .base import PointReq
+    normal = g.flat_normal(face)
+    plane = (g.face_point_normal(face)[0], normal) if normal else None
+    lines = []
+    while True:
+        drawn = tessellate(g.make_compound(lines)) if lines else None
+        p1 = yield PointReq(
+            "Start of the cutting line" if not lines else
+            "Start of the next cutting line, the face is not apart yet "
+            "(Enter to stop)",
+            pick_plane=plane, allow_empty=bool(lines), standing_ghost=drawn)
+        if p1 is None:
+            ctx.echo("Nothing split.")
+            return None
+        p2 = yield PointReq("End of the cutting line", rubber_from=p1,
+                            pick_plane=plane, standing_ghost=drawn)
+        if math.dist(p1, p2) < 1e-9:
+            ctx.echo("Both ends are the same point, draw the line again.")
+            continue
+        lines.append(g.make_line(p1, p2))
+        try:
+            return g.split_face(obj.shape, idx, lines)
+        except g.GeometryError as exc:
+            ctx.echo(f"{obj.name}: {exc}.")
+
+
+_INSET_STICKY = {"distance": None}
+
+
+@command("insetface", aliases=("inset",))
+def cmd_insetface(ctx):
+    """Inset a flat face: a smaller copy of it is cut into the face, its
+    outline the same distance inside all round, holes grown by as much.
+    Straight outlines are joined to it at the corners, so the ring parts
+    into trapezoids and the arrow lifts the inner face into a frustum.
+    Drag inside the face or type the distance. The object stays whole,
+    and pushpull then raises or sinks the inner face."""
+    from .base import PointReq
+    picked = yield from _pick_face(ctx, "Select the face to inset")
+    if picked is None:
+        return
+    obj, idx = picked
+    face = g.faces_of(obj.shape)[idx]
+    normal = g.flat_normal(face)
+    if normal is None:
+        ctx.echo("Only a flat face can be inset.")
+        return
+    rim = g.make_compound(g.edges_of(face))
+
+    def _distance(p):
+        if isinstance(p, float):
+            return p
+        return g.distance_point_to_shape(rim, p)
+
+    def _ghost(p):
+        try:
+            return g.inset_outline(face, _distance(p))
+        except (g.GeometryError, TypeError, ValueError):
+            return None
+
+    last = _INSET_STICKY["distance"]
+    p = yield PointReq(
+        "Inset distance (drag inside the face, or type a number)"
+        + (f" <{ctx.scene.format_length(last)}>" if last else ""),
+        pick_plane=(g.face_point_normal(face)[0], normal),
+        allow_number=True, allow_empty=last is not None,
+        preview_fn=_ghost,
+        readout_fn=lambda p: ctx.scene.format_length(_distance(p)))
+    d = last if p is None else _distance(p)
+    try:
+        out = g.inset_face(obj.shape, idx, d)
+    except g.GeometryError as exc:
+        ctx.echo(f"{obj.name}: {exc}.")
+        return
+    _INSET_STICKY["distance"] = d
+    ctx.scene.replace_shape(obj.id, out)
+    ctx.selection.clear()
+    ctx.echo(f"Inset the face by {ctx.scene.format_length(d)}. Pushpull "
+             "the inner face to raise or sink it.")
 
 
 def _pick_holes(ctx, verb):
@@ -937,9 +1128,10 @@ _DRAFT_STICKY = {"DraftAngle": "3", "Neutral": "Bottom"}
 
 def _draft_choices() -> dict:
     """The options as they stand, the remembered value first."""
-    other = "Top" if _DRAFT_STICKY["Neutral"] == "Bottom" else "Bottom"
+    neutral = [_DRAFT_STICKY["Neutral"]] + [
+        n for n in ("Bottom", "Top", "Plane") if n != _DRAFT_STICKY["Neutral"]]
     return {"DraftAngle": [_DRAFT_STICKY["DraftAngle"]],
-            "Neutral": [_DRAFT_STICKY["Neutral"], other]}
+            "Neutral": neutral}
 
 
 @command("draftangle", aliases=("adddraft",))
@@ -950,22 +1142,46 @@ def cmd_draftangle(ctx):
     comes out of a mould. DraftAngle is set while selecting, a number
     typed there sets it, and Enter drafts at once. Neutral sets where each
     side keeps its size: Bottom keeps its foot, so a boss keeps the outline
-    it stands on, Top keeps its top edge and widens the foot. With solids selected beforehand the angle is asked instead.
-    Faces the kernel cannot lean, such as a sphere's, stay as they were."""
-    from .base import NumberReq
-    preselected = any(o.kind == "solid" for o in ctx.selection.objects())
-    objs = yield SelectReq("Select solids to draft", kinds=("solid",),
-                           choices=_draft_choices(),
-                           number_option="DraftAngle")
+    it stands on, Top keeps its top edge and widens the foot, Plane asks
+    for a point the one neutral plane runs through. Pull draws another
+    pull direction than the CPlane's Z as an arrow from two points. With
+    solids selected beforehand the angle is asked instead. Faces picked
+    beforehand with Ctrl+Shift are drafted alone, steep or not. Faces the
+    kernel cannot lean, such as a sphere's, stay as they were."""
+    from .base import NumberReq, PointReq
+    from .deform_cmds import draw_pull
     pull = tuple(float(v) for v in ctx.cplane.normal)
+    held = {oid: idxs for oid, idxs in ctx.held_parts().get("face", {}).items()
+            if getattr(ctx.scene.get(oid), "kind", None) == "solid"}
+    preselected = any(o.kind == "solid" for o in ctx.selection.objects())
+    if held:
+        objs = [ctx.scene.get(oid) for oid in held]
+        ctx.selection.clear()
+    else:
+        while True:
+            objs = yield SelectReq("Select solids to draft",
+                                   kinds=("solid",), choices=_draft_choices(),
+                                   number_option="DraftAngle",
+                                   extra_options=("Pull",))
+            if objs != "Pull":
+                break
+            drawn = yield from draw_pull(ctx)
+            if drawn is not None:
+                pull = drawn[0]
+    neutral_at = None
+
+    def _neutral():
+        if ctx.opt("Neutral", _DRAFT_STICKY["Neutral"]) == "Plane":
+            return neutral_at if neutral_at is not None else (
+                tuple(float(v) for v in ctx.cplane.origin))
+        return ctx.opt("Neutral", _DRAFT_STICKY["Neutral"])
 
     def _drafted(angle):
         out = []
         for o in objs:
             try:
-                out.append((o, *g.draft_solid(
-                    o.shape, pull, angle,
-                    ctx.opt("Neutral", _DRAFT_STICKY["Neutral"]))))
+                out.append((o, *g.draft_solid(o.shape, pull, angle,
+                                              _neutral(), held.get(o.id))))
             except g.GeometryError as exc:
                 out.append((o, exc, 0, 0))
         return out
@@ -981,13 +1197,20 @@ def cmd_draftangle(ctx):
                   if not isinstance(r, Exception) and d]
         return g.make_compound(shapes) if shapes else None
 
-    if preselected:
+    if held or preselected:
         while True:
-            angle = float((yield NumberReq(
+            answer = yield NumberReq(
                 "Draft angle in degrees",
                 default=float(_DRAFT_STICKY["DraftAngle"]),
-                choices={"Neutral": _draft_choices()["Neutral"]},
-                preview_fn=_preview)))
+                choices={k: v for k, v in _draft_choices().items()
+                         if k != "DraftAngle"},
+                preview_fn=_preview, extra_options=("Pull",))
+            if answer == "Pull":
+                drawn = yield from draw_pull(ctx)
+                if drawn is not None:
+                    pull = drawn[0]
+                continue
+            angle = float(answer)
             if 0.0 < angle < 90.0:
                 break
             ctx.echo("The draft angle must lie between 0 and 90 degrees.")
@@ -1001,7 +1224,19 @@ def cmd_draftangle(ctx):
             return
     _DRAFT_STICKY["DraftAngle"] = f"{angle:g}"
     _DRAFT_STICKY["Neutral"] = ctx.opt("Neutral", _DRAFT_STICKY["Neutral"])
-    done = 0
+    if _DRAFT_STICKY["Neutral"] == "Plane":
+        def _preview_at(p):
+            nonlocal neutral_at
+            was, neutral_at = neutral_at, tuple(float(v) for v in p)
+            try:
+                return _preview(angle)
+            finally:
+                neutral_at = was
+
+        neutral_at = tuple(float(v) for v in (yield PointReq(
+            "Point on the neutral plane, where the faces keep their size",
+            preview_fn=_preview_at)))
+    done = faces = 0
     for o, result, drafted, skipped in _drafted(angle):
         if isinstance(result, Exception):
             ctx.echo(f"{o.name}: {result}.")
@@ -1011,8 +1246,11 @@ def cmd_draftangle(ctx):
             continue
         ctx.scene.replace_shape(o.id, result)
         done += 1
+        faces += drafted
         if skipped:
-            ctx.echo(f"{o.name}: {skipped} side(s) could not be leant "
+            ctx.echo(f"{o.name}: {skipped} face(s) could not be leant "
                      "and stay as they were.")
-    if done:
+    if done and held:
+        ctx.echo(f"Drafted {faces} face(s) by {angle:g}°.")
+    elif done:
         ctx.echo(f"Drafted {done} solid(s) by {angle:g}°.")

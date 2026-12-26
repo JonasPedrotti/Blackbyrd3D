@@ -130,6 +130,8 @@ def _paint_layout(painter: QPainter, window, layout, k: float, tell=None):
             painter.drawRect(int(x0), int(y0),
                              int(detail.w * k), int(detail.h * k))
         from ..ui.annot_paint import draw_detail_label
+        from ..ui.section_mark import paint_on_sheet
+        paint_on_sheet(painter, pt, k, window.scene, detail)
         draw_detail_label(painter, pt, k, detail, window.scene.units)
         if tell is not None:
             tell(done / (len(details) + 1))

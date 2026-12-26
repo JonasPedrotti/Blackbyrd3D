@@ -1,5 +1,7 @@
 """View and display commands (non-mutating)."""
 
+import numpy as np
+
 from ..core import clipping as _clipping
 from ..core import geometry as g
 from ..core import occ
@@ -200,6 +202,99 @@ def cmd_clippingplane(ctx):
              "side. 'disableclippingplane' pauses it.")
 
 
+# a red that reads on the dark ground and on a pale model alike
+SECTION_COLOR = (0.90, 0.28, 0.22)
+
+
+@command("sectionview", aliases=("sv", "elevation"), label="Section view")
+def cmd_sectionview(ctx):
+    """Draw a section line across the plan, then click the side to look
+    toward: it becomes a section with a view of its own, cut along the line
+    and drawn square on. In front of the model it is an elevation. Move or
+    turn the section and its view follows. Each has a tab beside Model, and
+    what is drawn there in lines, text, dimensions and hatches stays in it."""
+    from .solids_edit import _section_normal
+    up = tuple(ctx.cplane.normal)
+    p1 = yield PointReq("Start of section line")
+    while True:
+        p2 = yield PointReq("End of section line", rubber_from=p1)
+        across = _section_normal(p1, p2, up)
+        if across is not None:
+            break
+        ctx.echo("Those two points make no section line. Pick the end "
+                 "again.")
+    across = np.asarray(across) / np.linalg.norm(across)
+    along = np.cross(across, up)
+    along *= np.sign(along @ np.subtract(p2, p1)) or 1.0
+    start = np.asarray(p1, float)
+    length = float(along @ np.subtract(p2, p1))
+
+    def _look(p):
+        """The way to look, toward `p`; None on the line itself."""
+        side = float(across @ np.subtract(p, start))
+        return None if abs(side) < 1e-6 * max(length, 1.0) \
+            else across * np.sign(side)
+
+    def _arrows(p):
+        look = _look(p)
+        if look is None:
+            return []
+        size = length * 0.08
+        lines = [[tuple(start), tuple(start + along * length)]]
+        for foot in (start, start + along * length):
+            tip = foot + look * size
+            lines.append([tuple(foot), tuple(tip)])
+            lines.append([tuple(tip - (look + along * 0.6) * size * 0.35),
+                          tuple(tip),
+                          tuple(tip - (look - along * 0.6) * size * 0.35)])
+        return lines
+
+    while True:
+        side = yield PointReq("Click the side to look toward",
+                              rubber_from=tuple(start + along * length / 2),
+                              rubber_band=False, guide_fn=_arrows,
+                              readout_fn=lambda _p: "")
+        look = _look(side)
+        if look is not None:
+            break
+        ctx.echo("That point is on the section line. Click to one side "
+                 "of it.")
+
+    boxes = [o.bbox() for o in ctx.scene.visible_objects()
+             if not o.clip_plane
+             and o.kind in ("solid", "surface", "mesh")]
+    corners = np.array([(x, y, z) for b in boxes for x in (b[0][0], b[1][0])
+                        for y in (b[0][1], b[1][1])
+                        for z in (b[0][2], b[1][2])]).reshape(-1, 8, 3)
+    depth = (corners - start) @ look
+    crossed = bool(((depth.min(axis=1) < -1e-6)
+                    & (depth.max(axis=1) > 1e-6)).any()) if boxes else True
+    rise = ((corners - start) @ np.asarray(up)).ravel()
+    low, high = min([0.0, *rise]), max([0.0, *rise])
+    margin = max((high - low) * 0.05, length * 0.05)
+    if high - low < 1e-9:
+        high = low + length / 2
+    low, high = low - margin, high + margin
+    foot, top = np.asarray(up) * low, np.asarray(up) * high
+    ends = (start, start + along * length)
+    ring = [ends[0] + foot, ends[1] + foot, ends[1] + top, ends[0] + top]
+    if np.cross(ring[1] - ring[0], ring[2] - ring[1]) @ look > 0:
+        ring.reverse()
+    face = g.planar_face(g.make_polyline([tuple(map(float, p))
+                                          for p in ring], closed=True))
+    name = _clipping.next_section_name(ctx.scene, elevation=not crossed)
+    obj = ctx.scene.add(face, name=name)
+    ctx.scene.update(obj.id, clip_plane={"enabled": True, "on_in": [],
+                                         "section": True},
+                     color=SECTION_COLOR)
+    if hasattr(ctx.window, "open_section_after"):
+        ctx.window.open_section_after(obj.id)
+    ctx.echo(f"Created section {name}, on a tab of its own beside Model. "
+             "Right-click the tab to rename it.")
+    if boxes and depth.max() <= 1e-6:
+        ctx.echo("Nothing stands on the side it looks toward.")
+
+
 def _toward_viewer(ctx, point, normal) -> list:
     """The one of `normal` and its reverse that faces whoever is drawing.
 
@@ -225,7 +320,8 @@ def _toward_viewer(ctx, point, normal) -> list:
 
 
 def _next_clip_name(scene) -> str:
-    n = sum(1 for o in scene.all() if o.clip_plane) + 1
+    n = sum(1 for o in scene.all()
+            if o.clip_plane and not _clipping.is_section(o)) + 1
     return f"Clipping Plane {n:02d}"
 
 
@@ -1022,7 +1118,7 @@ def cmd_namedview(ctx):
     if action == "Save":
         # the same shape the view history keeps, so a view saved into a file
         # and a view stepped back to cannot drift apart
-        views[name] = vp.camera.state()
+        views[name] = vp.view_state()
         ctx.scene.notify()
         ctx.echo(f"Saved view '{name}'.")
     elif action == "Restore":
@@ -1030,8 +1126,7 @@ def cmd_namedview(ctx):
         if v is None:
             ctx.echo(f"No view named '{name}'.")
             return
-        vp.camera.restore(v)
-        vp.update()
+        vp.restore_view(v)
         ctx.echo(f"Restored view '{name}'.")
     elif action == "Delete":
         if views.pop(name, None) is not None:

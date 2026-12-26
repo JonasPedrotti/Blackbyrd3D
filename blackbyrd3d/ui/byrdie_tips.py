@@ -145,6 +145,19 @@ _joints_tab.sample = "drawer"
 _joints_tab.page = "Joints"
 
 
+def _play_button(window):
+    """The Joints panel's Play."""
+    panel = getattr(window, "joints_panel", None)
+    if panel is None or not panel.isVisible():
+        return None
+    return _beside_lists(window, _rect_of(window, panel.play_button)
+                         .adjusted(-3, -3, 3, 3))
+
+
+_play_button.sample = "motor"
+_play_button.page = "Joints"
+
+
 def _units_button(window):
     status = getattr(window, "_status_line", None)
     button = getattr(status, "units_button", None)
@@ -182,9 +195,10 @@ def _menu_entries(title, first, last=None):
     return where
 
 
-def _keys(*keys, cube=False):
+def _keys(*keys, cube=False, sample=None):
     """Keycaps on the card itself, which sits at the top middle of the
-    viewports. With `cube`, an empty drawing gets a cube to look at."""
+    viewports. With `cube`, an empty drawing gets a cube to look at,
+    with `sample` another of TipCard's samples."""
     def where(window):
         area = getattr(window, "viewport_area", None)
         if area is None or not area.isVisible():
@@ -192,7 +206,7 @@ def _keys(*keys, cube=False):
         r = _rect_of(window, area)
         return None, QPoint(r.center().x(), r.top() + 24)
     where.keys = keys
-    where.sample = "cube" if cube else None
+    where.sample = "cube" if cube else sample
     return where
 
 
@@ -222,12 +236,19 @@ TIPS = [
      "<b>Try it</b> on a solid.",
      _keys(("Ctrl", "Hold"), ("Shift", "Hold"), ("Click", "Face or edge"),
            cube=True)),
+    ("<b>Click a curve</b> to see its control points.<br>"
+     "Point at the curve, then <b>double-click or Alt+click</b> to add "
+     "one there.",
+     _keys(("Click", "Show points"), ("2x", "Add a point"),
+           ("Alt", "Or Alt+click"), sample="curve")),
     ("<b>Up here</b>: view, zoom, hide and lock. "
      "<b>Right-click</b> for show and unlock.", _view_strip),
     ("<b>Structure</b> shows your blocks and groups as a tree.<br>"
      "<b>Click a row</b> to select it.", _structure_tab),
     ("<b>Joints</b> let parts turn and slide.<br>Join two with Hinge or "
      "Slider, then <b>drag here</b> to move them.", _joints_tab),
+    ("<b>Motors</b> run joints by themselves.<br>Set <b>Motor</b> under "
+     "a joint's limits, then <b>click Play</b>.", _play_button),
     ("<b>Click here</b> to change the units of the drawing.",
      _units_button),
     ("<b>Shortcuts</b>: give any command your own key.",
@@ -519,12 +540,18 @@ class TipCard(QFrame):
         while the next tip wants the same."""
         if self._sample is not None and self._sample[0] == which:
             return
+        if (which == "motor" and self._sample is not None
+                and self._sample[0] == "drawer"):
+            self._give_motor()
+            self._sample = ("motor", *self._sample[1:])
+            return
         self._remove_sample()
         scene = getattr(self.window_, "scene", None)
         if which is None or scene is None or scene.all():
             return
         add = {"cube": self._add_cube, "group": self._add_group,
-               "drawer": self._add_drawer}[which]
+               "drawer": self._add_drawer, "motor": self._add_motor,
+               "curve": self._add_curve}[which]
         self._sample = (which, *add(scene))
 
     def _show_page(self, page):
@@ -543,7 +570,7 @@ class TipCard(QFrame):
                 return
             window.show_structure()
             if self._sample is not None:
-                window.structure_panel.tree.expandAll()
+                window.structure_panel.unfold_all()
         elif self._lists_before is not None:
             before, hidden = self._lists_before
             self._lists_before = None
@@ -566,6 +593,17 @@ class TipCard(QFrame):
             layer_id=layer.id)
         scene.notify("layers")
         return [cube.id, plane.id], layer.id
+
+    @staticmethod
+    def _add_curve(scene):
+        """A polyline with its control points on, just in front of the
+        origin, where the card leaves most of it in sight."""
+        from ..core import geometry
+        curve = scene.add(geometry.make_polyline(
+            [(-20, -10, 0), (-8, 0, 0), (6, -10, 0), (20, 0, 0)]),
+            name="Byrdie's polyline")
+        scene.cv_enabled.add(curve.id)
+        return [curve.id], None
 
     @staticmethod
     def _add_cabinet(scene):
@@ -608,6 +646,17 @@ class TipCard(QFrame):
         joints.all_home(scene)
         return [cabinet.id, drawer.id], layer_id
 
+    def _add_motor(self, scene):
+        """The drawer on its slider with a motor, to open and shut."""
+        out = self._add_drawer(scene)
+        self._give_motor()
+        return out
+
+    def _give_motor(self):
+        from ..core import joints
+        scene = self.window_.scene
+        joints.change(scene, scene.joints[-1].id, motor=(6.0, ""))
+
     def _remove_sample(self):
         if self._sample is None:
             return
@@ -615,13 +664,14 @@ class TipCard(QFrame):
         self._sample = None
         scene = self.window_.scene
         active = self.window_.processor.active
-        if active is not None and active.name == "pose":
+        if active is not None and active.name in ("pose", "play"):
             self.window_.processor.cancel()
         self.window_.selection.live_preview = None
         scene.joints = _without(scene.joints, ids)
         self.window_.selection.set_subobjects(
             e for e in self.window_.selection.subobjects if e[0] not in ids)
         self._forget_sample(ids, layer_id)
+        scene.cv_enabled.difference_update(ids)
         scene.remove_many(ids)
         if any(la.id == layer_id for la in scene.layers.all()):
             if scene.layers.current_id == layer_id:

@@ -102,7 +102,8 @@ def test_live_path_commands_offer_one_picker_at_the_path_step(
     messages = []
     window.ctx.add_echo_listener(messages.append)
 
-    def cancel_picker(*, save, title, name="", filters="", directory=""):
+    def cancel_picker(*, save, title, name="", filters="", directory="",
+                      name_filter=""):
         calls.append({"save": save, "title": title, "name": name,
                       "filters": filters})
         return ""
@@ -201,3 +202,31 @@ def test_export_with_nothing_picked_asks_for_objects(window):
     window.run_command("export")
 
     assert isinstance(window.processor.request, SelectReq)
+
+
+def test_export_remembers_folder_and_format_until_the_app_closes(
+        window, monkeypatch, tmp_path):
+    from blackbyrd3d.commands import file as file_cmds
+    for key in ("folder", "ext", "filter"):
+        monkeypatch.setitem(file_cmds._last_export, key, "")
+    monkeypatch.setattr(fileio, "export_file", lambda *_a, **_kw: None)
+    monkeypatch.setattr(window, "_export_showing_progress",
+                        lambda *_a, **_kw: None)
+    box = window.scene.add(g.make_box((0, 0, 0), 10, 10, 10))
+    calls = []
+
+    def pick(**kwargs):
+        calls.append(kwargs)
+        window._picked_filter = "Rhino 7 (*.3dm)"
+        return str(tmp_path / "for-colleague.3dm")
+
+    monkeypatch.setattr(window, "_pick_file", pick)
+    for _ in range(2):
+        window.selection.set([box.id])
+        window.run_command("export")
+
+    assert len(calls) == 2
+    second = calls[1]
+    assert os.path.dirname(second["name"]) == str(tmp_path)
+    assert second["name"].endswith(".3dm")
+    assert second["name_filter"] == "Rhino 7 (*.3dm)"

@@ -110,34 +110,67 @@ def cmd_srfpt(ctx):
 
 
 def _extrude_direction(ctx, objs):
-    """A flat surface goes out along its own normal, the rest along the
-    CPlane's, so a standing plane grows sideways rather than up its face."""
-    n = g.flat_normal(objs[0].shape) if objs[0].kind == "surface" else None
-    if n is None:
-        return tuple(ctx.cplane.normal)
-    if float(np.dot(n, ctx.cplane.normal)) < 0:
-        n = tuple(-v for v in n)
-    return tuple(float(v) for v in n)
+    """Along the normal of the first flat surface or flat curve, so what
+    stands grows sideways rather than up its own plane; the CPlane's when
+    nothing picked has a plane of its own, as a straight line."""
+    up = np.asarray(ctx.cplane.normal, float)
+    for o in objs:
+        n = (g.flat_normal(o.shape) if o.kind == "surface"
+             else g.curve_normal(o.shape))
+        if n is None:
+            continue
+        n = np.asarray(n, float)
+        lean = float(n @ up)
+        if abs(lean) > 1.0 - 1e-12:
+            return tuple(float(v) for v in up)
+        if o.kind == "curve" and abs(lean) < 1e-3:
+            # a standing curve has no front: always the same way, whichever
+            # way it was drawn
+            lean = n[int(np.argmax(np.abs(n)))]
+        return tuple(float(v) for v in (-n if lean < 0 else n))
+    return tuple(float(v) for v in up)
+
+
+def _ask_direction(ctx, automatic):
+    """An axis, two points, or Automatic; None when the points coincide."""
+    axes = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}
+    a = yield PointReq("Start of direction",
+                       extra_options=(*axes, "Automatic"))
+    if a == "Automatic":
+        return automatic
+    if isinstance(a, str):
+        return axes[a]
+    b = yield PointReq("End of direction", rubber_from=a)
+    way = np.subtract(b, a).astype(float)
+    length = float(np.linalg.norm(way))
+    if length < 1e-9:
+        ctx.echo("The two points are the same, direction unchanged.")
+        return None
+    return tuple(float(v) for v in way / length)
+
+
+def _extrudes_flat(obj, direction) -> bool:
+    """Would extruding it that way make nothing but a flat overlap?"""
+    from ..core.text import TextShape
+    text = isinstance(obj.shape, TextShape)
+    if not text and g.sweep_adds_nothing(obj.shape, direction):
+        return True
+    if obj.kind == "curve" and (text or g.is_closed_curve(obj.shape)):
+        n = g.curve_normal(obj.shape)
+        return n is not None and abs(float(np.dot(n, direction))) < 1e-6
+    return False
 
 
 @command("extrude", aliases=("ext", "extrudecrv", "extrudesrf"))
 def cmd_extrude(ctx):
     """Extrude curves or surfaces straight out, by dragging or typing a
-    distance; Cap, BothSides and KeepOriginal options."""
+    distance. Flat ones go out along their own normal; Direction sets
+    another way by two points or an axis. Cap, BothSides and KeepOriginal
+    options."""
     from ..core.text import TextShape
-    curves = yield SelectReq("Select curves or surfaces to extrude",
+    picked = yield SelectReq("Select curves or surfaces to extrude",
                              kinds=("curve", "surface"))
-    closed = any(isinstance(c.shape, TextShape) or g.is_closed_curve(c.shape)
-                 for c in curves)
-    direction = _extrude_direction(ctx, curves)
-    flat = [c for c in curves if not isinstance(c.shape, TextShape)
-            and g.sweep_adds_nothing(c.shape, direction)]
-    if flat:
-        ctx.echo(f"Left out, as extruding would add nothing to what lies "
-                 f"along the direction: {', '.join(c.name for c in flat)}.")
-        curves = [c for c in curves if c not in flat]
-        if not curves:
-            return
+    automatic = direction = _extrude_direction(ctx, picked)
 
     def _make(dist, cap):
         both = ctx.opt("BothSides", "No") == "Yes"
@@ -150,11 +183,6 @@ def cmd_extrude(ctx):
             shapes.append(shape)
         return g.extrude_profiles(shapes, direction,
                                   dist * (2 if both else 1), cap=cap)
-
-    choices = {"BothSides": ["No", "Yes"], "KeepOriginal": ["Yes", "No"]}
-    if closed:
-        choices = {"Cap": ["Yes", "No"], **choices}
-    base = g.centroid(curves[0].shape)
 
     def _cap():
         return closed and ctx.opt("Cap", "Yes") == "Yes"
@@ -175,12 +203,31 @@ def cmd_extrude(ctx):
         except g.GeometryError:
             return None
 
-    dp = yield PointReq(
-        "Extrusion distance (click, or type a number)",
-        axis_lock=(base, direction),
-        number_from=aimed_along(ctx, base, direction),
-        rubber_from=base, choices=choices,
-        preview_fn=_preview)
+    while True:
+        flat = [c for c in picked if _extrudes_flat(c, direction)]
+        curves = [c for c in picked if c not in flat]
+        if flat:
+            ctx.echo(f"Left out, as extruding would add nothing to what lies "
+                     f"along the direction: {', '.join(c.name for c in flat)}.")
+        if curves:
+            closed = any(isinstance(c.shape, TextShape)
+                         or g.is_closed_curve(c.shape) for c in curves)
+            base = g.centroid(curves[0].shape)
+            choices = {"BothSides": ["No", "Yes"],
+                       "KeepOriginal": ["Yes", "No"]}
+            if closed:
+                choices = {"Cap": ["Yes", "No"], **choices}
+            dp = yield PointReq(
+                "Extrusion distance (click, or type a number)",
+                axis_lock=(base, direction),
+                number_from=aimed_along(ctx, base, direction),
+                rubber_from=base, choices=choices,
+                extra_options=("Direction",),
+                preview_fn=_preview)
+            if dp != "Direction":
+                break
+        way = yield from _ask_direction(ctx, automatic)
+        direction = way or direction
     dist = _dist_of(dp)
     if abs(dist) < 1e-9:
         ctx.echo("Zero distance — nothing extruded.")

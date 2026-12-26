@@ -54,7 +54,9 @@ def test_each_tip_points_at_something(open_window):
 def test_tips_go_from_the_basics_outwards(open_window):
     texts = [text for text, _where in byrdie_tips.TIPS]
     order = ["F1 to F4", "show or hide tools", "variant", "view title",
-             "F5 to F9", "Ctrl+Shift+click", "Up here", "blocks and groups", "Joints", "units", "Shortcuts", "Aliases",
+             "F5 to F9", "Ctrl+Shift+click", "Click a curve",
+             "Up here", "blocks and groups", "Joints", "Motors", "units",
+             "Shortcuts", "Aliases",
              "Good luck"]
     at = [next(i for i, t in enumerate(texts) if key in t) for key in order]
     assert at == list(range(len(order)))
@@ -92,7 +94,7 @@ def test_display_modes_tip_brings_a_cube_and_takes_it_away(open_window):
     card.btn_next.click()
     _settle()
     assert window.scene.all() == [cube, plane], "Kept to pick parts of"
-    card.btn_next.click()
+    card.show_tip(_tip("Up here"))
     _settle()
     assert not window.scene.all()
     assert len(window.scene.layers.all()) == layers
@@ -120,6 +122,24 @@ def test_undo_does_not_bring_the_tried_cube_back(open_window):
     _settle()
     assert not window.scene.all()
     assert len(window.scene.layers.all()) == layers
+
+
+def test_the_control_point_tip_brings_a_curve_to_try_it_on(open_window):
+    from blackbyrd3d.core import geometry
+    window = open_window()
+    card = byrdie_tips.show_tips(window, _tip("Alt+click"))
+    _settle()
+    curve, = window.scene.all()
+    assert curve.id in window.scene.cv_enabled
+    window.history.checkpoint("add control point")
+    window.scene.replace_shape(
+        curve.id, geometry.insert_knots_at_spans(curve.shape))
+    card.btn_next.click()
+    _settle()
+    assert not window.scene.all() and not window.scene.cv_enabled
+    window.history.undo()
+    _settle()
+    assert not window.scene.all()
 
 
 def test_no_cube_when_the_drawing_has_something(open_window):
@@ -166,8 +186,9 @@ def test_the_structure_tip_shows_a_group_unfolded(open_window):
     assert len(scene.joints) == 1, "On to Joints, with the same drawer"
     assert all(o.group_id is None for o in scene.all())
     assert scene.all()[1].bbox()[0] == pytest.approx(box[0], abs=1e-5)
-    card.btn_next.click()
-    _settle()
+    for _tip_after in ("Motors", "units"):
+        card.btn_next.click()
+        _settle()
     assert not scene.all() and tabs.currentIndex() == page
 
 
@@ -205,6 +226,11 @@ def test_the_joints_tip_brings_a_drawer_that_slides(open_window):
     assert scene.get(drawer.id).bbox()[0][1] < before[0][1] - 4, "Opens"
     card.btn_next.click()
     _settle()
+    assert [o.id for o in scene.all()] == [cabinet.id, drawer.id], \
+        "On to Motors, with the same drawer"
+    assert scene.joints[0].motor == (6.0, "")
+    card.btn_next.click()
+    _settle()
     assert not scene.all() and not scene.joints
     assert len(scene.layers.all()) == layers
     assert tabs.currentIndex() == page
@@ -234,6 +260,27 @@ def test_the_joints_tip_leaves_a_drawing_alone(open_window):
     _settle()
     assert len(window.scene.all()) == 1 and not window.scene.joints
     assert card.glow.isVisible(), "At the tab, with no joint to show"
+
+
+def test_the_motors_tip_brings_a_drawer_to_play(open_window):
+    from PySide6.QtTest import QTest
+    window = open_window()
+    scene = window.scene
+    card = byrdie_tips.show_tips(window, _tip("Motors"))
+    _settle()
+    (joint,) = scene.joints
+    assert joint.motor == (6.0, "")
+    button = window.joints_panel.play_button
+    centre = button.mapTo(window, button.rect().center())
+    assert card.glow.isVisible() and card.glow.geometry().contains(centre)
+    button.click()
+    QTest.qWait(300)
+    assert window.processor.active.name == "play"
+    assert scene.joints[0].value() != 4.5, "The drawer moves"
+    card.btn_next.click()
+    _settle()
+    assert window.processor.active is None
+    assert not scene.all() and not scene.joints
 
 
 def test_the_units_tip_glows_at_the_units_button(open_window):

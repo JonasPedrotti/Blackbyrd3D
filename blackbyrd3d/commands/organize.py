@@ -301,7 +301,7 @@ def _at_origin(scene, obj, origin):
 FROM_FILE = "FromFile"
 
 
-@command("insert")
+@command("insert", checked=False)
 def cmd_insert(ctx):
     """Insert a copy of a block at a point: one of the drawing's blocks, or
     FromFile, which makes a block of a model or point cloud file. That file
@@ -422,7 +422,7 @@ def cmd_blocklist(ctx):
 @command("count", mutates=False)
 def cmd_count(ctx):
     """Count objects: totals by block, kind and layer (for takeoffs)."""
-    objs = ctx.scene.visible_objects()
+    objs = ctx.scene.shown_objects()
     by_block = {}
     by_kind = {}
     for o in objs:
@@ -484,12 +484,15 @@ def cmd_pointcloud(ctx):
         ctx.echo(f"{o.name}: {thinned.count:,} points kept.")
 
 
-@command("meshtobrep")
+@command("meshtobrep", checked=False)
 def cmd_meshtobrep(ctx):
     """Convert mesh objects into BREP objects. With MergeFaces=Yes, coplanar
-    triangles become one flat face each and faceted holes, bosses, rounded
+    triangles become one flat face each, faceted holes, bosses, rounded
     corners, countersinks, domes and fillets become exact cylinders, cones,
-    spheres and tori; a closed mesh becomes a solid."""
+    spheres and tori, faceted walls extruded from a curve, such as gear
+    flanks, become one spline face each, and so does a fillet along such a
+    wall's edge, also where it meets other fillets in a mitre; a closed mesh
+    becomes a solid."""
     objs = yield SelectReq("Select meshes to convert", kinds=("mesh",),
                            choices={"MergeFaces": ["Yes", "No"]})
     merge = ctx.opt("MergeFaces", "Yes") == "Yes"

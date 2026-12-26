@@ -44,6 +44,12 @@ def acquire(key: Any, build: Callable[[], Any]) -> Any:
     return entry.buffers
 
 
+def held(key: Any) -> Any:
+    """The buffers for `key` if they are up already, else None. No claim."""
+    entry = _SHARED.get(key)
+    return None if entry is None else entry.buffers
+
+
 def release(key: Any) -> None:
     """Give up one claim on `key`, freeing the buffers with the last one.
 

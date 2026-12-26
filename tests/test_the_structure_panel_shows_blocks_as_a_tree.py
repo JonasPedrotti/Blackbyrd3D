@@ -45,6 +45,8 @@ def _assembly():
 
 
 def _tree(panel) -> list:
+    panel._all_items()              # rows of folded groups are made on demand
+
     def walk(item):
         return (item.text(0), [walk(item.child(i))
                                for i in range(item.childCount())])
@@ -118,7 +120,7 @@ def test_the_padlock_locks_and_undo_unlocks():
 def test_the_filter_keeps_a_match_and_the_rows_above_it():
     _scene, _selection, panel, _objs = _assembly()
     panel.search.setText("shank 2")
-    shown = [item.text(0) for item in panel._all_items()
+    shown = [item.text(0) for item in panel._all_items(fill=False)
              if not item.isHidden()]
     assert sorted(shown) == ["Base", "Screw #2", "Shank 2"]
 
@@ -269,3 +271,33 @@ def test_a_moved_shape_does_not_walk_the_whole_tree(monkeypatch):
     scene.replace_shape(obj.id, g.make_box((5, 0, 0), 1, 1, 1))
     QApplication.processEvents()
     assert walks == []
+
+
+def _made(panel):
+    return {item.text(0) for item in panel._all_items(fill=False)}
+
+
+def test_a_folded_group_makes_its_rows_when_they_are_wanted():
+    scene, selection, panel, objs = _assembly()
+    assert _made(panel) == {"Base", "Curve"}
+    selection.set([o.id for o in list(objs.values())[:3]])
+    assert _made(panel) == {"Base", "Curve"}, "Picked whole it stays folded"
+    base = panel.tree.topLevelItem(0)
+    base.setExpanded(True)
+    assert _made(panel) == {"Base", "Curve", "Plate", "Screw #1", "Screw #2"}
+    base.setExpanded(False)
+    panel.rebuild()
+    assert _made(panel) == {"Base", "Curve"}
+    selection.set([objs["screw2"].id])
+    assert "Shank 2" not in _made(panel) and "Screw #2" in _made(panel)
+    assert panel.tree.topLevelItem(0).isExpanded()
+
+
+def test_the_filter_finds_what_a_folded_group_holds():
+    _scene, _selection, panel, _objs = _assembly()
+    panel.search.setText("shank 2")
+    shown = {item.text(0) for item in panel._all_items(fill=False)
+             if not item.isHidden()}
+    assert shown == {"Base", "Screw #2", "Shank 2"}
+    panel.search.setText("")
+    assert not any(item.isHidden() for item in panel._all_items())

@@ -989,12 +989,12 @@ class LayersPanel(QWidget):
         if not ids:
             return
         self.history.checkpoint("copy to layer")
-        scene = self.scene
+        scene, regroup = self.scene, {}
         with scene.batched():
             for i in ids:
                 o = scene.get(i)
                 shape = o.shape.copy() if o.kind == "picture" else o.shape
-                made = scene.add_from(shape, o)
+                made = scene.add_from(shape, o, regroup)
                 scene.update(made.id, layer_id=layer_id, name=o.name)
         scene.notify("layers")
 

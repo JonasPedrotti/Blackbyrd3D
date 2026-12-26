@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPushButton, QVBox
 from .client import AiError
 from .codex_client import CodexServer
 from ..ui.workspace_icons import workspace_icon
+from ..utils.ui_thread import poster
 
 
 class AccountConnection(QWidget):
@@ -98,16 +99,15 @@ class AccountConnection(QWidget):
         self.check_account.setEnabled(False)
         self.sign_in.setEnabled(False)
 
+        post = poster(self)
+
         def run():
             try:
                 result, error = fn(), ""
             except Exception as exc:
                 result, error = None, str(exc)
-            try:
-                self._completed.emit(generation, operation, result, error)
-            except RuntimeError:
-                # The owning window may have been deleted during the request.
-                pass
+            post(lambda widget: widget._completed.emit(
+                generation, operation, result, error))
 
         threading.Thread(target=run, daemon=True).start()
 

@@ -22,10 +22,6 @@ performance get smoothed out along the way.
 - Linux: let a torn-off Wyrm window be dragged by its title bar again after
   it was docked once, and centre dialogs on COSMIC, which places windows
   itself.
-- Draw on a face: the first point of a drawing command takes the plane of
-  the flat face under the cursor.
-- `splitface` and `insetface`: split a face or inset it without the object
-  falling apart.
 
 ## 2. Expanding the base
 
@@ -34,12 +30,6 @@ into missing tools. That means the core modelling commands that are still
 missing, more dimensions, annotations and layout tools, and better import
 and export for common file formats.
 
-- Draft angles on single faces: `draftangle` for the faces you pick, with a
-  pull direction and neutral plane of your choice.
-- Draft analysis with a pull direction and parting plane of your choice, so
-  faces on the other mould half no longer show as undercuts.
-- Export a ready to render scene for Blender and Cycles, with cameras,
-  lights and materials.
 - An anaglyph stereo view for red and cyan glasses, with adjustable eye
   separation and focal length.
 - Translations of the interface into other languages.
@@ -58,13 +48,9 @@ graphs and clearer feedback when something fails.
 
 ## 4. Assembly
 
-Mate, Hinge, Slider and Pose are there. Next, moving a mechanism gets easier.
+Mate, Hinge, Slider, Gear, Pose with Shift+drag for a whole chain, and
+motors with Play are there. Next, moving a mechanism gets easier.
 
-- Gears and racks: one joint drives another at a ratio, in either direction.
-- Motors: a hinge or slider that runs at a constant speed or follows a
-  function.
-- Inverse kinematics: pull the last part of a chain, such as the bucket of
-  an excavator arm, and all the joints before it follow.
 - Send a part to a target point and let the joints work out how to get there.
 - Cams: a follower that moves along a given curve.
 
@@ -83,11 +69,26 @@ Laser cutting and engraving, primarily for **Ruida controllers**.
 Basic CNC toolpaths, primarily for **GRBL** controllers, including the
 popular Arduino Nano based boards.
 
+You pick your machine once, and Blackbyrd3D only shows what that machine
+needs. Simple jobs stay simple, more detail is there when you ask for it.
+
 - Simple 2D and 2.5D toolpaths: profiles, pockets and drilling.
 - Tool and material settings with sensible defaults.
 - G-code output that GRBL understands, and a preview of the toolpath.
 - Run G-code on a machine modelled in Blackbyrd3D, such as a 3D printer, and
   watch its axes move.
+- Robot arms, such as the Dobot Nova 5, as another machine: the same simple
+  2.5D workflow with the tool held upright, and the workpiece measured once
+  in a guided step.
+- More detail for robot arms only on request: a tilted tool, orientation
+  along a surface, single poses, and the real robot moving live in the
+  viewport.
+- Paths a tool runs along, the same for every machine: picked as edges,
+  drawn on the parts or found where parts meet, the tool angled half way
+  between the two faces and tipped along the path. Welding seams with a
+  robot arm come first, then a program for the robot.
+- Five-axis milling on the same paths, with the machine chosen once and the
+  same steps from path to program.
 
 Ideas and requests are welcome on
 [GitHub](https://github.com/JonasPedrotti/Blackbyrd3D).

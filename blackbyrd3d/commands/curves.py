@@ -1,5 +1,7 @@
 """Curve creation commands."""
 
+import math
+
 import numpy as np
 
 from ..core import geometry as g
@@ -113,13 +115,24 @@ def _direction(origin, p):
     return d if sum(c * c for c in d) > 1e-18 else None
 
 
+def _bendable_line(a, b, degree):
+    """A straight curve of `degree` with its control points spread evenly
+    between the two ends, ready to be pulled into shape."""
+    if math.dist(a, b) < g.tight():
+        raise g.GeometryError("Curve endpoints are coincident")
+    return g.make_control_curve(
+        [tuple(p + (q - p) * i / degree for p, q in zip(a, b))
+         for i in range(degree + 1)], degree=degree)
+
+
 def _draw_curve(ctx, build, *, start_prompt, next_prompt, noun, **kw):
     """The click loop Curve and InterpCrv share, with the tangent options.
 
     StartTangent is offered right after the first point and asks for the
     direction the curve leaves it in. EndTangent comes once there are two
     points: it asks for the direction the curve arrives at the last one,
-    and that finishes the curve.
+    and that finishes the curve. Two points alone make a straight curve
+    that still has its control points in between.
     """
     pts = []
     t0 = None
@@ -129,6 +142,9 @@ def _draw_curve(ctx, build, *, start_prompt, next_prompt, noun, **kw):
         return {} if degree is None else {"degree": degree}
 
     def make(points, **extra):
+        if len(points) == 2 and not any(extra.values()):
+            # 25 is the highest degree OCCT builds
+            return _bendable_line(*points, min(degree or 3, 25))
         return build(points, **opts_kw(), **extra)
 
     while True:
@@ -196,7 +212,7 @@ def cmd_curve(ctx):
     yield from _draw_curve(
         ctx, g.make_control_curve, degree=3,
         start_prompt="Start of curve", next_prompt="Next control point",
-        noun=lambda n: f"from {n} control points")
+        noun=lambda n: f"from {n} points")
 
 
 @command("interpcrv", aliases=("interpcurve",), space="any")
@@ -517,9 +533,10 @@ def _rect_from_edge(ctx):
 
     The corner-to-corner rectangle stands square to the plane's axes; this
     one takes the first side as drawn and hangs the width off whichever
-    side of it you point. The width is taken in space, square off the
-    edge, so Ctrl+click on one of its ends and a height picked above it
-    stands the rectangle upright. A typed width lies on the plane.
+    side of it you point, the pick held to the line square to the edge
+    through its end. Ctrl lifts that hold and stands an axis up instead,
+    so Ctrl+click on one of its ends and a height picked above it stands
+    the rectangle upright. A typed width lies on the plane.
     """
     a = yield PointReq("Start of edge")
     cp = ctx.cplane          # after the pick: it may have entered a detail
@@ -546,6 +563,7 @@ def _rect_from_edge(ctx):
 
     wp = yield PointReq(
         "Width (click, or type a number; Ctrl+click an end to stand it up)",
+        axis_lock=(tuple(b), tuple(float(c) for c in side)), lift_ok=True,
         number_from=square_off(ctx, a, b, side),
         rubber_pts=[a, b], newest_snaps=True, preview_fn=_lean_to)
     shape = _lean_to(wp)
@@ -639,6 +657,7 @@ def cmd_closecrv(ctx):
             done += 1
         except g.GeometryError as exc:
             ctx.echo(f"{o.name}: {exc}")
+    ctx.select_result(objs)
     ctx.echo(f"Closed {done} curve(s).")
 
 
@@ -699,16 +718,90 @@ def cmd_divide(ctx):
     ctx.echo(f"Placed {total} division points.")
 
 
+def _held_curves(ctx) -> list:
+    """(shape, (obj_id, edge index or None)) of the curves and
+    Ctrl+Shift-picked edges held before the command, in picking order."""
+    out = []
+    for o in ctx.selection.objects():
+        if o.kind == "curve":
+            out.append((o.shape, (o.id, None)))
+    for obj_id, kind, idx in ctx.selection.subobjects:
+        obj = ctx.scene.get(obj_id)
+        if kind != "edge" or obj is None:
+            continue
+        edges = g.edges_of(obj.shape)
+        if 0 <= idx < len(edges):
+            out.append((edges[idx], (obj_id, idx)))
+    return out
+
+
+def _curve_or_edge(ctx, prompt):
+    """Ask for a curve or an edge, as `_held_curves` gives them."""
+    while True:
+        picked = yield SelectReq(prompt, kinds=("curve", "solid", "surface"),
+                                 max_count=1, want_edge=True,
+                                 allow_preselected=False)
+        obj = picked[0]
+        if obj.kind == "curve" and obj.id not in ctx.pick_edges:
+            return obj.shape, (obj.id, None)
+        idx = ctx.pick_edges.get(obj.id)
+        edges = g.edges_of(obj.shape)
+        if idx is not None and 0 <= idx < len(edges):
+            return edges[idx], (obj.id, idx)
+        ctx.echo("Pick a curve or an edge.")
+
+
+def _keep_lit(ctx, sources):
+    """Leave the curves and edges picked so far selected."""
+    marks = [m for _, m in sources]
+    ctx.selection.set([oid for oid, idx in marks if idx is None])
+    ctx.selection.set_subobjects(
+        [(oid, "edge", idx) for oid, idx in marks if idx is not None])
+
+
+_TWEEN_STICKY = {"n": 1, "Group": "No"}   # kept until the program closes
+
+
 @command("tweencurves", aliases=("tween",))
 def cmd_tweencurves(ctx):
-    """Curves in even steps between two curves."""
+    """Curves in even steps between two curves or edges. Curves selected
+    and edges Ctrl+Shift-picked beforehand are taken as they are."""
     from .base import IntReq
-    first = yield SelectReq("Select first curve", kinds=("curve",),
-                            max_count=1)
-    second = yield SelectReq("Select second curve", kinds=("curve",),
-                             max_count=1, allow_preselected=False)
-    n = yield IntReq("Number of tween curves", default=1, minimum=1)
-    curves = g.tween_curves(first[0].shape, second[0].shape, int(n))
-    for c in curves:
-        ctx.scene.add(c, layer_id=first[0].layer_id)
+    held = _held_curves(ctx)
+    if len(held) > 2:
+        held = []
+    first = held[0] if held else (
+        yield from _curve_or_edge(ctx, "Select first curve or edge"))
+    _keep_lit(ctx, [first])
+    second = held[1] if len(held) > 1 else (
+        yield from _curve_or_edge(ctx, "Select second curve or edge"))
+    _keep_lit(ctx, [first, second])
+
+    def preview(count):
+        if int(count) < 1:
+            return None
+        return g.make_compound(
+            g.tween_curves(first[0], second[0], int(count)))
+
+    group = _TWEEN_STICKY["Group"]
+    choices = {"Group": [group, "Yes" if group == "No" else "No"]}
+    req = IntReq("Number of tween curves", default=_TWEEN_STICKY["n"],
+                 minimum=1, choices=choices,
+                 preview_fn=preview)
+    req.ghost_faint = True
+    n = yield req
+    _TWEEN_STICKY["n"] = int(n)
+    _TWEEN_STICKY["Group"] = ctx.opt("Group", group)
+    try:
+        curves = g.tween_curves(first[0], second[0], int(n))
+    except g.GeometryError as exc:
+        ctx.echo(f"TweenCurves: {exc}")
+        return
+    made = [ctx.scene.add(c) for c in curves]
+    if _TWEEN_STICKY["Group"] == "Yes" and len(made) > 1:
+        import uuid
+        gid = uuid.uuid4().hex[:8]
+        with ctx.scene.batched():
+            for o in made:
+                ctx.scene.update(o.id, group_id=gid)
     ctx.echo(f"Created {len(curves)} tween curve(s).")

@@ -22,7 +22,7 @@ from ..core.layers import (DEFAULT_CUT_LINE_WIDTH, DEFAULT_LAYER_ID,
 
 # The newest version this reader understands. Anything newer is refused
 # with the version it asks for, never a traceback.
-FORMAT_VERSION = 16
+FORMAT_VERSION = 17
 # What a document with none of the version-3 kinds is written as.
 PLAIN_VERSION = 2
 # The Blackbyrd3D release a version-3 file asks its reader to be.
@@ -382,6 +382,15 @@ def _save_scene(scene, path, thumbnail, progress, display_meshes=True):
     if any(bd.get("link") for bd in doc["block_defs"].values()):
         doc["version"] = 16
         doc["requires"] = "0.21.0"
+    # A release before sections drops which drawings and details are a
+    # section's, and cannot read a dimension that reads from behind.
+    if (any(od.get("in_section") for od in objects)
+            or any(d.section for lay in scene.layouts for d in lay.details)
+            or any(isinstance(shape, DimensionShape)
+                   and shape.style["from_normal"]
+                   for shape in new_shapes + in_blocks)):
+        doc["version"] = 17
+        doc["requires"] = "0.22.0"
     _write_container(doc, path, thumbnail, blobs, progress.part(0.4, 1.0))
 
 
@@ -405,8 +414,8 @@ def _block_defs_to_json(scene, packed: list, keep_meshes: bool,
             continue
         entry = {"name": bd["name"],
                  "shapes": [base64.b64encode(
-                     geometry.shape_to_bytes(s)).decode("ascii")
-                     for s in bd["shapes"]]}
+                     geometry.shape_to_bytes(s, triangles=False)
+                     ).decode("ascii") for s in bd["shapes"]]}
         for key in ("names", "colors"):
             if bd.get(key):
                 entry[key] = [list(v) if isinstance(v, tuple) else v
@@ -455,11 +464,12 @@ def _object_to_json(obj, linked=None) -> dict:
                         if obj.hatch_style else None),
         "user_text": (dict(obj.user_text) if obj.user_text
                       else None),
+        **({"in_section": obj.in_section} if obj.in_section else {}),
         "group": obj.group_id,
         "block": obj.block_id,
         "brep": (None if obj.kind == "mesh" or placed is not None else
                  base64.b64encode(geometry.shape_to_bytes(
-                     obj.shape)).decode("ascii")),
+                     obj.shape, triangles=False)).decode("ascii")),
         "mesh": (_mesh_to_json(obj.shape)
                  if obj.kind == "mesh" and placed is None else None),
         **({"instance": {"member": obj.block_member,
@@ -722,6 +732,10 @@ def merge_scene(scene, path: str, notes: list | None = None,
                    if getattr(source, f) != getattr(obj, f)}
         if carried:
             scene.update(obj.id, **carried)
+    for source in incoming.all():
+        if source.in_section in new_id:
+            scene.update(new_id[source.id],
+                         in_section=new_id[source.in_section])
     # History records rebuild objects from their inputs, so they follow the
     # objects to their new ids.
     for record in incoming.history_records:
@@ -984,9 +998,11 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None,
         obj = scene.add(shape, name=od["name"],
                         layer_id=id_map.get(od["layer"], "default"),
                         obj_id=od.get("id"))
-        if stored_mesh and od.get("display") is not None:
-            obj._mesh = stored_mesh(od["display"])
         box = od.get("bbox")
+        if stored_mesh and od.get("display") is not None:
+            mesh = stored_mesh(od["display"])
+            if not _mesh_off_its_shape(obj, mesh, box):
+                obj._mesh = mesh
         if box and len(box) == 6 and obj.shape_ready:
             obj._bounds = (obj.shape, (tuple(box[:3]), tuple(box[3:])))
         if od.get("id"):
@@ -1000,6 +1016,8 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None,
             updates["material"] = dict(od["material"])
         if od.get("clip_plane"):
             updates["clip_plane"] = dict(od["clip_plane"])
+        if od.get("in_section"):
+            updates["in_section"] = str(od["in_section"])
         if od.get("annotation"):
             updates["annotation"] = dict(od["annotation"])
         if od.get("linetype") and od["linetype"] != "ByLayer":
@@ -1085,6 +1103,24 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None,
     scene.trajectories = list(doc.get("trajectories", []))
     scene.session = doc.get("session") or None
     _drop_unsaved_default(scene, doc, id_map)
+
+
+def _mesh_off_its_shape(obj, mesh, box) -> bool:
+    """Whether a solid's or a surface's stored mesh reaches out of the box
+    its shape was saved with. Such a mesh lies on its shape, so it cannot,
+    but one turned at survey coordinates by 0.21.0 or older was saved
+    millimetres beside it; it is meshed again."""
+    import numpy as np
+    if (mesh is None or obj.kind not in ("solid", "surface")
+            or not box or len(box) != 6):
+        return False
+    bounds = mesh.bounds()
+    if bounds is None:
+        return False
+    lo, hi = np.asarray(box[:3], float), np.asarray(box[3:], float)
+    slack = 1e-5 * float(np.linalg.norm(hi - lo)) + 1e-6
+    return bool((np.asarray(bounds[0]) < lo - slack).any()
+                or (np.asarray(bounds[1]) > hi + slack).any())
 
 
 def _stored_meshes(blobs):

@@ -134,9 +134,10 @@ def test_the_hatch_keeps_to_the_plane_and_steps_in_doublings():
     for p in periods:
         assert math.log2(p) == pytest.approx(round(math.log2(p)))
     assert len(periods) <= 3
-    near = caps.hatch_period(2.5, 2.0) * 2.0      # its period in pixels
     target = 2.5 * caps.CAP_PX_PER_MM
-    assert target / math.sqrt(2) - 1e-9 <= near <= target * math.sqrt(2)
+    for ppu in np.linspace(1, 4, 40):
+        px = caps.hatch_period(2.5, ppu) * ppu    # its period in pixels
+        assert target - 1e-9 <= px < 2 * target, "never closer than asked"
 
 
 def test_no_period_without_a_scale_to_read():

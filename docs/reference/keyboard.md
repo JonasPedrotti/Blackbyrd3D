@@ -132,11 +132,15 @@ or enter a signed distance such as `-25mm`. Add `! _Move _Vertical` or
   separate, so the click cannot mean one rather than the other.
 - **Something behind something else** is picked in front, as always. To
   reach past it, **hold the button still** for a moment or **Alt-click**:
-  the same list, this time of everything under the cursor.
+  the same list, this time of everything under the cursor. On a curve
+  showing its control points, Alt-click adds a point instead.
 - **Object snaps** — end, mid, center, quadrant, intersection, apparent
   intersection, perpendicular, nearest — toggle on the **osnap bar** under
   the command line. They keep working while a direction is held: the point
   lands on the locked line beside whatever the snap found.
+- **Int** is where two curves meet, and where an edge or a curve passes
+  through a face of another object: with two solids pushed into each other,
+  the points where the edges of one go into the other.
 - **AppInt** is the crossing you can see but cannot touch: where a rafter
   passes over a wall in a Top view the two never meet, so **Int** has
   nothing there, and **AppInt** gives you the point anyway, on whichever
@@ -161,6 +165,7 @@ or enter a signed distance such as `-25mm`. Add `! _Move _Vertical` or
 | Shortcut | Action |
 |---|---|
 | ++f10++ / ++f11++ | Show / hide control points (curves *and* surfaces) |
+| Double-click or ++alt++ + click a curve showing its points | Add a control point at the marker under the cursor, without moving the curve. The marker shows the distance along the curve to the nearer neighbour and the snap it is on; it keeps to object snaps on the curve, to the middle between two neighbours and, with grid snap on, to whole grid steps. What is selected stays selected |
 | ++ctrl+shift++ + click | Pick a **face** (push/pull) or **edge** (fillet) of a solid; what the click would take lights up while both keys are held |
 | ++tab++ | While a command wants a point: lock the direction you're aiming in, then type the distance. ++tab++ again releases it |
 | ++ctrl++ + click | While a command wants a point: stand a vertical up from the point you clicked, then type the height (Rhino's elevator mode) |

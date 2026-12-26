@@ -392,3 +392,15 @@ def test_the_hovered_object_lights_up_in_every_pane():
     finally:
         win.mark_saved()
         win.close()
+
+
+def test_a_group_is_one_row_called_group():
+    from blackbyrd3d.ui.object_chooser import chooser_rows
+    scene = Scene()
+    a, b, c, d = _stack(scene, 4)
+    for o in (a, b):
+        scene.update(o.id, group_id="one")
+    scene.update(c.id, group_id="two")
+    rows = chooser_rows(scene, [a.id, b.id, c.id, d.id])
+    assert [r.obj_id for r in rows] == [a.id, c.id, d.id]
+    assert [r.name for r in rows] == ["Group", "Group", "Solid"]

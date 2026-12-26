@@ -1291,6 +1291,82 @@ def _draftanalysis(p):
                         (((14.5, 19), (19.5, 5)), QColor("#e0605a"))))
 
 
+def _torch(p, a, b):
+    p.save()
+    p.setPen(QPen(_ACCENT, 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    p.drawLine(QPointF(*a), QPointF(*b))
+    p.restore()
+
+
+def _leadangle(p):
+    """A plate and the tool tipped along it."""
+    p.drawLine(QPointF(2.5, 17.5), QPointF(19.5, 17.5))
+    _torch(p, (10, 14.5), (5, 3.5))
+
+
+def _toolangle(p):
+    """A plate and the tool standing on it, with its ring, as the paths
+    show it."""
+    p.drawLine(QPointF(2.5, 18.5), QPointF(19.5, 18.5))
+    _torch(p, (11, 15.5), (7.5, 6))
+    p.save()
+    p.setPen(QPen(_ACCENT, 1.6))
+    p.drawEllipse(QPointF(7, 4.6), 3.6, 1.6)
+    p.restore()
+
+
+def _tool(p):
+    """A tool hanging down, and the ring where it works below its tip."""
+    body = QPainterPath(QPointF(6.5, 2.5))
+    for c in ((15.5, 2.5), (15.5, 9), (12.5, 13.5), (9.5, 13.5), (6.5, 9)):
+        body.lineTo(*c)
+    body.closeSubpath()
+    _part(p, body)
+    p.save()
+    p.setPen(QPen(_ACCENT, 1.6))
+    p.drawLine(QPointF(11, 13.5), QPointF(11, 17))
+    p.drawEllipse(QPointF(11, 18.2), 4.2, 1.6)
+    p.restore()
+
+
+def _simulate(p):
+    """The path, and the tool running along it with a Play mark."""
+    p.drawLine(QPointF(2.5, 18.5), QPointF(19.5, 18.5))
+    _torch(p, (8, 15.5), (4.5, 6))
+    tri = QPainterPath()
+    tri.moveTo(QPointF(12, 5))
+    tri.lineTo(QPointF(19.5, 9.5))
+    tri.lineTo(QPointF(12, 14))
+    tri.closeSubpath()
+    p.save()
+    p.setBrush(QBrush(_ACCENT))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawPath(tri)
+    p.restore()
+
+
+def _path(p):
+    """A part with the way a tool runs across it."""
+    outline = QPainterPath(QPointF(2.5, 17.5))
+    for c in ((8, 6.5), (19.5, 6.5), (14, 17.5)):
+        outline.lineTo(*c)
+    outline.closeSubpath()
+    _part(p, outline)
+    p.save()
+    p.setPen(QPen(_ACCENT, 2.0, Qt.PenStyle.SolidLine,
+                  Qt.PenCapStyle.RoundCap))
+    p.drawLine(QPointF(6.5, 14.5), QPointF(15, 10))
+    _arrowhead(p, (15, 10), (6.5, 14.5), 3.6)
+    p.restore()
+
+
+def _tiltangle(p):
+    """A wall standing on a plate and the tool leant into the corner."""
+    p.drawLine(QPointF(4, 2.5), QPointF(4, 18))
+    p.drawLine(QPointF(4, 18), QPointF(19.5, 18))
+    _torch(p, (7.5, 14.5), (17.5, 4.5))
+
+
 def _part(p, path):
     p.fillPath(path, _FILL)
     p.drawPath(path)
@@ -1350,8 +1426,58 @@ def _pose(p):
     _arms(p, QPointF(11, 12.5), (212, 60), faded=(-32,))
 
 
+def _play(p):
+    """A wheel with the triangle of Play."""
+    _part(p, _cog(QPointF(9.0, 12.0), 6.2, 10))
+    tri = QPainterPath()
+    tri.moveTo(QPointF(12.5, 5.5))
+    tri.lineTo(QPointF(21.0, 11.0))
+    tri.lineTo(QPointF(12.5, 16.5))
+    tri.closeSubpath()
+    p.save()
+    p.setBrush(QBrush(_ACCENT))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawPath(tri)
+    p.restore()
+
+
+def _pause(p):
+    """A wheel with the two bars of Pause."""
+    _part(p, _cog(QPointF(9.0, 12.0), 6.2, 10))
+    p.save()
+    p.setBrush(QBrush(_ACCENT))
+    p.setPen(Qt.PenStyle.NoPen)
+    for x in (13.5, 18.0):
+        p.drawRect(QRectF(x, 5.5, 3.0, 11.0))
+    p.restore()
+
+
+def _cog(centre, r, teeth, turn=0.0):
+    """A gear wheel with its hole."""
+    wheel = _ellipse_path(QRectF(centre.x() - r, centre.y() - r, 2 * r, 2 * r))
+    tooth = QPainterPath()
+    tooth.addRect(QRectF(-1.1, -r - 1.8, 2.2, 2.6))
+    for n in range(teeth):
+        wheel = wheel.united(QTransform().translate(centre.x(), centre.y())
+                             .rotate(turn + 360.0 * n / teeth).map(tooth))
+    hole = 0.35 * r
+    return wheel.subtracted(_ellipse_path(QRectF(
+        centre.x() - hole, centre.y() - hole, 2 * hole, 2 * hole)))
+
+
+def _gear(p):
+    """A big wheel driving a small one."""
+    _part(p, _cog(QPointF(8.2, 13.2), 5.4, 9))
+    p.save()
+    p.setBrush(QBrush(_ACCENT))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawPath(_cog(QPointF(16.6, 6.2), 3.0, 6, 15.0))
+    p.restore()
+
+
 _DRAWERS = {
     "mate": _mate, "hinge": _joint, "slider": _slider, "pose": _pose,
+    "gear": _gear, "play": _play,
     "point": _point, "points": _point, "line": _line, "polyline": _polyline, "curve": _curve, "circle": _circle, "ellipse": _ellipse,
     "arc": _arc, "rectangle": _rect, "text": _text, "extrude": _extrude, "revolve": _revolve,
     "loft": _loft, "planarsrf": _planar, "sweep1": _sweep1, "sweep2": _sweep2,
@@ -1385,6 +1511,9 @@ _DRAWERS = {
     "group": _group, "ungroup": _ungroup,
     "custompreview": _custom_preview,
     "draftangle": _draftangle, "draftanalysis": _draftanalysis,
+    "leadangle": _leadangle, "tiltangle": _tiltangle,
+    "path": _path, "toolangle": _toolangle, "tool": _tool,
+    "simulate": _simulate,
     "detailmove": _detailmove, "scalebar": _scalebar,
     "northarrow": _northarrow,
     "savelayout": _savelayout, "loadlayout": _loadlayout,
@@ -2018,7 +2147,9 @@ _LIST_GLYPHS = {"new": _btn_new, "sublayer": _btn_sublayer,
                 "down": _btn_down, "delete": _btn_delete,
                 "remove": _btn_remove, "home": _btn_home,
                 "limits": _btn_limits, "hinge": _small(_joint),
-                "slider": _small(_slider), "pose": _small(_pose)}
+                "slider": _small(_slider), "pose": _small(_pose),
+                "gear": _small(_gear), "play": _small(_play),
+                "pause": _small(_pause)}
 
 
 def list_icon(name: str) -> QIcon:

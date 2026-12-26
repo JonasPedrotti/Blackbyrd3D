@@ -32,6 +32,7 @@ class Req:
     prompt: str = ""
     choices: dict | None = None      # {"Cap": ["Yes","No"]} option chips
     preview_fn = None                # callable(value) -> shape for ghosts
+    ghost_faint = False              # ghost in thin dark grey, not gold
 
 
 @dataclass
@@ -61,6 +62,8 @@ class PointReq(Req):
     # a ghost shown before the cursor has moved
     standing_ghost: object = None
     axis_lock: tuple | None = None        # (base, dir): pick along this axis
+    # Ctrl may still stand an axis up in place of axis_lock
+    lift_ok: bool = False
     number_from: object = None            # (base, dir) or point-fn: '10' ->
                                           # base+10*dir / number_from(10.0)
     allow_number: bool = False            # bare number returns the float
@@ -196,6 +199,8 @@ class NumberReq(Req):
     minimum: float | None = None
     choices: dict | None = None
     preview_fn: object = None
+    unit: str = ""                        # shown in a popup's box, as "°"
+    extra_options: tuple = ()             # clicked or typed words, returned
 
 
 @dataclass
@@ -249,6 +254,7 @@ class FileReq(TextReq):
     save: bool = False
     title: str = "Choose file"
     filters: str = ""
+    name_filter: str = ""
 
 
 @dataclass
@@ -280,6 +286,7 @@ class OptionReq(Req):
     default: str | None = None
     preview_fn: object = None             # option -> ghost, shown while asked
     gumball: bool = True                  # see SelectReq.gumball
+    read: object = None                   # text -> a value too, None if not
 
 
 @dataclass
@@ -305,6 +312,8 @@ class FormField:
     name: str
     req: Req
     when: object = None
+    icon: str = ""                        # a popup shows this beside it
+    tip: str = ""                         # and says this on hover
 
 
 @dataclass
@@ -326,6 +335,8 @@ class FormReq(Req):
     fields: tuple = ()
     title: str = ""
     preview_fn: object = None
+    # the popup leaves the views free, to turn round what it ghosts
+    modeless: bool = False
 
 
 @dataclass
@@ -367,6 +378,10 @@ class SelectReq(Req):
     # a ghost shown while this prompt is up, over everything if on top
     standing_ghost: object = None
     ghost_on_top: bool = False
+    # A crossing band answers with everything it touched, and
+    # ctx.pick_band(shape) says whether the band touches that shape: Trim
+    # takes away every part a band drawn right to left crosses.
+    want_band: bool = False
     # Ask for an edge: a click on a solid or surface takes the edge under
     # the cursor, and its index lands in ctx.pick_edges.
     want_edge: bool = False
@@ -391,6 +406,12 @@ class SelectReq(Req):
     # Sub-objects held lit while this prompt is up, as (id, kind, index):
     # a face picked before stays gold while the next one is chosen.
     marked: tuple = ()
+    # A click takes the whole group, as outside a command, and Ctrl+Shift
+    # one object of it.
+    whole_groups: bool = False
+    # The object the click would take shows its direction arrows turned
+    # round while the cursor is on it: a path before the click flips it.
+    hover_turned: bool = False
 
 
 def _is_length(text: str, units: str) -> bool:
@@ -433,6 +454,14 @@ class CommandDef:
     # the default is the safe one — a command that never said is not let
     # loose on paper it cannot mean anything about.
     space: str = "model"
+    # Options a command opens on that differ from their first choice. A
+    # change to one is kept for the rest of the session, so the next run
+    # opens on what was last chosen, and a new session on these again.
+    session_options: dict = field(default_factory=dict)
+    # Whether what it leaves is checked for broken geometry (see
+    # _unsound_result). Not for what brings geometry in from outside: an
+    # import is taken as it comes.
+    checked: bool = True
 
 
 _REGISTRY: dict[str, CommandDef] = {}
@@ -441,11 +470,14 @@ _ALIASES: dict[str, str] = {}
 
 def command(name: str, aliases: tuple = (), label: str = "",
             mutates: bool = True, space: str = "model",
-            repeatable: bool = True):
+            repeatable: bool = True, session_options: dict | None = None,
+            checked: bool = True):
     def wrap(fn):
         cd = CommandDef(name=name.lower(), fn=fn, aliases=aliases,
                         label=label or name.capitalize(), mutates=mutates,
-                        space=space, repeatable=repeatable)
+                        space=space, repeatable=repeatable,
+                        session_options=dict(session_options or {}),
+                        checked=checked)
         _REGISTRY[cd.name] = cd
         for a in aliases:
             _ALIASES[a.lower()] = cd.name
@@ -515,6 +547,7 @@ class CommandContext:
         self.pick_faces: dict = {}
         self.pick_edges: dict = {}
         self.pick_parts: dict = {}
+        self.pick_band = None
         self.result_subobjects: list = []
         # set by the replay engine: the plane and aim a headless replay
         # answers with, standing in for the viewport that recorded them
@@ -525,6 +558,9 @@ class CommandContext:
         # every point it asks for after that is on the paper, wherever the
         # click lands (#129).
         self.paper_points = False
+        # Set once a command has taken what is held as its answer instead of
+        # asking: its first point is then a base point, not a drawn one.
+        self.parts_chosen = False
 
     @contextlib.contextmanager
     def progress(self, heading: str, title: str = "Working"):
@@ -635,8 +671,9 @@ class CommandContext:
         shapes = [s for _id, s in self._moved_control_points(held, fn)]
         return geometry.make_compound(shapes) if shapes else None
 
-    def apply_to_control_points(self, held, fn) -> int:
-        """Put every held control point through `fn`; how many moved.
+    def apply_to_control_points(self, held, fn, refused=None) -> int:
+        """Put every held control point through `fn`; how many moved. Why
+        an object would not take it is added to the list `refused`.
 
         The points stay held afterwards. A command that ends by letting go of
         them would be a command you have to pick your way back into before
@@ -644,14 +681,14 @@ class CommandContext:
         again is most of what control point editing is.
         """
         moved = 0
-        for obj_id, shape in self._moved_control_points(held, fn):
+        for obj_id, shape in self._moved_control_points(held, fn, refused):
             self.scene.replace_shape(obj_id, shape)
             moved += len(held[obj_id])
         self.result_subobjects = [(oid, "cv", i)
                                   for oid, idxs in held.items() for i in idxs]
         return moved
 
-    def _moved_control_points(self, held, fn):
+    def _moved_control_points(self, held, fn, refused=None):
         """(obj_id, shape) for each object, its held points through `fn`.
 
         Every point is measured from the shape as it stands and put back one
@@ -674,7 +711,11 @@ class CommandContext:
                     shape = (geometry.move_surface_control_point(shape, i, p)
                              if surface
                              else geometry.move_control_point(shape, i, p))
-            except (geometry.GeometryError, IndexError):
+                if not surface:
+                    geometry.refuse_collapse(obj.shape, shape)
+            except (geometry.GeometryError, IndexError) as exc:
+                if refused is not None:
+                    refused.append(f"{obj.name}: {exc}")
                 continue
             yield obj_id, shape
 
@@ -1024,6 +1065,9 @@ def parse_value(req: Req, text: str, ctx: CommandContext,
         try:
             v = float(text)
         except ValueError:
+            for opt in req.extra_options:
+                if text and opt.lower().startswith(text.lower()):
+                    return True, opt
             return False, "Expected a number"
         if req.minimum is not None and v < req.minimum:
             return False, f"Value must be >= {req.minimum}"
@@ -1050,6 +1094,9 @@ def parse_value(req: Req, text: str, ctx: CommandContext,
         for opt in req.options:                    # exact match first
             if text and opt.lower() == text.lower():
                 return True, opt
+        value = req.read(text) if req.read is not None and text else None
+        if value is not None:
+            return True, value
         for opt in req.options:
             if text and opt.lower().startswith(text.lower()):
                 return True, opt
@@ -1131,6 +1178,8 @@ class CommandProcessor:
         self.request: Req | None = None
         self.last_command: str | None = None
         self.command_options: dict = {}
+        # the session_options each command was last left on, by command
+        self._session_options: dict[str, dict] = {}
         self.headless = False            # keep FileReq as typed input
         # The form being asked field by field, if any, with the answers
         # given so far. A window shows it as one popup; see FormReq.
@@ -1151,6 +1200,8 @@ class CommandProcessor:
         # nobody's answer to anything — out of the recording
         self.journal = None
         self._journal_priming = False
+        # True while the running command has asked for nothing but points
+        self._points_only = False
 
     # -- observers --
     def add_listener(self, fn):
@@ -1163,6 +1214,15 @@ class CommandProcessor:
     @property
     def busy(self) -> bool:
         return self.gen is not None
+
+    def first_drawn_point(self) -> bool:
+        """Is the prompt the first point of a drawing command, the one that
+        may take the plane of the face under the cursor? Not a base point
+        asked after a selection, as Move's is, held parts included."""
+        return (self.active is not None and self.active.mutates
+                and self._points_only and not self.picked_points
+                and not self.ctx.parts_chosen
+                and isinstance(self.request, PointReq))
 
     # -- lifecycle --
     def run(self, name: str) -> bool:
@@ -1212,15 +1272,26 @@ class CommandProcessor:
             # what there was before, so what the command made can be told
             # from it when it is done (see _finish)
             self._ids_before = set(self.ctx.scene.objects)
+            # and what each held, so what it changed can be checked
+            from ..core.soundness import shapes_of
+            self._shapes_before = shapes_of(self.ctx.scene)
+            self._used_ids = set()
             self.ctx.history.checkpoint(cd.name)
         self.gen = cd.fn(self.ctx)
         self.ctx.paper_points = False
+        self.ctx.parts_chosen = False
         self.ctx.result_ids = []
         self.ctx.result_subobjects = []
         self._select_buffer = []
-        self.command_options = {}
+        self.command_options = dict(cd.session_options)
+        self.command_options.update(self._session_options.get(cd.name, {}))
         self.ctx.options = self.command_options
+        if self.journal is not None:
+            # replay starts a new session, so it is told what this one held
+            for opt_name, value in self.command_options.items():
+                self.journal.option(opt_name, value)
         self._journal_priming = True
+        self._points_only = True
         self._advance(None)
         for arg in args:
             if not self.busy:
@@ -1240,6 +1311,7 @@ class CommandProcessor:
         elif (journal and self.journal is not None
                 and not self._journal_priming):
             self.journal.value(value, self.ctx)
+        self._note_used(value)
         try:
             # one notification for whatever this step changes: one per
             # object moved made moving a plan of thousands take minutes
@@ -1259,6 +1331,8 @@ class CommandProcessor:
             self.ctx.echo(f"Command failed: {type(exc).__name__}: {exc}")
             self._finish(success=False)
             return
+        if not isinstance(self.request, PointReq):
+            self._points_only = False
         if isinstance(self.request, FormReq):
             self._start_form(self.request)
         # cleared before _prepare_request: a consumed preselection advances
@@ -1372,6 +1446,7 @@ class CommandProcessor:
             self.ctx.pick_faces = {}
             self.ctx.pick_edges = {}
             self.ctx.pick_parts = {}
+            self.ctx.pick_band = None
             if req.want_face or req.want_part:
                 self.ctx.selection.clear()
             if req.marked:
@@ -1430,6 +1505,19 @@ class CommandProcessor:
                 if e[0] in self.ctx.scene.objects]
         self.ctx.result_ids = []
         self.ctx.result_subobjects = []
+        refused = None
+        if was and was.mutates and success and was.checked:
+            refused = self._unsound_result()
+        self._shapes_before = self._used_ids = None
+        if refused is not None:
+            # put back as it was, its checkpoint along with it
+            self.ctx.history.revert_checkpoint()
+            name, why = refused
+            self.ctx.echo(f"{was.label} would leave {why} in {name}; "
+                          f"nothing was changed.")
+            self._ids_before = None
+            self._notify()
+            return
         if was and was.mutates and success:
             # command is over: release the selection (Rhino-style);
             # 'sellast' / 'selprev' habits bring it back. Unless it said what
@@ -1453,6 +1541,7 @@ class CommandProcessor:
                 drawn = [i for i in self.ctx.scene.objects if i not in before]
                 if drawn:
                     self.ctx.selection.previous_ids = drawn
+        self._keep_in_the_section()
         self._ids_before = None
         if was and was.mutates and not success:
             # nothing changed -> no undo entry; partial work stays undoable
@@ -1461,6 +1550,40 @@ class CommandProcessor:
         if not success and was:
             self.ctx.echo(f"{was.label} cancelled.")
         self._notify()
+
+    def _note_used(self, value):
+        """Remember the objects a command was given, as what its results
+        came from."""
+        used = getattr(self, "_used_ids", None)
+        if used is None or not isinstance(value, (list, tuple)):
+            return
+        edges = isinstance(self.request, EdgeReq)
+        for v in value:
+            if hasattr(v, "id") and hasattr(v, "_shape"):
+                used.add(v.id)
+            elif edges and isinstance(v, str):
+                used.add(v)
+
+    def _unsound_result(self):
+        """(name, what is wrong) where the command left broken geometry."""
+        before = getattr(self, "_shapes_before", None)
+        if before is None:
+            return None
+        from ..core.soundness import unsound_change
+        return unsound_change(self.ctx.scene, before, self._used_ids)
+
+    def _keep_in_the_section(self):
+        """What was drawn in a section's view belongs to the section."""
+        before = getattr(self, "_ids_before", None)
+        vp = self.ctx.viewport
+        if before is None or not hasattr(vp, "clip_view"):
+            return
+        from ..core import clipping
+        section = clipping.section_shown(self.ctx.scene, vp.clip_view())
+        if section is None:
+            return
+        clipping.claim(self.ctx.scene, [i for i in self.ctx.scene.objects
+                                        if i not in before], section)
 
     def cancel(self):
         if self.gen is not None and self.journal is not None:
@@ -1543,6 +1666,10 @@ class CommandProcessor:
                         return False
                     value = matches[0]
                 self.command_options[opt_name] = value
+                if (self.active is not None
+                        and opt_name in self.active.session_options):
+                    self._session_options.setdefault(
+                        self.active.name, {})[opt_name] = value
                 changed = getattr(req, "option_changed", None)
                 if changed is not None:
                     changed()
@@ -1605,8 +1732,16 @@ class CommandProcessor:
             return None
         ok, value = parse_value(req, text, self.ctx, prefer_number=True)
         if not ok:
+            self.put_back()
             return None
         return self.preview_for(typed_point(req, value))
+
+    def put_back(self):
+        """Show what a transform's preview carries where it is again, as the
+        text it was read from goes."""
+        carried = getattr(self.ctx, "carried", None)
+        if carried and self.ctx.selection.live_preview is carried:
+            self.ctx.selection.live_preview = None
 
     def preview_for(self, value):
         """Ghost shape for a candidate value (e.g. the mouse point)."""
@@ -1661,6 +1796,14 @@ class CommandProcessor:
             return False
         return req.accept is None or bool(req.accept(obj))
 
+    def accepts_object(self, obj_id: str) -> bool:
+        """Whether a click on this object would answer the prompt."""
+        obj = self.ctx.scene.get(obj_id)
+        if obj is None:
+            return False
+        req = self.request
+        return not isinstance(req, SelectReq) or self._matching(obj, req)
+
     def accepts_part(self, obj_id: str, kind: str, index: int,
                      at=None) -> bool:
         """Whether a click on this part would answer the prompt."""
@@ -1674,9 +1817,17 @@ class CommandProcessor:
             req.accept_part is None or bool(req.accept_part(
                 obj, kind, index, at)))
 
-    def click_object(self, obj_id: str, at=None):
+    def _with_group(self, ids: list[str], req: SelectReq) -> list[str]:
+        if not req.whole_groups:
+            return list(ids)
+        scene = self.ctx.scene
+        return [i for i in scene.expand_group_ids(ids)
+                if i in ids or self._matching(scene.objects[i], req)]
+
+    def click_object(self, obj_id: str, at=None, member: bool = False):
         """Pick an object for the current selection prompt. `at` is where
-        on it the click landed, when the pick came from a viewport."""
+        on it the click landed, when the pick came from a viewport.
+        `member` takes the one object where the prompt takes whole groups."""
         req = self.request
         if not isinstance(req, SelectReq):
             return
@@ -1686,10 +1837,13 @@ class CommandProcessor:
             return
         if at is not None:
             self.ctx.pick_points[obj_id] = tuple(float(v) for v in at)
+        ids = [obj_id] if member else self._with_group([obj_id], req)
         if obj_id in self._select_buffer:
-            self._select_buffer.remove(obj_id)
+            self._select_buffer = [i for i in self._select_buffer
+                                   if i not in ids]
         else:
-            self._select_buffer.append(obj_id)
+            self._select_buffer += [i for i in ids
+                                    if i not in self._select_buffer]
         self._show_picks()
         if req.max_count and len(self._select_buffer) >= req.max_count:
             self.finish_selection()
@@ -1790,7 +1944,7 @@ class CommandProcessor:
             self._advance(keyword)
             return
         if text.lower() == "all":
-            matches = [o.id for o in self.ctx.scene.visible_objects()
+            matches = [o.id for o in self.ctx.scene.shown_objects()
                        if self._matching(o, req)]
             if not matches:
                 # 'all' of nothing used to empty the buffer and fall into
@@ -1822,7 +1976,7 @@ class CommandProcessor:
         if not isinstance(req, SelectReq):
             return
         eligible = False
-        for obj_id in obj_ids:
+        for obj_id in self._with_group(obj_ids, req):
             obj = self.ctx.scene.get(obj_id)
             if obj is None or not self._matching(obj, req):
                 continue
@@ -1840,6 +1994,23 @@ class CommandProcessor:
             self.finish_selection()
         else:
             self._notify()
+
+    def band_objects(self, obj_ids: list[str], touches):
+        """A crossing band at a prompt that wants one: all it caught is the
+        answer at once, `touches` kept to say which parts it crossed."""
+        req = self.request
+        if not isinstance(req, SelectReq) or not req.want_band:
+            return
+        objs = [o for o in (self.ctx.scene.get(i)
+                            for i in self._with_group(obj_ids, req))
+                if o is not None and self._matching(o, req)]
+        if not objs:
+            if obj_ids:
+                self.ctx.echo("Object type not accepted here.")
+            return
+        self.ctx.pick_band = touches
+        self._select_buffer = []
+        self._advance(objs)
 
     def finish_selection(self):
         req = self.request

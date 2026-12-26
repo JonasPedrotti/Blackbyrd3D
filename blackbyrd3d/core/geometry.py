@@ -540,7 +540,7 @@ def _rough_volume(shape) -> float:
     return props.Mass()
 
 
-def join_surfaces(shapes: list) -> TopoDS_Shape:
+def join_surfaces(shapes: list, tolerance: float | None = None) -> TopoDS_Shape:
     """Sew touching surfaces into one polysurface, sealed to a solid if closed.
 
     This is Rhino's Join for surfaces: coincident edges are stitched so the
@@ -553,7 +553,10 @@ def join_surfaces(shapes: list) -> TopoDS_Shape:
     from OCP.BRepCheck import BRepCheck_Shell, BRepCheck_Status
 
     from .occ import BRepBuilderAPI_MakeSolid, BRepBuilderAPI_Sewing
-    sew = BRepBuilderAPI_Sewing(tol())
+    sew = BRepBuilderAPI_Sewing(tolerance or tol())
+    # unbounded, it pairs two edges whose ends meet however far their
+    # middles part, and stretches the edge across the gap
+    sew.SetMaxTolerance(tol() * _MOST_GIVE)
     for s in shapes:
         sew.Add(s)
     sew.Perform()
@@ -613,14 +616,32 @@ def merge_coplanar_faces(shape) -> TopoDS_Shape:
 
 
 def unify_same_domain(shape) -> TopoDS_Shape:
-    """merge_coplanar_faces the slow way, for faces of any surface."""
+    """merge_coplanar_faces the slow way, for faces of any surface. Faces
+    that would only make a broken one together stay apart."""
     from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 
-    from .coplanar import on_common_planes
-    up = ShapeUpgrade_UnifySameDomain(on_common_planes(shape),
-                                      True, True, False)
+    from .coplanar import (on_common_planes, on_neighbours_surface,
+                           without_points_on_planes)
+    laid = on_neighbours_surface(on_common_planes(
+        without_points_on_planes(shape)))
+    up = ShapeUpgrade_UnifySameDomain(laid, True, True, False)
     up.Build()
-    return up.Shape()
+    out = up.Shape()
+    if is_valid(out) or not is_valid(shape):
+        return out
+    check = BRepCheck_Analyzer(out)
+    broken = occ.TopTools_IndexedMapOfShape()
+    for face in faces_of(out):
+        if not check.IsValid(face):
+            broken.Add(face)
+    apart = ShapeUpgrade_UnifySameDomain(laid, True, True, False)
+    for face in faces_of(laid):
+        if any(broken.Contains(f) for f in up.History().Modified(face)):
+            for edge in edges_of(face):
+                apart.KeepShape(edge)
+    apart.Build()
+    out = apart.Shape()
+    return out if is_valid(out) else shape
 
 
 def apply_matrix(shape, matrix):
@@ -648,10 +669,20 @@ def mover(matrix):
         gt = gp_GTrsf()
         gt.SetVectorialPart(gp_Mat(*m[:3, :3].flatten()))
         gt.SetTranslationPart(gp_XYZ(*m[:3, 3]))
+        from OCP.BRepTools import BRepTools
+        clean = BRepTools.Clean_s
 
         def move(shape):
             if isinstance(shape, own_way):
                 return shape.transformed(m)
+            if type(shape) in _OCC_SHAPES and shape.ShapeType() == occ.EDGE:
+                # no face to lose its surface, which is what _gtransform
+                # asks about for longer than the transform takes
+                clean(shape)
+                result = BRepBuilderAPI_GTransform(shape, gt, True)
+                if not result.IsDone():
+                    raise GeometryError("Non-uniform transform failed")
+                return result.Shape()
             return _gtransform(shape, gt)
         return move
     trsf, rigid, location = found
@@ -669,6 +700,33 @@ def mover(matrix):
             return cast(shape.Moved(location))
         return _apply_trsf(shape, trsf, rigid=rigid, location=location)
     return move
+
+
+def shift_matrix(offset):
+    """The 4x4 matrix that moves by `offset`."""
+    import numpy as np
+    matrix = np.eye(4)
+    matrix[:3, 3] = offset
+    return matrix
+
+
+def is_similarity(matrix) -> bool:
+    """Whether a 4x4 matrix keeps shapes in proportion: it moves, turns,
+    mirrors and scales alike every way."""
+    import numpy as np
+    return _similarity_of(np.asarray(matrix, float)) is not None
+
+
+def runs_straight(shape) -> bool:
+    """Whether `shape` is one edge made of straight lines, whose drawn
+    points stay exact under any linear map."""
+    if type(shape) not in _OCC_SHAPES or shape.ShapeType() != occ.EDGE:
+        return False
+    adaptor = occ.edge_adaptor(occ.to_edge(shape))
+    kind = adaptor.GetType()
+    return (kind == occ.GeomAbs_CurveType.GeomAbs_Line
+            or (kind == occ.GeomAbs_CurveType.GeomAbs_BSplineCurve
+                and adaptor.Degree() == 1))
 
 
 def placed(shape, matrix):
@@ -1312,14 +1370,18 @@ def _span_along(shape, pull) -> tuple:
 
 
 def draft_solid(shape, pull: Point, angle_deg: float,
-                neutral: str = "Bottom") -> tuple:
+                neutral="Bottom", faces=None) -> tuple:
     """Every side of a solid that stands steeper than `angle_deg` to the
     pull direction leant to exactly that angle in one go, so the whole part
     comes out of a mould along `pull`. Each side keeps its own foot
     ("Bottom": it gets smaller towards its top) or its own top edge ("Top":
     it gets bigger towards its foot), so a boss standing on a plate keeps
-    the outline it meets the plate with. Faces the kernel cannot lean stay
-    as they were.
+    the outline it meets the plate with. A point as `neutral` is one
+    neutral plane through it, square to the pull, where every side keeps
+    its size. Faces the kernel cannot lean stay as they were.
+
+    `faces`, a list of face indices, leans only those, steep or not; a
+    face square to the pull, such as a cap, cannot lean and is skipped.
 
     Returns (result, faces drafted, faces left as they were)."""
     from OCP.BRepCheck import BRepCheck_Analyzer
@@ -1335,22 +1397,43 @@ def draft_solid(shape, pull: Point, angle_deg: float,
     pull = tuple(float(v) / size for v in pull)
     angle = math.radians(float(angle_deg))
     want = math.sin(angle)
-    steep = []
-    for face in faces_of(shape):
-        leans = _leans(face, pull)
-        if leans and max(abs(v) for v in leans) < want * (1 - 1e-6):
-            steep.append(face)
+    steep, skipped = [], 0
+    if faces is not None:
+        every = faces_of(shape)
+        for i in sorted(set(int(i) for i in faces)):
+            if not 0 <= i < len(every):
+                continue
+            leans = _leans(every[i], pull)
+            if leans and min(abs(v) for v in leans) > 1 - 1e-6:
+                skipped += 1                         # a cap cannot lean
+            else:
+                steep.append(every[i])
+    else:
+        for face in faces_of(shape):
+            leans = _leans(face, pull)
+            if leans and max(abs(v) for v in leans) < want * (1 - 1e-6):
+                steep.append(face)
     if not steep:
+        if faces is not None:
+            raise GeometryError("None of the picked faces can lean "
+                                "along that pull")
         return shape, 0, 0
+    fixed = None
+    if not isinstance(neutral, str):
+        fixed = gp_Pln(_pnt(tuple(float(v) for v in neutral)), _dir(pull))
     da = BRepOffsetAPI_DraftAngle(shape)
-    drafted, skipped = [], 0
+    drafted = []
     for face in steep:
         if any(face.IsSame(f) for f in drafted):
             continue
         try:
-            lo, hi = _span_along(face, pull)
-            level = lo if neutral == "Bottom" else hi
-            plane = gp_Pln(_pnt(tuple(level * u for u in pull)), _dir(pull))
+            if fixed is not None:
+                plane = fixed
+            else:
+                lo, hi = _span_along(face, pull)
+                level = lo if neutral == "Bottom" else hi
+                plane = gp_Pln(_pnt(tuple(level * u for u in pull)),
+                               _dir(pull))
             da.Add(face, _dir(pull), angle, plane)
             ok = da.AddDone()
         except Exception:                    # noqa: BLE001
@@ -1603,8 +1686,11 @@ def corner_surface(points) -> TopoDS_Shape:
     return mk.Face()
 
 
-def offset_curve(shape, distance: float) -> TopoDS_Shape:
+def offset_curve(shape, distance: float, normal=None) -> TopoDS_Shape:
     """Offset a planar curve by a distance (sign picks the side).
+
+    A straight line lies in no plane of its own, so it is offset in the
+    plane with `normal`, the active CPlane's, when one is given.
 
     Corners stay sharp: the segments are extended until they meet rather
     than joined by an arc, so a rectangle offsets to a rectangle. Rounding
@@ -1617,6 +1703,15 @@ def offset_curve(shape, distance: float) -> TopoDS_Shape:
     corner, so the offset with arcs is the yardstick, and the one used when
     the sharp one comes back short.
     """
+    line = _offset_straight(shape, distance, normal)
+    if line is not None:
+        return line
+    ring = _offset_circle(shape, distance)
+    if ring is not None:
+        return ring
+    poly = _offset_polyline(shape, distance, normal)
+    if poly is not None:
+        return poly
     from .occ import GeomAbs_JoinType
     wire = occ.to_wire(to_wire(shape))
     closed = is_closed_curve(shape)
@@ -1637,6 +1732,234 @@ def offset_curve(shape, distance: float) -> TopoDS_Shape:
     if len(usable) == 2 and sharp[1] < rounded[1] * (1 - 1e-6):
         return rounded[0]
     return usable[0][0]
+
+
+def _straight_run(shape):
+    """A curve's two ends and its direction when it runs straight from one
+    to the other, else None."""
+    a, b = curve_endpoints(shape)
+    span = math.dist(a, b)
+    if span < tight() or abs(curve_length(shape) - span) > tight():
+        return None
+    return a, b, tuple((q - p) / span for p, q in zip(a, b))
+
+
+def _offset_straight(shape, distance: float, normal):
+    """A straight curve moved sideways in the plane with `normal`, or None
+    when it isn't straight or no plane was given."""
+    if normal is None:
+        return None
+    straight = _straight_run(shape)
+    if straight is None:
+        return None
+    d, n = straight[2], normal
+    side = _unit_or_none((n[1] * d[2] - n[2] * d[1],
+                          n[2] * d[0] - n[0] * d[2],
+                          n[0] * d[1] - n[1] * d[0]))
+    if side is None:
+        raise GeometryError(
+            "Offset failed (the line is perpendicular to the CPlane)")
+    return translate(shape, tuple(distance * c for c in side))
+
+
+def _offset_circle(shape, distance: float):
+    """A whole circle grown outward by `distance`, or None for any other
+    curve. Drawn here, as the kernel brings the program down offsetting a
+    lone circle to a radius under 1."""
+    edges = edges_of(shape)
+    if len(edges) != 1 or not is_closed_curve(shape):
+        return None
+    from OCP.GeomAbs import GeomAbs_CurveType
+    ad = occ.edge_adaptor(edges[0])
+    if ad.GetType() != GeomAbs_CurveType.GeomAbs_Circle:
+        return None
+    circ = ad.Circle()
+    radius = circ.Radius() + distance
+    if radius < tight():
+        raise GeometryError(
+            "Offset leaves nothing of the curve at that distance")
+    return BRepBuilderAPI_MakeEdge(gp_Circ(circ.Position(), radius)).Edge()
+
+
+def _polyline_corners(shape):
+    """A curve of straight pieces as its corners in walking order, or None
+    for a curve with anything bent in it."""
+    from OCP.GeomAbs import GeomAbs_CurveType
+    from OCP.TopAbs import TopAbs_Orientation
+    try:
+        edges = _ordered_edges(shape)
+    except GeometryError:
+        return None
+    pts = []
+    for edge in edges:
+        ad = occ.edge_adaptor(edge)
+        first, last = ad.FirstParameter(), ad.LastParameter()
+        kind = ad.GetType()
+        if kind == GeomAbs_CurveType.GeomAbs_Line:
+            params = [first, last]
+        elif (kind == GeomAbs_CurveType.GeomAbs_BSplineCurve
+              and ad.BSpline().Degree() == 1):
+            bs = ad.BSpline()
+            params = [first] + [bs.Knot(k) for k in range(1, bs.NbKnots() + 1)
+                                if first < bs.Knot(k) < last] + [last]
+        else:
+            return None
+        piece = [pnt_tuple(ad.Value(u)) for u in params]
+        if edge.Orientation() == TopAbs_Orientation.TopAbs_REVERSED:
+            piece.reverse()
+        if pts and math.dist(pts[-1], piece[0]) > tight():
+            if math.dist(pts[-1], piece[-1]) > tight():
+                return None
+            piece.reverse()
+        for q in piece:
+            if not pts or math.dist(pts[-1], q) > tight():
+                pts.append(q)
+    return pts
+
+
+def _offset_polyline(shape, distance: float, normal):
+    """A curve of straight pieces offset with its corners kept sharp, or
+    None to leave it to the kernel.
+
+    Each piece moves out on its own line and meets its neighbours where
+    the lines cross. A piece shorter than the distance on the inside of
+    its corners turns round on the way out: it is dropped and its
+    neighbours meet instead, as Rhino does. The kernel instead lost the
+    rest of the curve there, sharp or rounded."""
+    import numpy as np
+    pts = _polyline_corners(shape)
+    if pts is None or len(pts) < 2:
+        return None
+    closed = is_closed_curve(shape)
+    if closed and math.dist(pts[0], pts[-1]) <= tight():
+        pts = pts[:-1]
+    plane = offset_plane(shape, normal if normal is not None else (0, 0, 1))
+    if plane is None:
+        return None
+    o, n = (np.asarray(v, float) for v in plane)
+    if normal is not None and float(np.dot(n, normal)) < 0:
+        n = -n
+    P3 = np.asarray(pts, float)
+    if np.abs((P3 - o) @ n).max() > tight() * 10:
+        return None
+    u = np.cross(n, (1.0, 0.0, 0.0))
+    if np.linalg.norm(u) < 0.5:
+        u = np.cross(n, (0.0, 1.0, 0.0))
+    u /= np.linalg.norm(u)
+    v = np.cross(n, u)
+    P = np.stack([(P3 - o) @ u, (P3 - o) @ v], axis=1)
+    keep = [0]
+    for i in range(1, len(P)):
+        nxt = P[(i + 1) % len(P)] if (closed or i + 1 < len(P)) else None
+        if nxt is not None:
+            a, b = P[i] - P[keep[-1]], nxt - P[i]
+            if (abs(a[0] * b[1] - a[1] * b[0])
+                    <= 1e-12 * np.linalg.norm(a) * np.linalg.norm(b)
+                    and float(a @ b) > 0):
+                continue
+        keep.append(i)
+    P = P[keep]
+    count = len(P) if closed else len(P) - 1
+    if count < (3 if closed else 1) or len(P) > 2000:
+        return None
+    ends = np.roll(P, -1, axis=0)[:count]
+    T = ends - P[:count]
+    T /= np.linalg.norm(T, axis=1)[:, None]
+    R = np.stack([T[:, 1], -T[:, 0]], axis=1)
+    side = distance
+    if closed:
+        x, y = P[:, 0], P[:, 1]
+        area = float(np.dot(x, np.roll(y, -1)) - np.dot(np.roll(x, -1), y))
+        if area < 0:
+            side = -distance
+    A = P[:count] + side * R
+    nothing = "Offset leaves nothing of the curve at that distance"
+
+    def meet(a, b):
+        cross = T[a, 0] * T[b, 1] - T[a, 1] * T[b, 0]
+        if abs(cross) < 1e-12:
+            return None
+        w = A[b] - A[a]
+        return A[a] + T[a] * ((w[0] * T[b, 1] - w[1] * T[b, 0]) / cross)
+
+    active = list(range(count))
+    # where an open curve begins and ends once its end piece is dropped:
+    # on the line that piece had, as its neighbour last met it
+    head = tail = None
+    while True:
+        k = len(active)
+        if k < (3 if closed else 1):
+            raise GeometryError(nothing)
+        corners = []
+        for j in range(k if closed else k - 1):
+            c = meet(active[j], active[(j + 1) % k])
+            if c is None:
+                return None
+            corners.append(c)
+        if closed:
+            starts, stops = [corners[-1]] + corners[:-1], corners
+        else:
+            first, last = active[0], active[-1]
+            starts = [A[first] if head is None else head] + corners
+            stops = corners + [A[last] + T[last] * float(
+                (P[last + 1] - P[last]) @ T[last]) if tail is None else tail]
+        runs = [float((b - a) @ T[i]) for a, b, i in zip(starts, stops, active)]
+        worst = min(range(k), key=runs.__getitem__)
+        if runs[worst] > tight():
+            break
+        if not closed and k > 1 and worst == 0:
+            head = corners[0]
+        elif not closed and k > 1 and worst == k - 1:
+            tail = corners[-1]
+        del active[worst]
+    out = np.array(starts + ([] if closed else [stops[-1]]))
+    if _crosses_itself(out, closed):
+        return None
+    back = o + np.outer(out[:, 0], u) + np.outer(out[:, 1], v)
+    return make_polyline([tuple(map(float, q)) for q in back], closed=closed)
+
+
+def _crosses_itself(pts, closed: bool) -> bool:
+    """Do two pieces of this 2D polyline that are not neighbours cross?"""
+    import numpy as np
+    a = pts if not closed else np.vstack([pts, pts[:1]])
+    s0, s1 = a[:-1], a[1:]
+    m = len(s0)
+    if m < 3:
+        return False
+    d = s1 - s0
+
+    def orient(p, q, r):
+        return ((q[..., 0] - p[..., 0]) * (r[..., 1] - p[..., 1])
+                - (q[..., 1] - p[..., 1]) * (r[..., 0] - p[..., 0]))
+
+    i, j = np.triu_indices(m, 2)
+    if closed:
+        apart = ~((i == 0) & (j == m - 1))
+        i, j = i[apart], j[apart]
+    p, q, r, t = s0[i], s1[i], s0[j], s1[j]
+    o1, o2 = orient(p, q, r), orient(p, q, t)
+    o3, o4 = orient(r, t, p), orient(r, t, q)
+    eps = tight() * (np.linalg.norm(d[i], axis=1) + np.linalg.norm(d[j], axis=1))
+    return bool(np.any((o1 * o2 < -eps ** 2) & (o3 * o4 < -eps ** 2)))
+
+
+def offset_plane(shape, normal) -> tuple[Point, Point] | None:
+    """(origin, normal) of the plane offset_curve works in: the curve's
+    own, or for a straight one the plane through it that is nearest the
+    one with `normal`. None when there is none."""
+    straight = _straight_run(shape)
+    if straight is not None:
+        d = straight[2]
+        dot = sum(a * b for a, b in zip(normal, d))
+        n = _unit_or_none(tuple(a - dot * b for a, b in zip(normal, d)))
+        return (straight[0], n) if n is not None else None
+    found = occ.BRepLib_FindSurface(occ.to_wire(to_wire(shape)), -1.0,
+                                    True, False)
+    if not found.Found():
+        return None
+    pln = found.Surface().Pln()
+    return pnt_tuple(pln.Location()), pnt_tuple(pln.Axis().Direction())
 
 
 def _offset_wire(wire, distance: float, join, closed: bool):
@@ -1788,7 +2111,7 @@ def fillet_curves(edge_a, edge_b, radius: float, near: Point,
     # the diameter first, so it is asked both ways round and the arc kept
     # is the one that ends on both curves, then the one nearer a point just
     # inside the corner.
-    ka, kb, pick = ea, eb, at
+    ka, kb, pick = _without_location(ea), _without_location(eb), at
     twice = len(_shared_ends(ea, eb)) > 1
     if twice:
         ka, kb = _half_to(ea, at), _half_to(eb, at)
@@ -1865,6 +2188,18 @@ def _cut_back_to(edge, carrier, arc_end: Point, corner: Point):
     if np.linalg.norm(np.asarray(arc_end) - np.asarray(far)) <= tol():
         return None
     return _cut_to_corner(edge, carrier, arc_end, far)
+
+
+def _without_location(edge):
+    """`edge` with its curve where it is, not moved there by a location,
+    which the kernel's fillet does not look at."""
+    from OCP.BRep import BRep_Tool
+    if edge.Location().IsIdentity():
+        return edge
+    ad = occ.edge_adaptor(edge)
+    made = BRepBuilderAPI_MakeEdge(BRep_Tool.Curve_s(edge, 0.0, 0.0),
+                                   ad.FirstParameter(), ad.LastParameter())
+    return occ.to_edge(made.Edge().Oriented(edge.Orientation()))
 
 
 def _half_to(edge, corner: Point):
@@ -2312,6 +2647,12 @@ def _piece_end_tangent(edge, at_start: bool):
     return t if at_start else -t
 
 
+def _curve_in_place(adaptor):
+    """The curve of an edge's adaptor where the edge is. The edge's own
+    location does not tell: the curve in it may have another."""
+    return adaptor.Curve().Curve().Transformed(adaptor.Trsf())
+
+
 def _arc_parameter_at(edge, point: Point) -> float:
     """The parameter of `point` (a point on the arc) in the edge's own
     parameterization — the projector answers modulo the circle's period,
@@ -2319,7 +2660,7 @@ def _arc_parameter_at(edge, point: Point) -> float:
     from OCP.GeomAPI import GeomAPI_ProjectPointOnCurve
     ad = occ.edge_adaptor(edge)
     first = ad.FirstParameter()
-    proj = GeomAPI_ProjectPointOnCurve(_pnt(point), ad.Curve().Curve())
+    proj = GeomAPI_ProjectPointOnCurve(_pnt(point), _curve_in_place(ad))
     u = proj.LowerDistanceParameter()
     while u < first - 1e-12:
         u += 2 * math.pi
@@ -2342,7 +2683,7 @@ def _trimmed_arc_piece(edge, p_from: Point, p_to: Point,
             f"{label} {radius:g} is too large: the {what} overlap "
             f"on piece {piece + 1} of the polyline")
     from OCP.Geom import Geom_TrimmedCurve
-    base = occ.edge_adaptor(edge).Curve().Curve()
+    base = _curve_in_place(occ.edge_adaptor(edge))
     trimmed = Geom_TrimmedCurve(base, u_from, u_to)
     return BRepBuilderAPI_MakeEdge(trimmed).Edge()
 
@@ -2665,7 +3006,33 @@ def fillet_edges(shape, radius=None, edges: list | None = None,
                                                chamfer, transition, verb)
                 except _FilletBuildError:
                     pass  # the original failure is the honest one to report
+        if (edges is not None and len(edges) > 1 and r_pair is None
+                and law is None):
+            out = _blend_one_by_one(shape, radius, radii, edges, chamfer,
+                                    verb)
+            if out is not None:
+                return out
         raise err.as_geometry_error()
+
+
+def _blend_one_by_one(shape, radius, radii, edges, chamfer, verb):
+    """The edges blended one after another, or None if that fails too.
+    Where two picked edges meet at a corner the kernel can build the pair
+    broken while each alone comes out fine."""
+    out = shape
+    for k, edge in enumerate(edges):
+        there = [c for c in edges_of(out) if all(
+            distance_point_to_shape(edge, tuple(p)) <= tol()
+            for p in sample_curve(c, 5)[1:4])]
+        if not there:
+            continue                     # blended along with an earlier one
+        size = radii[k] if radii is not None else radius
+        try:
+            out = _fillet_edges_build(out, size, None, None, None, there,
+                                      chamfer, "smooth", verb)
+        except _FilletBuildError:
+            return None
+    return None if out is shape else out
 
 
 def fillet_picked_edges(shape, size, edges: list,
@@ -2800,7 +3167,10 @@ def _seams_merged(shape, keep: list):
     """`shape` with the faces a boolean left in pieces whole again, the
     edges in `keep` staying."""
     from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
-    op = ShapeUpgrade_UnifySameDomain(shape, True, True, False)
+
+    from .coplanar import without_points_on_planes
+    op = ShapeUpgrade_UnifySameDomain(without_points_on_planes(shape),
+                                      True, True, False)
     for edge in keep:
         op.KeepShape(edge)
     try:
@@ -3074,6 +3444,23 @@ def flat_normal(shape) -> Point | None:
         elif abs(abs(sum(a * b for a, b in zip(n, normal))) - 1.0) > 1e-9:
             return None
     return normal
+
+
+def curve_normal(shape) -> Point | None:
+    """The normal of the plane a curve lies in, or None for a straight one,
+    which lies in many, and for one that lies in none."""
+    own = getattr(shape, "plane_normal", None) or getattr(shape, "normal",
+                                                          None)
+    if own is not None:
+        return tuple(float(v) for v in own)
+    if not isinstance(shape, TopoDS_Shape):
+        return None
+    if shape.ShapeType() in (occ.EDGE, occ.WIRE) and _straight_run(shape):
+        return None
+    found = occ.BRepLib_FindSurface(shape, -1.0, True, False)
+    if not found.Found():
+        return None
+    return pnt_tuple(found.Surface().Pln().Axis().Direction())
 
 
 def _flat_freeform(face) -> bool:
@@ -3639,6 +4026,292 @@ def _carried_on_walls(shape, face, prism) -> TopoDS_Shape:
     return out
 
 
+def split_face(shape, face_index: int, curves: list) -> TopoDS_Shape:
+    """`shape` with one face cut along `curves`, the pieces staying faces
+    of the same object. A curve off the face is projected onto it along
+    the face's normal at the point nearest the curve."""
+    shape = unwrap_compound(shape)
+    faces = faces_of(shape)
+    if not (0 <= face_index < len(faces)):
+        raise GeometryError("Face index out of range")
+    face = faces[face_index]
+    edges = []
+    for curve in curves:
+        edges += _onto_face(curve, face)
+    if not edges:
+        raise GeometryError("The curves do not reach the face")
+    return _face_imprinted(shape, face, edges, "The curves do not cut the face "
+                           "apart: they must cross it from edge to edge or "
+                           "close on it")
+
+
+def inset_face(shape, face_index: int, distance: float) -> TopoDS_Shape:
+    """`shape` with a flat face split into a smaller copy of itself, its
+    outline `distance` inside the old one, and the ring around it. Holes
+    in the face grow by the same distance."""
+    d = float(distance)
+    if d < tight():
+        raise GeometryError("The inset distance must be more than zero")
+    shape = flat_faces_as_planes(unwrap_compound(shape))
+    faces = faces_of(shape)
+    if not (0 <= face_index < len(faces)):
+        raise GeometryError("Face index out of range")
+    face = faces[face_index]
+    outline = inset_outline(face, d)
+    links = _corner_links(face, outline)
+    return _face_imprinted(shape, face, _wires_in(outline) + links,
+                           "The inset could not be cut into the face")
+
+
+def _corner_links(face, outline) -> list:
+    """Lines from each corner of `face` to the corner of the inset outline
+    it became, as Blender's inset draws them: they part the ring into flat
+    pieces that lean when the inner face is moved. Only between straight
+    outlines with as many corners each; a round one stays a whole ring."""
+    from OCP.BRep import BRep_Tool
+    links = []
+    for wire, loop in zip(_wires_in(face), _wires_in(outline)):
+        if not all(_straight(e) for e in edges_of(wire) + edges_of(loop)):
+            continue
+        outer = [BRep_Tool.Pnt_s(occ.to_vertex(v)).Coord()
+                 for v in vertices_of(wire)]
+        inner = [BRep_Tool.Pnt_s(occ.to_vertex(v)).Coord()
+                 for v in vertices_of(loop)]
+        if len(outer) < 3 or len(outer) != len(inner):
+            continue
+        pairs = [(p, min(inner, key=lambda q: math.dist(p, q)))
+                 for p in outer]
+        if len({q for _p, q in pairs}) != len(inner):
+            continue
+        links += [make_line(p, q) for p, q in pairs]
+    return links
+
+
+def inset_outline(face, distance: float) -> TopoDS_Shape:
+    """The outline of a flat `face` drawn `distance` inside it, holes
+    grown by as much: what insetface cuts into it."""
+    d = float(distance)
+    if d < tight():
+        raise GeometryError("The inset distance must be more than zero")
+    if flat_normal(face) is None:
+        raise GeometryError("Only a flat face can be inset")
+    # one wire at a time: the kernel offsets a ring with a square hole in
+    # one go to nothing
+    from OCP.BRepTools import BRepTools
+    outer = BRepTools.OuterWire_s(occ.to_face(face))
+    loops = []
+    for wire in _wires_in(face):
+        grow = -d if wire.IsSame(outer) else d
+        loop = _wire_offset(wire, grow)
+        if loop is None:
+            raise GeometryError("The inset distance is too large for this "
+                                "face")
+        loops.append(loop)
+    inner = make_compound(loops)
+    if (not _inside_by(inner, face, d)
+            or any(shapes_touch(a, b) for k, a in enumerate(loops)
+                   for b in loops[k + 1:])):
+        raise GeometryError("The inset distance is too large for this face")
+    return inner
+
+
+def _wire_offset(wire, distance):
+    """The closed `wire` drawn `distance` outside itself on its plane, or
+    None where it vanishes."""
+    from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeOffset
+    from OCP.GeomAbs import GeomAbs_JoinType
+    from .occ import BRepBuilderAPI_MakeFace
+    try:
+        disc = BRepBuilderAPI_MakeFace(occ.to_wire(wire), True)
+        if not disc.IsDone():
+            return None
+        mko = BRepOffsetAPI_MakeOffset(
+            disc.Face(), GeomAbs_JoinType.GeomAbs_Intersection)
+        mko.Perform(float(distance))
+        out = mko.Shape() if mko.IsDone() else None
+    except Exception:                                   # noqa: BLE001
+        return None
+    if out is None or out.IsNull() or not edges_of(out):
+        return None
+    wires = _wires_in(out)
+    return wires[0] if len(wires) == 1 else None
+
+
+def _inside_by(inner, face, d) -> bool:
+    """Whether the outline `inner` keeps `d` off every edge of `face`, as a
+    real inset does and one folded over itself does not."""
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    rim = make_compound(edges_of(face))
+    gap = BRepExtrema_DistShapeShape(inner, rim)
+    if not gap.IsDone() or gap.Value() < d - tol():
+        return False
+    return all(distance_point_to_shape(face, p) < tol()
+               for e in edges_of(inner) for p in _edge_samples(e, 3))
+
+
+def _edge_samples(edge, count: int) -> list:
+    a = occ.edge_adaptor(occ.to_edge(edge))
+    t0, t1 = a.FirstParameter(), a.LastParameter()
+    out = []
+    for k in range(count):
+        p = a.Value(t0 + (k + 0.5) / count * (t1 - t0))
+        out.append((p.X(), p.Y(), p.Z()))
+    return out
+
+
+def _onto_face(curve, face) -> list:
+    """The edges of `curve` lying on `face`: as they are if they already
+    do, else projected along the face's normal nearest the curve. []
+    where it misses the face."""
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    from OCP.BRepProj import BRepProj_Projection
+    edges = edges_of(curve)
+    if all(distance_point_to_shape(face, p) < tol()
+           for e in edges for p in _edge_samples(e, 4)):
+        return edges
+    near = BRepExtrema_DistShapeShape(curve, face)
+    if not near.IsDone() or near.NbSolution() == 0:
+        return []
+    p = near.PointOnShape2(1)
+    normal = _normal_near(face, (p.X(), p.Y(), p.Z()))
+    if normal is None:
+        return []
+    try:
+        proj = BRepProj_Projection(occ.to_wire(to_wire(curve)), face,
+                                   _dir(normal))
+    except Exception:                                   # noqa: BLE001
+        return []
+    # Over a face with a hole the curve lands in several pieces, all as near
+    # to it; round a cylinder it lands on the far side too, further off.
+    hits = []
+    while proj.More():
+        wire = proj.Current()
+        hits.append((wire, BRepExtrema_DistShapeShape(wire, curve).Value()))
+        proj.Next()
+    if not hits:
+        return []
+    nearest = min(gap for _w, gap in hits)
+    return [e for wire, gap in hits if gap < nearest + tol()
+            for e in edges_of(wire)]
+
+
+def _normal_near(face, point) -> Point | None:
+    """The normal of `face` at the point of it nearest `point`."""
+    from OCP.BRep import BRep_Tool
+    from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf
+    from OCP.GeomLProp import GeomLProp_SLProps
+    flat = flat_normal(face)
+    if flat is not None:
+        return flat
+    surf = BRep_Tool.Surface_s(face)
+    on = GeomAPI_ProjectPointOnSurf(_pnt(point), surf)
+    if on.NbPoints() == 0:
+        return None
+    u, v = on.LowerDistanceParameters()
+    props = GeomLProp_SLProps(surf, u, v, 1, tight())
+    if not props.IsNormalDefined():
+        return None
+    n = props.Normal()
+    return (n.X(), n.Y(), n.Z())
+
+
+def _face_imprinted(shape, face, tools, refusal: str) -> TopoDS_Shape:
+    """`shape` with `tools`, edges or wires lying on `face`, cut into it.
+    Refused, with `refusal`, unless the face really came apart and the
+    object is the same body as before: as many pieces, as much volume and
+    area. The general splitter first, which takes curves crossing each
+    other; where it spoils the body, as beside some holes, the face alone
+    is split instead."""
+    try:
+        return _whole_after(shape, _general_split(shape, tools), refusal)
+    except GeometryError:
+        return _whole_after(shape, _face_split(shape, face, tools), refusal)
+
+
+def _general_split(shape, tools):
+    from OCP.TopTools import TopTools_ListOfShape
+    from .occ import BRepAlgoAPI_Splitter
+    args, edges = TopTools_ListOfShape(), TopTools_ListOfShape()
+    args.Append(shape)
+    for t in tools:
+        for e in edges_of(t):
+            edges.Append(e)
+    sp = BRepAlgoAPI_Splitter()
+    sp.SetArguments(args)
+    sp.SetTools(edges)
+    sp.SetFuzzyValue(tight())
+    try:
+        sp.Build()
+    except Exception:                                   # noqa: BLE001
+        return None
+    return sp.Shape() if sp.IsDone() else None
+
+
+def _face_split(shape, face, tools):
+    from OCP.BRepFeat import BRepFeat_SplitShape
+    split = BRepFeat_SplitShape(shape)
+    try:
+        for t in tools:
+            if t.ShapeType() == occ.WIRE:
+                split.Add(occ.to_wire(t), occ.to_face(face))
+            else:
+                for e in edges_of(t):
+                    split.Add(occ.to_edge(e), occ.to_face(face))
+        split.Build()
+    except Exception:                                   # noqa: BLE001
+        return None
+    return split.Shape() if split.IsDone() else None
+
+
+def _whole_after(shape, out, refusal: str) -> TopoDS_Shape:
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.TopAbs import TopAbs_Orientation
+    if out is None or out.IsNull():
+        raise GeometryError(refusal)
+    out = unwrap_compound(out)
+    if out.ShapeType() == occ.COMPOUND:
+        # loose bits of the curves off the face come back beside the body
+        kept = [s for s in joined_pieces(out) if faces_of(s)]
+        out = unwrap_compound(make_compound(kept)) if kept else out
+    loose = any(e.Orientation() in (TopAbs_Orientation.TopAbs_INTERNAL,
+                                    TopAbs_Orientation.TopAbs_EXTERNAL)
+                for f in faces_of(out) for e in _oriented_edges(f))
+    if (out.IsNull() or loose
+            or len(faces_of(out)) <= len(faces_of(shape))
+            or out.ShapeType() != shape.ShapeType()
+            or len(joined_pieces(out)) != len(joined_pieces(shape))
+            or not BRepCheck_Analyzer(out).IsValid()):
+        raise GeometryError(refusal)
+    if shape.ShapeType() == occ.SOLID:
+        before, after = volume(shape), volume(out)
+        if abs(after - before) > 1e-6 * max(abs(before), 1.0):
+            raise GeometryError(refusal)
+    before, after = surface_area(shape), surface_area(out)
+    if abs(after - before) > 1e-6 * max(before, 1.0):
+        raise GeometryError(refusal)
+    return out
+
+
+def _wires_in(shape) -> list:
+    from OCP.TopExp import TopExp_Explorer
+    out = []
+    ex = TopExp_Explorer(shape, occ.WIRE)
+    while ex.More():
+        out.append(ex.Current())
+        ex.Next()
+    return out
+
+
+def _oriented_edges(face) -> list:
+    from OCP.TopExp import TopExp_Explorer
+    out = []
+    ex = TopExp_Explorer(face, occ.EDGE)
+    while ex.More():
+        out.append(ex.Current())
+        ex.Next()
+    return out
+
+
 def offset_faces(shape, offsets: dict) -> TopoDS_Shape:
     """Offset one or more faces of a solid at once, each along its own
     surface normal by its own distance (positive grows the solid). Adjacent
@@ -3744,6 +4417,72 @@ def offset_face(shape, face_index: int, distance: float) -> TopoDS_Shape:
     of its translated outline.  Curved faces retain the surface-offset
     behaviour used to grow, for example, a cylinder's wall.
     """
+    out = _offset_face(shape, face_index, distance)
+    # Beside a face on its own plane, split or inset out of it, the kernel
+    # can merge the two back and hand the solid back as it was.
+    if (shape_kind(shape) == "solid" and abs(float(distance)) >= tight()
+            and abs(volume(out) - volume(shape))
+            < 1e-9 * max(abs(volume(shape)), 1.0)):
+        raise GeometryError("The face did not move")
+    if not _far_faces_stay(shape, out, [face_index]):
+        raise GeometryError("Moving the face carried faces it does not touch")
+    # a move stretches what is there; new walls would be an extrusion. A
+    # push or pull can leave walls split along their old edges, no new ones
+    if len(faces_of(out)) > len(faces_of(shape)) and len(faces_of(
+            merge_coplanar_faces(out))) > len(faces_of(
+            merge_coplanar_faces(shape))):
+        raise GeometryError("Moving the face would raise new walls")
+    return out
+
+
+def _far_faces_stay(before, after, held) -> bool:
+    """Whether every face of `before` sharing no corner with the `held`
+    faces is still in `after`, where it was. Checked only beside a face on
+    the held face's own plane, where the kernel can take the whole plane
+    along, as round an inset."""
+    flist = faces_of(unwrap_compound(before))
+    held_faces = [flist[int(i)] for i in held if 0 <= int(i) < len(flist)]
+    if not any(_beside_on_its_plane(before, f) for f in held_faces):
+        return True
+    moving = {hash(v) for f in held_faces for v in _corners_of(f)}
+    now = [(centroid(f), surface_area(f)) for f in faces_of(after)]
+    for f in flist:
+        if any(hash(v) in moving for v in _corners_of(f)):
+            continue
+        c, a = centroid(f), surface_area(f)
+        if not any(math.dist(c, c2) < tol() and abs(a - a2) < tol()
+                   for c2, a2 in now):
+            return False
+    return True
+
+
+def _beside_on_its_plane(shape, face) -> bool:
+    """Whether a flat `face` shares an edge with another face lying on the
+    same plane, as the pieces of a split or inset face do."""
+    from OCP.TopExp import TopExp
+    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
+    normal = flat_normal(face)
+    if normal is None:
+        return False
+    here = centroid(face)
+    amap = TopTools_IndexedDataMapOfShapeListOfShape()
+    TopExp.MapShapesAndAncestors_s(shape, occ.EDGE, occ.FACE, amap)
+    for edge in edges_of(face):
+        if not amap.Contains(edge):
+            continue
+        for other in amap.FindFromKey(edge):
+            if other.IsSame(face):
+                continue
+            n = flat_normal(other)
+            if n is None or abs(sum(a * b for a, b in zip(n, normal))) < 1 - 1e-9:
+                continue
+            if abs(sum((a - b) * c for a, b, c in
+                       zip(centroid(other), here, normal))) < tol():
+                return True
+    return False
+
+
+def _offset_face(shape, face_index: int, distance: float) -> TopoDS_Shape:
     d = float(distance)
     faces = faces_of(shape)
     if 0 <= face_index < len(faces) and abs(d) >= tight():
@@ -4296,6 +5035,14 @@ def move_parts(shape, faces, edges, delta: Point,
     where the faces in between cannot lean that way, they are rebuilt
     through the moving corners instead (see `_with_corners_moved`).
     """
+    out = _move_parts(shape, faces, edges, delta, vertices)
+    if not edges and not len(vertices) and not _far_faces_stay(
+            shape, out, faces):
+        raise GeometryError("Moving those carried faces they do not touch")
+    return out
+
+
+def _move_parts(shape, faces, edges, delta, vertices):
     split = _each_body(shape, faces, edges, vertices,
                        lambda c, f, e, v: move_parts(c, f, e, delta, vertices=v))
     if split is not None:
@@ -4603,47 +5350,755 @@ def face_long_direction(face) -> Point | None:
     return best
 
 
-def cap_holes(shape) -> TopoDS_Shape:
-    """Close planar openings of a surface/shell and solidify if possible."""
+#: How far Cap may give way to close an opening whose border is not quite
+#: clean, in multiples of the tolerance: a scanned or traced model leaves
+#: millimetre edges, corners a hair apart and borders a hair out of plane.
+_CAP_GIVE = (1, 3, 10)
+
+
+def cap_holes(shape, report: dict | None = None) -> TopoDS_Shape:
+    """Close planar openings of a surface/shell and solidify if possible.
+
+    The openings are first taken exactly as drawn. Where that closes
+    nothing or would leave broken geometry, the shape is tidied within a
+    few times the tolerance and tried again: slivers narrower than that and
+    faces lying on another one go, edges that close are sewn, shorter edges
+    of a border are dropped and a border that far out of its plane is laid
+    in it. Faces hanging off the rest by one side, where the rest closes
+    without them, are handed back loose rather than lost.
+
+    `report`, when given, is filled with how far that had to go: "within"
+    (the distance), "dropped" (faces tidied away), "loose" (faces taken
+    off, for the caller to keep), "caps" (faces put in) and "curved" (how
+    many of those are no plane)."""
+    best, error = None, None
+    # taking faces off is the last thing tried: a roof face whose eaves are
+    # the open border hangs by its ridge too, and is no stray leaf
+    tries = [(give, False) for give in (0, *_CAP_GIVE)]
+    tries += [(give, True) for give in _CAP_GIVE]
+    for give, flaps in tries:
+        within = give * tol()
+        try:
+            # on a copy: sewing widens the tolerances of what it is given in
+            # place, the object's own and every later try's included
+            out, dropped, loose, caps = _capped(
+                BRepBuilderAPI_Copy(shape).Shape(), within, flaps)
+        except GeometryError as exc:
+            error = error or exc
+            continue
+        why = defect(out)
+        if why is not None:
+            error = error or GeometryError(f"Cap would leave {why}")
+            continue
+        if not free_boundaries(out):
+            best = (out, within, dropped, loose, caps)
+            break
+        best = best or (out, within, dropped, loose, caps)
+    if best is None:
+        raise error or GeometryError("No closable planar openings found")
+    out, within, dropped, loose, caps = best
+    if report is not None:
+        curved = sum(1 for f in caps if not _is_plane(f))
+        report.update(within=within, dropped=dropped, loose=loose,
+                      caps=len(caps), curved=curved)
+    return out
+
+
+def _capped(shape, within: float, flaps: bool = False):
+    """(shape capped, faces tidied away, faces taken off loose, the faces
+    put in). Faces hanging off the rest are taken off only if `flaps`."""
+    dropped = 0
+    if _stretched(shape):
+        shape = join_surfaces(_unstretched(faces_of(shape)), within or None)
+    if within:
+        kept = _tidy_faces(faces_of(shape), within)
+        dropped = len(faces_of(shape)) - len(kept)
+        shape = join_surfaces(kept, within)
+        if dropped and not free_boundaries(shape):
+            return shape, dropped, [], []    # tidying alone closed it
+    try:
+        out, caps = _cap_openings(shape, within)
+    except GeometryError:
+        if not flaps:
+            raise
+        out = None
+    if not flaps or (out is not None and not free_boundaries(out)):
+        return out, dropped, [], caps
+    taken = _flaps(shape)
+    if not taken:
+        raise GeometryError("No closable planar openings found")
+    rest = join_surfaces([f for f in faces_of(shape)
+                          if not any(f.IsSame(x) for x in taken)], within)
+    caps = []
+    if free_boundaries(rest):
+        rest, caps = _cap_openings(rest, within)
+    if free_boundaries(rest):
+        raise GeometryError("No closable planar openings found")
+    return rest, dropped, taken, caps
+
+
+def _cap_openings(shape, within: float):
+    """(shape with its openings filled, the faces filling them)."""
     from OCP.ShapeAnalysis import ShapeAnalysis_FreeBounds
 
-    fb = ShapeAnalysis_FreeBounds(shape)
-    closed = fb.GetClosedWires()
-    caps = []
+    # sewn within the distance already, so the borders are read as they are
+    closed = ShapeAnalysis_FreeBounds(shape).GetClosedWires()
+    lids = []
     existing = faces_of(shape)
     if closed is not None and not closed.IsNull():
         exp = TopExp_Explorer(closed, occ.WIRE)
         while exp.More():
             wire = occ.to_wire(exp.Current())
             exp.Next()
-            mk = BRepBuilderAPI_MakeFace(wire, True)
-            if not mk.IsDone():
-                continue
-            face = mk.Face()
-            # A flat wall's outside boundary is also a closed planar wire,
-            # but filling it again only doubles the wall. An opening has no
-            # area already covered by any of the existing faces.
-            covered = False
-            for original in existing:
-                common = BRepAlgoAPI_Common(face, original)
-                if not common.IsDone():
-                    raise GeometryError("Could not check planar opening")
-                if surface_area(common.Shape()) > max(tol() ** 2,
-                                                      surface_area(face) * 1e-9):
-                    covered = True
+            # as drawn where that fills it, read within the distance only
+            # where it does not
+            for how in dict.fromkeys((0.0, within)):
+                whole = _opening_faces(wire, how, existing)
+                if any(_uncovered(f, existing, how) for f in whole):
+                    lids = _even_odd(lids, _merged_pieces(whole, how),
+                                     within or tight())
                     break
-            if not covered:
-                caps.append(face)
+    # what lies in a lid is cut out only once the lids are all one: the
+    # lintel over a window lies in the window's lid, and in the wall's
+    # around it, which the window's takes out again
+    caps = [part for lid in lids for part in _uncovered(lid, existing, within)]
     if not caps:
         raise GeometryError("No closable planar openings found")
     # Keep every component and only promote shells that are actually closed.
-    sewn = join_surfaces([shape, *caps])
-    pieces = [join_surfaces([piece]) for piece in joined_pieces(sewn)]
+    sew = within or None
+    sewn = join_surfaces([shape, *caps], sew)
+    pieces = [join_surfaces([piece], sew) for piece in joined_pieces(sewn)]
     from OCP.BRepLib import BRepLib
     for piece in pieces:
         if piece.ShapeType() == occ.SOLID:
             BRepLib.OrientClosedSolid_s(occ.to_solid(piece))
-    return pieces[0] if len(pieces) == 1 else make_compound(pieces)
+    out = pieces[0] if len(pieces) == 1 else make_compound(pieces)
+    return out, caps
+
+
+def _overlapping(faces, within: float) -> bool:
+    """Whether any two of the pieces of an opening cover the same ground,
+    as a fan of chords across a twisted border can."""
+    for i, a in enumerate(faces):
+        for b in faces[i + 1:]:
+            if _overlap_area(a, b, within) > within ** 2:
+                return True
+    return False
+
+
+def _even_odd(caps, faces, within: float) -> list:
+    """The lids so far and those of one more opening, where they overlap
+    neither: an opening inside another one in its plane, such as a niche
+    in a wall that is missing too, stays open in the lid of the larger."""
+    if not caps:
+        return list(faces)
+    over = [c for c in caps if any(_overlap_area(c, f, within) > within ** 2
+                                   for f in faces)]
+    if not over:
+        return caps + list(faces)
+    rest = [c for c in caps if not any(c is o for o in over)]
+    mine, theirs = make_compound(faces), make_compound(over)
+    both = (faces_of(_fuzzy(BRepAlgoAPI_Cut, theirs, mine, within))
+            + faces_of(_fuzzy(BRepAlgoAPI_Cut, mine, theirs, within)))
+    return rest + [f for f in both if surface_area(f) > tight()]
+
+
+def _overlap_area(a, b, within: float = 0.0) -> float:
+    """The area two faces share, those up to `within` apart taken as one:
+    two lids of one wall traced apart lie in planes a hair apart."""
+    try:
+        return surface_area(_fuzzy(BRepAlgoAPI_Common, a, b, within))
+    except GeometryError:
+        return 0.0
+
+
+def _merged_pieces(faces, within: float) -> list:
+    """The pieces of one opening with those in one plane made one face
+    again, where that stays sound."""
+    if len(faces) < 2:
+        return faces
+    try:
+        merged = faces_of(unify_same_domain(
+            join_surfaces(faces, within or None)))
+    except Exception:                                       # noqa: BLE001
+        return faces
+    if merged and all(defect(f) is None for f in merged):
+        return merged
+    return faces
+
+
+def _is_plane(face) -> bool:
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_SurfaceType
+    return (BRepAdaptor_Surface(occ.to_face(face)).GetType()
+            == GeomAbs_SurfaceType.GeomAbs_Plane)
+
+
+def _flaps(shape) -> list:
+    """Faces most of whose border is free: they hang off the rest by a side
+    at most, a fin or a loose leaf rather than part of a wall."""
+    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
+    from OCP.TopExp import TopExp
+    owners = TopTools_IndexedDataMapOfShapeListOfShape()
+    TopExp.MapShapesAndAncestors_s(shape, occ.EDGE, occ.FACE, owners)
+    out = []
+    for face in faces_of(shape):
+        edges = edges_of(face)
+        around = sum(curve_length(e) for e in edges)
+        free = sum(curve_length(e) for e in edges
+                   if owners.FindFromKey(e).Size() < 2)
+        if around > 0 and free > around / 2:
+            out.append(face)
+    return out
+
+
+def _stretched(shape) -> bool:
+    """Whether some edge reaches far past the tolerance: sewn over a gap
+    it never closed, by an old Join or Cap that widened it in place."""
+    from OCP.BRep import BRep_Tool
+    most = tol() * _MOST_GIVE
+    return any(BRep_Tool.Tolerance_s(e) > most for e in edges_of(shape))
+
+
+def _unstretched(faces) -> list:
+    """The faces each on its own again, at the tolerance, to be sewn anew:
+    what the stretched edges seemed to join shows up as the gap it is."""
+    from OCP.ShapeFix import ShapeFix_Face, ShapeFix_ShapeTolerance
+    out = []
+    for face in faces:
+        try:
+            own = _from_own_curves(face)
+        except GeometryError:
+            own = BRepBuilderAPI_Copy(face).Shape()
+        ShapeFix_ShapeTolerance().SetTolerance(own, tight())
+        mend = ShapeFix_Face(occ.to_face(own))
+        mend.SetPrecision(tol())
+        mend.SetMaxTolerance(tol())
+        mend.Perform()
+        out.append(mend.Face())
+    return out
+
+
+def _from_own_curves(face):
+    """The face rebuilt from the curves on its own surface. An old sewing
+    gave its edges the 3D curves and corners of the neighbours it was
+    stretched to; only the curves on the surface still say where it ends."""
+    from OCP.BRep import BRep_Builder, BRep_Tool
+    from OCP.BRepAdaptor import BRepAdaptor_Curve2d
+    from OCP.BRepLib import BRepLib
+    from OCP.BRepTools import BRepTools, BRepTools_WireExplorer
+    from OCP.TopAbs import TopAbs_Orientation
+
+    forward = occ.to_face(face.Oriented(TopAbs_Orientation.TopAbs_FORWARD))
+    surface = BRep_Tool.Surface_s(forward)
+    build = BRep_Builder()
+
+    def rewired(wire):
+        runs = []
+        walk = BRepTools_WireExplorer(wire, forward)
+        while walk.More():
+            edge = walk.Current()
+            walk.Next()
+            if BRep_Tool.Degenerated_s(edge):
+                continue
+            ad = BRepAdaptor_Curve2d(edge, forward)
+            ends = (ad.FirstParameter(), ad.LastParameter())
+            if edge.Orientation() == TopAbs_Orientation.TopAbs_REVERSED:
+                ends = ends[::-1]
+            corners = [surface.Value(*_uv(ad.Value(t))) for t in ends]
+            runs.append((edge, ends, corners))
+        if not runs:
+            raise GeometryError("No edges")
+        starts = [BRepBuilderAPI_MakeVertex(c[0]).Vertex()
+                  for _, _, c in runs]
+        mk = BRepBuilderAPI_MakeWire()
+        for i, (edge, ends, corners) in enumerate(runs):
+            v0, v1 = starts[i], starts[(i + 1) % len(runs)]
+            gap = corners[1].Distance(BRep_Tool.Pnt_s(v1))
+            if gap > tol():
+                raise GeometryError("The face's own edges do not close")
+            build.UpdateVertex(v1, max(BRep_Tool.Tolerance_s(v1), gap * 1.01,
+                                       tight()))
+            c2d = BRep_Tool.CurveOnSurface_s(edge, forward, 0.0, 0.0)
+            if ends[0] > ends[1]:
+                v0, v1, ends = v1, v0, ends[::-1]
+            made = BRepBuilderAPI_MakeEdge(c2d, surface, v0, v1, *ends)
+            if not made.IsDone():
+                raise GeometryError("Could not rebuild an edge")
+            new = made.Edge()
+            BRepLib.BuildCurves3d_s(new)
+            mk.Add(occ.to_edge(new.Oriented(edge.Orientation())))
+        if not mk.IsDone():
+            raise GeometryError("The face's own edges do not close")
+        return mk.Wire()
+
+    outer = BRepTools.OuterWire_s(forward)
+    mk = BRepBuilderAPI_MakeFace(surface, rewired(outer), True)
+    exp = TopExp_Explorer(forward, occ.WIRE)
+    while exp.More():
+        wire = occ.to_wire(exp.Current())
+        exp.Next()
+        if not wire.IsSame(outer):
+            mk.Add(rewired(wire))
+    if not mk.IsDone():
+        raise GeometryError("Could not rebuild the face")
+    return mk.Face().Oriented(face.Orientation())
+
+
+def _uv(p2d):
+    return p2d.X(), p2d.Y()
+
+
+def _tidy_faces(faces, within: float) -> list:
+    """The faces without slivers narrower than `within` and without those
+    lying on a larger one: what a scan or a sloppy trace leaves behind, and
+    what sewing within that distance would fold into a shell that cannot
+    be turned all one way out."""
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    # in their own order: sewing goes by it, and smallest first once sewed
+    # a tower's open side shut with edges stretched ten metres wide
+    kept = [f for f in faces if _mean_width(f) > within]
+    rank = sorted(range(len(kept)), key=lambda k: surface_area(kept[k]))
+    boxes = [bbox(f) for f in kept]
+    out = []
+    for at, i in enumerate(rank):
+        face = kept[i]
+        area = surface_area(face)
+        (lo, hi) = boxes[i]
+        middle = BRepBuilderAPI_MakeVertex(_pnt(centroid(face))).Vertex()
+        lying = False
+        for j in rank[at + 1:]:
+            other, (olo, ohi) = kept[j], boxes[j]
+            # a face lying on another is all but inside its box, and its
+            # middle on it, before the boolean is worth asking
+            if any(lo[k] < olo[k] - within or hi[k] > ohi[k] + within
+                   for k in range(3)):
+                continue
+            if BRepExtrema_DistShapeShape(middle, other).Value() > within:
+                continue
+            if _overlap_area(face, other, within) > area * 0.9:
+                lying = True
+                break
+        if not lying:
+            out.append(i)
+    return [kept[i] for i in sorted(out)]
+
+
+def _mean_width(face) -> float:
+    """Twice the area over the perimeter: a strip's width, a disc's
+    radius."""
+    edges = edges_of(face)
+    around = sum(curve_length(e) for e in edges)
+    return 2.0 * surface_area(face) / around if around > 0 else 0.0
+
+
+def _covered_share(face, existing) -> float:
+    """How much of a face the existing ones already cover, 0 to 1."""
+    area = surface_area(face)
+    if area <= 0:
+        return 1.0
+    return min(1.0, sum(_overlap_area(face, f) for f in existing) / area)
+
+
+def _uncovered(face, existing, within: float) -> list:
+    """What of a lid is still open. None of it where faces there already
+    cover most of it, as a flat wall's own outline is covered by the wall;
+    where they cover a little, the lid with that cut out, as round a
+    small face lying in a window."""
+    area = surface_area(face)
+    over, shared = [], 0.0
+    for original in existing:
+        a = _overlap_area(face, original, within)
+        if a > max(tol() ** 2, area * 1e-9):
+            over.append(original)
+            shared += a
+    if not over:
+        return [face]
+    if shared > area / 2:
+        return []
+    rest = _fuzzy(BRepAlgoAPI_Cut, face, make_compound(over),
+                  within or tight())
+    return [f for f in faces_of(rest) if surface_area(f) > tight()]
+
+
+def _opening_faces(wire, within: float, existing=()) -> list:
+    """The flat faces filling one opening. Exactly, a border that is no
+    plane fills nothing. Within a distance, edges shorter than it go, a
+    border that runs through one corner twice is split into its loops
+    there (where they overlap was already covered, so the opening is what
+    an odd number of them enclose), and a loop that is no plane is cut
+    along straight chords into pieces that are."""
+    if not within:
+        mk = BRepBuilderAPI_MakeFace(wire, True)
+        return [mk.Face()] if mk.IsDone() else []
+    from OCP.BRepTools import BRepTools_WireExplorer
+    edges = []
+    walk = BRepTools_WireExplorer(wire)
+    while walk.More():
+        edges.append(walk.Current())
+        walk.Next()
+    kept = [e for e in edges if curve_length(e) > within]
+    loops, path = [], []
+    for e in kept:
+        start = _pnt(_oriented_ends(e)[0])
+        for j, (_, earlier) in enumerate(path):
+            if start.Distance(earlier) <= within:
+                loops.append([edge for edge, _ in path[j:]])
+                del path[j:]
+                break
+        path.append((e, start))
+    if path:
+        loops.append([edge for edge, _ in path])
+    region = []
+    for loop in loops:
+        faces = []
+        for cut in (_plane_pieces, _flat_pieces, _chord_pieces):
+            faces = [_loop_face(part, plane, within)
+                     for part, plane in cut(loop, within)]
+            # in pieces, none may lie on what is there already: that is a
+            # cut across the model, not a lid
+            if (faces and all(f is not None for f in faces)
+                    and not _overlapping(faces, within)
+                    and (len(faces) == 1 or not any(
+                        _covered_share(f, existing) > 0.1 for f in faces))):
+                break
+            faces = []
+        if not faces:
+            continue
+        if not region:
+            region = faces
+            continue
+        others, mine = make_compound(region), make_compound(faces)
+        region = (faces_of(_fuzzy(BRepAlgoAPI_Cut, others, mine, within))
+                  + faces_of(_fuzzy(BRepAlgoAPI_Cut, mine, others, within)))
+    return [f for f in region if surface_area(f) > tight()]
+
+
+def _flat_pieces(edges, within: float) -> list:
+    """[(edges, plane)] covering a closed loop of edges: the loop itself
+    when it lies in a plane within `within`, else the plane most of its
+    corners lie in, bounded by them, and what stands out of it between two
+    of them cut off along a straight chord and taken apart the same way.
+    So a crown of gables comes apart into the flat ring and its gable
+    triangles. What no plane fits, such as a piece with a bowed edge, comes
+    back with None for its plane, to be filled with a curved patch."""
+    import numpy as np
+    from OCP.gp import gp_Pln
+    samples = [np.array(_edge_samples(e)) for e in edges]
+    pts = np.vstack(samples)
+    centre = pts.mean(axis=0)
+    _, _, axes = np.linalg.svd(pts - centre)
+    if np.abs((pts - centre) @ axes[-1]).max() <= within:
+        return [(edges, gp_Pln(_pnt(tuple(centre)), _dir(tuple(axes[-1]))))]
+    n = len(edges)
+    corners = np.array([_oriented_ends(e)[0] for e in edges])
+    best = None
+    for i in range(n):
+        for j in range(i + 1, n):
+            for k in range(j + 1, n):
+                normal = np.cross(corners[j] - corners[i],
+                                  corners[k] - corners[i])
+                size = np.linalg.norm(normal)
+                if size <= within * max(np.ptp(corners, axis=0).max(), 1.0):
+                    continue
+                normal /= size
+                near = np.abs((corners - corners[i]) @ normal) <= within
+                score = (int(near.sum()), size)
+                if best is None or score > best[0]:
+                    best = (score, corners[i], normal, near)
+    if best is None or best[0][0] < 3:
+        return [(edges, None)]
+    _, origin, normal, near = best
+    on = [i for i in range(n) if near[i]]
+
+    def lies(e_index):
+        return bool(np.abs((samples[e_index] - origin) @ normal).max()
+                    <= within)
+
+    def chord(a, b):
+        return BRepBuilderAPI_MakeEdge(_pnt(tuple(corners[a])),
+                                       _pnt(tuple(corners[b]))).Edge()
+
+    main, pieces = [], []
+    for at, a in enumerate(on):
+        b = on[(at + 1) % len(on)]
+        if (a + 1) % n == b and lies(a):
+            main.append(edges[a])
+            continue
+        run = [edges[k % n] for k in range(a, a + ((b - a) % n or n))]
+        if len(on) == 1:
+            return [(edges, None)]
+        main.append(chord(a, b))
+        if len(run) == len(edges):
+            return [(edges, None)]          # it would only go round again
+        pieces += _flat_pieces(run + [chord(b, a)], within)
+    plane = gp_Pln(_pnt(tuple(origin)), _dir(tuple(normal)))
+    return [(main, plane)] + pieces
+
+
+def _plane_pieces(edges, within: float) -> list:
+    """[(edges, plane)] like _flat_pieces, for a border that runs through a
+    few planes in turn, as the open side and bottom of a tower do: each
+    run of edges in one plane becomes a wall, closed along the lines where
+    the planes meet and, for three or more, at the point they all meet in,
+    the corner the model never had. Empty where the border is not made so."""
+    import numpy as np
+    from OCP.gp import gp_Pln
+    n = len(edges)
+    samples = [np.array(_edge_samples(e)) for e in edges]
+    corners = [np.array(_oriented_ends(e)[0]) for e in edges]
+
+    def flat(first, count):
+        """(point, normal) of edges first.. first+count-1 round the loop
+        when they span one plane, else None."""
+        pts = np.vstack([samples[(first + k) % n] for k in range(count)])
+        centre = pts.mean(axis=0)
+        _, spread, axes = np.linalg.svd(pts - centre)
+        if spread[1] <= within or np.abs(
+                (pts - centre) @ axes[-1]).max() > within:
+            return None
+        return centre, axes[-1]
+
+    # the fewest runs, each of edges in one plane, the border falls into
+    best = None
+    for start in range(n):
+        reach = {0: []}                 # edges covered -> runs so far
+        for done in range(n):
+            if done not in reach:
+                continue
+            for count in range(2, n - done + 1):
+                found = flat(start + done, count)
+                if found is None:
+                    continue
+                runs = reach[done] + [(found, [(start + done + k) % n
+                                                for k in range(count)])]
+                if done + count not in reach or len(runs) < len(
+                        reach[done + count]):
+                    reach[done + count] = runs
+        if n in reach and (best is None or len(reach[n]) < len(best)):
+            best = reach[n]
+    if best is None or len(best) < 2:
+        return []
+    planes = [plane for plane, _ in best]
+    runs = [(k, run) for k, (_, run) in enumerate(best)]
+    joints = [corners[r[1][0]] for r in runs]   # where each run begins
+    meet = None
+    if len(runs) > 2:
+        # the one point on every plane: the corner they all close on
+        normals = np.array([planes[r[0]][1] for r in runs])
+        offsets = np.array([planes[r[0]][1] @ planes[r[0]][0] for r in runs])
+        meet, *_ = np.linalg.lstsq(normals, offsets, rcond=None)
+        if np.abs(normals @ meet - offsets).max() > within:
+            return []
+
+    def line(a, b):
+        if np.linalg.norm(a - b) <= within:
+            return []
+        return [BRepBuilderAPI_MakeEdge(_pnt(tuple(a)), _pnt(tuple(b))).Edge()]
+
+    out = []
+    for k, (plane_index, run) in enumerate(runs):
+        begin = joints[k]
+        end = joints[(k + 1) % len(runs)]
+        closing = (line(end, begin) if meet is None
+                   else line(end, meet) + line(meet, begin))
+        if not closing:
+            return []
+        origin, normal = planes[plane_index]
+        out.append(([edges[i] for i in run] + closing,
+                    gp_Pln(_pnt(tuple(origin)), _dir(tuple(normal)))))
+    return out
+
+
+def _chord_pieces(edges, within: float) -> list:
+    """[(edges, plane)] like _flat_pieces, cut one chord at a time: each
+    takes the flat piece that leaves the rest nearest to a plane. For a
+    border too twisted for one plane to hold most of its corners."""
+    import numpy as np
+    from OCP.gp import gp_Pln
+    samples = [np.array(_edge_samples(e)) for e in edges]
+    corners = [np.array(_oriented_ends(e)[0]) for e in edges]
+
+    def fit(parts):
+        pts = np.vstack(parts)
+        centre = pts.mean(axis=0)
+        _, spread, axes = np.linalg.svd(pts - centre)
+        off = np.abs((pts - centre) @ axes[-1]).max()
+        return centre, axes[-1], off, spread[1] if len(spread) > 1 else 0.0
+
+    def plane(centre, normal):
+        return gp_Pln(_pnt(tuple(centre)), _dir(tuple(normal)))
+
+    centre, normal, off, _ = fit(samples)
+    if off <= within:
+        return [(edges, plane(centre, normal))]
+    n = len(edges)
+    best = None
+    for i in range(n):
+        for j in range(i + 2, n if i else n - 1):
+            if np.linalg.norm(corners[i] - corners[j]) <= within:
+                continue
+            a = samples[i:j]
+            b = samples[j:] + samples[:i]
+            for flat, rest, side in ((a, b, 0), (b, a, 1)):
+                c, nrm, off, wide = fit(flat)
+                if off > within or wide <= within:
+                    continue
+                left = fit(rest + [corners[i][None], corners[j][None]])[2]
+                score = (left, -len(flat))
+                if best is None or score < best[0]:
+                    best = (score, i, j, side, c, nrm)
+    if best is None:
+        return [(edges, None)]
+    _, i, j, side, c, nrm = best
+    there = BRepBuilderAPI_MakeEdge(_pnt(tuple(corners[j])),
+                                    _pnt(tuple(corners[i]))).Edge()
+    back = BRepBuilderAPI_MakeEdge(_pnt(tuple(corners[i])),
+                                   _pnt(tuple(corners[j]))).Edge()
+    a = edges[i:j] + [there]
+    b = edges[j:] + edges[:i] + [back]
+    flat, rest = (a, b) if side == 0 else (b, a)
+    return [(flat, plane(c, nrm))] + _chord_pieces(rest, within)
+
+
+def _edge_samples(edge, n: int = 8) -> list:
+    ad = occ.edge_adaptor(occ.to_edge(edge))
+    t0, t1 = ad.FirstParameter(), ad.LastParameter()
+    return [pnt_tuple(ad.Value(t0 + (t1 - t0) * i / n)) for i in range(n + 1)]
+
+
+def _vertices_of(edge) -> tuple:
+    from OCP.TopExp import TopExp
+    e = occ.to_edge(edge)
+    return TopExp.FirstVertex_s(e, True), TopExp.LastVertex_s(e, True)
+
+
+def _oriented_ends(edge) -> tuple[Point, Point]:
+    """(start, end) of an edge as its orientation runs it."""
+    from OCP.BRep import BRep_Tool
+    from OCP.TopExp import TopExp
+    first = TopExp.FirstVertex_s(occ.to_edge(edge), True)
+    last = TopExp.LastVertex_s(occ.to_edge(edge), True)
+    return (pnt_tuple(BRep_Tool.Pnt_s(first)),
+            pnt_tuple(BRep_Tool.Pnt_s(last)))
+
+
+def _loop_face(edges, plane, within: float):
+    """A flat face on `plane` bounded by `edges`, gaps and tolerances up to
+    `within` mended; None where they enclose nothing. With no plane, the
+    smoothest patch through the edges instead."""
+    from OCP.ShapeExtend import ShapeExtend_WireData
+    from OCP.ShapeFix import ShapeFix_Face, ShapeFix_Wire
+    if plane is None:
+        return _patch_face(edges, within)
+    data = ShapeExtend_WireData()
+    for e in edges:
+        data.Add(e)
+    fix = ShapeFix_Wire()
+    fix.Load(data)
+    fix.SetFace(BRepBuilderAPI_MakeFace(plane).Face())
+    fix.SetPrecision(within)
+    fix.SetMaxTolerance(within)
+    fix.ClosedWireMode = True
+    fix.Perform()
+    mk = BRepBuilderAPI_MakeFace(plane, fix.Wire(), True)
+    if not mk.IsDone():
+        return None
+    mend = ShapeFix_Face(mk.Face())
+    mend.SetPrecision(within)
+    mend.SetMaxTolerance(within)
+    mend.Perform()
+    face = occ.to_face(mend.Face()) if mend.Face().ShapeType() == occ.FACE \
+        else None
+    if face is None or surface_area(face) <= tight():
+        return None
+    # a border standing off the plane is only bridged by stretching its
+    # edges: that lid would not lie on the opening
+    from OCP.BRep import BRep_Tool
+    if any(BRep_Tool.Tolerance_s(e) > 2 * within for e in edges_of(face)):
+        return None
+    return face
+
+
+def _patch_face(edges, within: float):
+    """A curved face spanning a closed loop of edges, touching each; None
+    where it cannot be made or would stray from them."""
+    from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeFilling
+    from OCP.GeomAbs import GeomAbs_Shape
+    fill = BRepOffsetAPI_MakeFilling()
+    for e in edges:
+        fill.Add(occ.to_edge(e), GeomAbs_Shape.GeomAbs_C0)
+    try:
+        fill.Build()
+    except Exception:                                       # noqa: BLE001
+        return None
+    if not fill.IsDone() or fill.G0Error() > within:
+        return None
+    face = fill.Shape()
+    if face.ShapeType() != occ.FACE or not is_valid(face) \
+            or surface_area(face) <= tight():
+        return None
+    return occ.to_face(face)
+
+
+def _fuzzy(op, a, b, within: float):
+    """Boolean `op` of a by b, edges within `within` taken as touching."""
+    from OCP.TopTools import TopTools_ListOfShape
+    args, tools = TopTools_ListOfShape(), TopTools_ListOfShape()
+    args.Append(a)
+    tools.Append(b)
+    run = op()
+    run.SetArguments(args)
+    run.SetTools(tools)
+    run.SetFuzzyValue(within)
+    # left alone, it widens the tolerances of a and b in place
+    run.SetNonDestructive(True)
+    run.Build()
+    if not run.IsDone():
+        raise GeometryError("Could not close the opening")
+    return run.Shape()
+
+
+#: How far past the tolerance an edge may be taken to reach before it counts
+#: as broken: sewing widens what it has to, and a wide edge "closes" a gap
+#: metres across that is in truth still open.
+_MOST_GIVE = 100
+
+
+def defect(shape) -> str | None:
+    """What makes a shape unfit for the drawing, or None when it is sound:
+    anything BRepCheck refuses, an edge of no length, a solid without
+    volume, a surface without area. Meshes, pictures and the like are not
+    B-reps and pass."""
+    if not isinstance(shape, TopoDS_Shape) or shape.IsNull():
+        return None
+    from OCP.BRep import BRep_Tool
+    stretched = tol() * _MOST_GIVE
+    for edge in edges_of(shape):
+        if BRep_Tool.Tolerance_s(edge) > stretched:
+            return "an edge stretched far beyond the tolerance"
+        if BRep_Tool.Degenerated_s(edge):
+            continue
+        if any(v.IsNull() for v in _vertices_of(edge)):
+            return "an edge without its end points"
+        p0, p1 = _oriented_ends(edge)
+        if math.dist(p0, p1) <= tight() and curve_length(edge) <= tight():
+            return "an edge of zero length"
+    if not faces_of(shape):
+        return None
+    if not is_valid(shape):
+        return "invalid geometry"
+    # by thickness and width rather than by volume and area, which say
+    # nothing without a size to go with them: a small screw in a drawing in
+    # metres has hardly any volume, and is not flat
+    kind = shape_kind(shape)
+    area = surface_area(shape)
+    if kind == "solid" and abs(_rough_volume(shape)) <= tight() * area:
+        return "a solid without volume"
+    if kind == "surface" and area <= tight() * sum(
+            curve_length(e) for e in edges_of(shape)):
+        return "a surface without area"
+    return None
 
 
 def intersect_shapes(a, b) -> list:
@@ -4656,7 +6111,59 @@ def intersect_shapes(a, b) -> list:
     edges = edges_of(sec.Shape())
     if not edges:
         raise GeometryError("The objects do not intersect")
-    return _curve_pieces(edges, [])
+    return _curve_pieces([_lean_edge(e) for e in edges], [])
+
+
+#: A walked intersection with no more control points than this is kept.
+_LEAN_POLES = 8
+
+
+def _lean_edge(edge):
+    """A walked intersection, a polyline of every step OCCT took, redrawn
+    as a line or a smooth curve of few control points within the
+    tolerance; anything exact, or that no lean curve fits, as it was."""
+    from OCP.GeomAbs import GeomAbs_CurveType, GeomAbs_Shape
+    ad = occ.edge_adaptor(edge)
+    if ad.GetType() != GeomAbs_CurveType.GeomAbs_BSplineCurve:
+        return edge
+    poles = ad.BSpline().NbPoles()
+    if poles <= _LEAN_POLES:
+        return edge
+    t0, t1 = ad.FirstParameter(), ad.LastParameter()
+    n = max(4 * poles, 64)
+    params = [t0 + (t1 - t0) * i / (n - 1) for i in range(n)]
+    pts = [ad.Value(t) for t in params]
+    limit = tol()
+    try:
+        first, last = pts[0], pts[-1]
+        if first.Distance(last) > limit and all(
+                _off_segment(p, first, last) <= limit for p in pts):
+            return BRepBuilderAPI_MakeEdge(first, last).Edge()
+        arr = TColgp_Array1OfPnt(1, n)
+        for i, p in enumerate(pts, start=1):
+            arr.SetValue(i, p)
+        fit = GeomAPI_PointsToBSpline(arr, 3, 8, GeomAbs_Shape.GeomAbs_C2,
+                                      limit / 2)
+        if not fit.IsDone() or fit.Curve().NbPoles() >= poles:
+            return edge
+        lean = BRepBuilderAPI_MakeEdge(fit.Curve()).Edge()
+        between = [ad.Value((a + b) / 2) for a, b in zip(params, params[1:])]
+        from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+        for p in between[::max(1, len(between) // 32)]:
+            v = BRepBuilderAPI_MakeVertex(p).Vertex()
+            if BRepExtrema_DistShapeShape(v, lean).Value() > limit:
+                return edge
+        return lean
+    except Exception:                                       # noqa: BLE001
+        return edge
+
+
+def _off_segment(p, a, b) -> float:
+    """How far `p` lies from the segment a-b."""
+    ab = gp_Vec(a, b)
+    ap = gp_Vec(a, p)
+    t = max(0.0, min(1.0, ap.Dot(ab) / ab.SquareMagnitude()))
+    return p.Distance(a.Translated(ab.Multiplied(t)))
 
 
 def _plane_extent(shape, point: Point) -> float:
@@ -5387,7 +6894,8 @@ def _reaching_cutter(curve, target):
         return curve
 
 
-def split_shape(target, cutters: list, direction=(0.0, 0.0, 1.0)) -> list:
+def split_shape(target, cutters: list, direction=(0.0, 0.0, 1.0),
+                _as_drawn: bool = True) -> list:
     """Split a curve or surface by cutting objects; returns the pieces.
 
     Curves are cut by anything they intersect. Surfaces and solids cut by
@@ -5416,13 +6924,15 @@ def split_shape(target, cutters: list, direction=(0.0, 0.0, 1.0)) -> list:
 
     tools = TopTools_ListOfShape()
     reaching = []               # the cutters as the splitter is shown them
+    cutting = []
     for c in cutters:
         if isinstance(c, PictureShape):
             c = c.face()
         elif shape_kind(c) in ("mesh", "pointcloud"):
             raise GeometryError("Use curves, surfaces or pictures as cutting objects")
         tool = c
-        if kind in ("surface", "solid") and shape_kind(c) == "curve":
+        if (kind in ("surface", "solid") and shape_kind(c) == "curve"
+                and not (_as_drawn and _lies_on(c, target))):
             # sweep the cutter clear through the target, starting a little
             # behind whichever of the two comes first along the sweep
             c = _reaching_cutter(c, target)
@@ -5436,6 +6946,7 @@ def split_shape(target, cutters: list, direction=(0.0, 0.0, 1.0)) -> list:
             # too, and the stretch is the whole fix here (issue #32)
             tool = c = _reaching_cutter(c, target)
         reaching.append(c)
+        cutting.append(tool)
         tools.Append(tool)
 
     args = TopTools_ListOfShape()
@@ -5461,12 +6972,108 @@ def split_shape(target, cutters: list, direction=(0.0, 0.0, 1.0)) -> list:
                 exp.Next()
             if not pieces:
                 pieces = faces_of(result)
+        elif len(faces_of(target)) > 1:
+            pieces = _uncut_regions(result, cutting)
         else:
             pieces = faces_of(result)
     else:
         raise GeometryError("Can only split curves and surfaces")
     if len(pieces) < 2:
+        if _as_drawn and kind in ("surface", "solid") and any(
+                shape_kind(c) == "curve" and _lies_on(c, target)
+                for c in cutters if not isinstance(c, PictureShape)):
+            # one that stops short of the edges still cuts by its sweep
+            return split_shape(target, cutters, direction, _as_drawn=False)
         raise GeometryError("Objects do not intersect — nothing to split")
+    return pieces
+
+
+def is_sliver(shape, width: float | None = None) -> bool:
+    """Whether a surface or solid is thinner on average than `width`, ten
+    tolerances unless given: what a cutter grazing it leaves behind."""
+    if width is None:
+        width = tol() * 10
+    kind = shape_kind(shape)
+    try:
+        if kind == "surface":
+            rim = curve_length(shape)
+            return rim > 0 and 2 * surface_area(shape) / rim < width
+        if kind == "solid":
+            skin = surface_area(shape)
+            return skin > 0 and 3 * volume(shape) / skin < width
+    except Exception:                                       # noqa: BLE001
+        pass
+    return False
+
+
+def _lies_on(curve, target) -> bool:
+    """Whether the curve runs along the target's skin, as an intersection
+    curve does: it cuts there as it is, with nothing to sweep."""
+    skin = (make_compound(faces_of(target)) if shape_kind(target) == "solid"
+            else target)
+    try:
+        points = sample_curve(curve, 12)
+        return all(distance_point_to_shape(skin, p) <= tol() * 10
+                   for p in points)
+    except GeometryError:
+        return False
+
+
+def _uncut_regions(result, tools: list) -> list:
+    """A split polysurface's faces grouped into the parts the cut made.
+
+    Faces stay together across every edge they share unless that edge lies
+    on a cutter, so a column cut by a slab comes apart above and below it
+    rather than into each of its walls.
+    """
+    from OCP.BRep import BRep_Builder
+    from OCP.TopExp import TopExp
+    from OCP.TopoDS import TopoDS_Shell
+    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
+    # a solid's inside measures as touching it, so only its skin counts
+    tools = [make_compound(faces_of(t)) if shape_kind(t) == "solid" else t
+             for t in tools]
+    faces = faces_of(result)
+    fmap = occ.TopTools_IndexedMapOfShape()
+    for f in faces:
+        fmap.Add(f)
+    amap = TopTools_IndexedDataMapOfShapeListOfShape()
+    TopExp.MapShapesAndAncestors_s(result, occ.EDGE, occ.FACE, amap)
+    parent = list(range(len(faces)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for k in range(1, amap.Extent() + 1):
+        owners = {fmap.FindIndex(f) - 1 for f in amap.FindFromIndex(k)}
+        owners.discard(-1)
+        if len(owners) < 2:
+            continue
+        ad = occ.edge_adaptor(occ.to_edge(amap.FindKey(k)))
+        mid = ad.Value((ad.FirstParameter() + ad.LastParameter()) / 2)
+        at = (mid.X(), mid.Y(), mid.Z())
+        if any(distance_point_to_shape(t, at) <= tol() * 10 for t in tools):
+            continue
+        first, *rest = owners
+        for o in rest:
+            parent[root(o)] = root(first)
+    groups: dict = {}
+    for i, f in enumerate(faces):
+        groups.setdefault(root(i), []).append(f)
+    builder = BRep_Builder()
+    pieces = []
+    for group in groups.values():
+        if len(group) == 1:
+            pieces.append(group[0])
+            continue
+        shell = TopoDS_Shell()
+        builder.MakeShell(shell)
+        for f in group:
+            builder.Add(shell, f)
+        pieces.append(shell)
     return pieces
 
 
@@ -5512,13 +7119,9 @@ def _bspline_of_edge(edge):
     if ad.GetType() == GeomAbs_CurveType.GeomAbs_BSplineCurve:
         bs = ad.BSpline().Copy()      # OCP returns the derived type directly
     else:
-        base = ad.Curve().Curve()
-        trimmed = Geom_TrimmedCurve(base, ad.FirstParameter(),
+        trimmed = Geom_TrimmedCurve(_curve_in_place(ad), ad.FirstParameter(),
                                     ad.LastParameter())
         bs = GeomConvert.CurveToBSplineCurve_s(trimmed)
-        loc = edge.Location()
-        if not loc.IsIdentity():
-            bs.Transform(loc.Transformation())
     return bs
 
 
@@ -5622,7 +7225,9 @@ def transform_segments(shape, indices, fn, vertices=()) -> TopoDS_Shape:
                 p = pnt_tuple(bs.Pole(j))
                 if any(_d3(p, t) <= tol() for t in targets):
                     bs.SetPole(j, moved(gp_Pnt(*p)))
-    return _curve_from_splines(splines)
+    out = _curve_from_splines(splines)
+    refuse_collapse(shape, out)
+    return out
 
 
 def move_segments(shape, indices, delta: Point) -> TopoDS_Shape:
@@ -5966,6 +7571,26 @@ def move_control_point(shape, index: int, new_point: Point) -> TopoDS_Shape:
     return _curve_from_splines(splines)
 
 
+def _collapsed_spans(shape) -> int:
+    """How many stretches of a curve have no length left."""
+    if not isinstance(shape, TopoDS_Shape) or shape.ShapeType() not in (
+            occ.EDGE, occ.WIRE):
+        return 0
+    count = 0
+    for bs in _control_point_map(shape)[0]:
+        poles = [pnt_tuple(bs.Pole(i)) for i in range(1, bs.NbPoles() + 1)]
+        same = [math.dist(a, b) < tight() for a, b in zip(poles, poles[1:])]
+        count += sum(same) if bs.Degree() == 1 else all(same)
+    return count
+
+
+def refuse_collapse(before, after):
+    """Raise when moving control points took the last length out of a
+    segment, as one dropped on its neighbour does."""
+    if _collapsed_spans(after) > _collapsed_spans(before):
+        raise GeometryError("Two neighbouring points can't share one place")
+
+
 def delete_control_points(shape, indices: list[int]):
     """What is left of a curve once the given control points (0-based) go.
 
@@ -6052,8 +7677,14 @@ def insert_knot(shape, point) -> TopoDS_Shape:
     ones the curve was built with.
     """
     _require_curve_points(shape)
+    return insert_knot_at(shape, *_nearest_place_on(_splines_of(shape),
+                                                    point))
+
+
+def insert_knot_at(shape, k: int, u: float) -> TopoDS_Shape:
+    """`insert_knot` at parameter `u` of the curve's `k`th piece."""
+    _require_curve_points(shape)
     splines = _splines_of(shape)
-    k, u = _nearest_place_on(splines, point)
     bs = splines[k]
     span = bs.LastParameter() - bs.FirstParameter()
     eps = max(abs(span), 1.0) * 1e-9
@@ -6592,7 +8223,7 @@ def make_torus(center: Point, major_radius: float, minor_radius: float,
 
 # --- booleans ---------------------------------------------------------------
 
-def _boolean(op_cls, a, b, name: str) -> TopoDS_Shape:
+def _boolean(op_cls, a, b, name: str, reach: float = 0.0) -> TopoDS_Shape:
     from OCP.TopTools import TopTools_ListOfShape
     op = op_cls()
     for shape, hand in ((a, op.SetArguments), (b, op.SetTools)):
@@ -6601,6 +8232,8 @@ def _boolean(op_cls, a, b, name: str) -> TopoDS_Shape:
         hand(one)
     # or the kernel widens the tolerances of the shapes in the drawing
     op.SetNonDestructive(True)
+    if reach:
+        op.SetFuzzyValue(reach)
     op.Build()
     if not op.IsDone():
         raise GeometryError(f"Boolean {name} failed")
@@ -6610,8 +8243,9 @@ def _boolean(op_cls, a, b, name: str) -> TopoDS_Shape:
     return result
 
 
-def boolean_union(a, b) -> TopoDS_Shape:
-    return _boolean(BRepAlgoAPI_Fuse, a, b, "union")
+def boolean_union(a, b, reach: float = 0.0) -> TopoDS_Shape:
+    """`a` and `b` as one, sides no further than `reach` apart as touching."""
+    return _boolean(BRepAlgoAPI_Fuse, a, b, "union", reach)
 
 
 def union_all(shapes: list) -> TopoDS_Shape:
@@ -6621,14 +8255,8 @@ def union_all(shapes: list) -> TopoDS_Shape:
     shapes = list(shapes)
     if len(shapes) < 2:
         return shapes[0]
-    try:
-        out, why = reduce(boolean_union, shapes), None
-    except GeometryError as exc:
-        out, why = None, exc
     if any(shape_kind(s) != "solid" for s in shapes):
-        if why is not None:
-            raise why
-        return out
+        return reduce(boolean_union, shapes)
     sizes = [abs(volume(s)) for s in shapes]
     sound = all(is_valid(s) for s in shapes)
     # an edge may be called met by a tolerance half a metre wide, and the
@@ -6641,8 +8269,15 @@ def union_all(shapes: list) -> TopoDS_Shape:
                 and _widest_tolerance(shape) <= loose
                 and (is_valid(shape) or not sound))
 
-    if out is not None and _whole(out):
-        return unwrap_compound(out)
+    # sides within the tolerance of each other count as touching, or a
+    # step or crack of that hair stays in the solid
+    for reach in (tol(), 0.0):
+        try:
+            out = reduce(lambda a, b: boolean_union(a, b, reach), shapes)
+        except GeometryError:
+            out = None
+        if out is not None and _whole(out):
+            return unwrap_compound(out)
     try:
         sewn = _touching_union(shapes, sum(sizes))
     except Exception:                                      # noqa: BLE001
@@ -7412,7 +9047,7 @@ _MESH_ORIGIN_TAG = b"SMSH\x02"
 _CLOUD_TAG = b"SPCL\x01"
 
 
-def shape_to_bytes(shape) -> bytes:
+def shape_to_bytes(shape, triangles: bool = True) -> bytes:
     from .text_object import TextShape
     from .hatch import HatchShape
     from .dimension import DimensionShape
@@ -7439,7 +9074,7 @@ def shape_to_bytes(shape) -> bytes:
         return (_MESH_ORIGIN_TAG + struct.pack("<II", len(v), len(t))
                 + np.ascontiguousarray(origin, "<f8").tobytes()
                 + v.tobytes() + t.tobytes())
-    return occ.brep_to_bytes(shape)
+    return occ.brep_to_bytes(shape, triangles)
 
 
 def _cloud_pack(cloud) -> bytes:
@@ -8398,8 +10033,35 @@ def affine_of(fn, near: Point = (0.0, 0.0, 0.0)):
     base = np.asarray(near, float)
     probes = [tuple(base)] + [tuple(base + np.eye(3)[i]) for i in range(3)]
     moved = np.asarray(transform_points(probes, fn), float)
-    linear = np.column_stack([moved[i + 1] - moved[0] for i in range(3)])
+    linear = _cleaned_similarity(
+        np.column_stack([moved[i + 1] - moved[0] for i in range(3)]))
     return np.column_stack((linear, moved[0] - linear @ base))
+
+
+def _cleaned_similarity(linear):
+    """`linear` as the exact rotation times scale it stands for, when it is
+    one but for rounding. Read off points millions of units out it is
+    askew by a billionth, the kernel straightens that on its own, and a
+    mesh turned by the askew one lands millimetres from its solid."""
+    import numpy as np
+    u, s, vt = np.linalg.svd(linear)
+    if s[0] <= 0 or s[0] - s[2] > 1e-7 * s[0]:
+        return linear
+    scale = float(s.mean())
+    if abs(scale - 1.0) < 1e-9:
+        scale = 1.0
+    return scale * (u @ vt)
+
+
+def applied_matrix(matrix):
+    """The 4x4 the kernel applies when `mover(matrix)` moves a shape, so
+    a mesh carried along goes exactly where its shape goes."""
+    import numpy as np
+    m = np.asarray(matrix, float)
+    found = _similarity_of(m)
+    if found is None:
+        return m
+    return np.array(_transform_matrix(found[0]), float)
 
 
 # What a held-parts SetPt needs that does not depend on the target, kept
@@ -8434,10 +10096,24 @@ def _corners_of(sub) -> list:
     return out
 
 
+def _pointlike(edge) -> bool:
+    """Whether an edge is only a surface's side shrunk to a point: it has
+    no curve in space, just its one corner."""
+    from OCP.BRep import BRep_Tool
+    return BRep_Tool.Degenerated_s(occ.to_edge(edge))
+
+
 def _setpt_reach(shape, faces, edges, vertices=()):
-    """Which corners a held-parts transform moves, and how far a point
-    between moving and fixed boundaries follows them: the share it lies
-    nearer the moving boundary than the fixed one, for (N, 3) points."""
+    """Which corners a held-parts transform moves, how a point between
+    moving and fixed boundaries follows them, and whether evenly.
+
+    How is a function giving, for (N, 3) points, the share of the move each
+    takes and the place whose move that is. Where one even slope runs from
+    the fixed boundaries to the moving ones, as from one end of a beam or
+    an arch to the other, the share is that slope and the place is across
+    on the moving end, so what lies between is truly stretched. Elsewhere
+    it is the share a point lies nearer the moving boundary than the fixed
+    one, of its own move."""
     import numpy as np
     from OCP.BRep import BRep_Tool
     flist, elist = faces_of(shape), edges_of(shape)
@@ -8453,48 +10129,78 @@ def _setpt_reach(shape, faces, edges, vertices=()):
                 + [elist[int(i)] for i in edges]):
         moving.update(hash(v) for v in _corners_of(sub))
     moving_pts, fixed_pts = [], []
+    moving_runs, fixed_runs = [], []        # from one point to the next
     for edge in elist:
         corners = _corners_of(edge)
         ends = {hash(v) for v in corners}
-        if ends <= moving or not ends & moving:
+        if not _pointlike(edge) and (ends <= moving or not ends & moving):
             curve = occ.edge_adaptor(edge)
             t0, t1 = curve.FirstParameter(), curve.LastParameter()
-            (moving_pts if ends <= moving else fixed_pts).extend(
-                pnt_tuple(curve.Value(t0 + (t1 - t0) * k / 24))
-                for k in range(25))
+            along = [pnt_tuple(curve.Value(t0 + (t1 - t0) * k / 24))
+                     for k in range(25)]
+            (moving_pts if ends <= moving else fixed_pts).extend(along)
+            (moving_runs if ends <= moving else fixed_runs).extend(
+                zip(along, along[1:]))
         for v in corners:
-            (moving_pts if hash(v) in moving else fixed_pts).append(
-                pnt_tuple(BRep_Tool.Pnt_s(occ.to_vertex(v))))
+            at = pnt_tuple(BRep_Tool.Pnt_s(occ.to_vertex(v)))
+            (moving_pts if hash(v) in moving else fixed_pts).append(at)
+            (moving_runs if hash(v) in moving else fixed_runs).append((at, at))
     mov = np.asarray(moving_pts, float)
     fix = np.asarray(fixed_pts, float) if fixed_pts else None
 
-    def _nearest(points, to):
+    moving_runs = np.asarray(moving_runs, float).reshape(-1, 2, 3)
+    fixed_runs = np.asarray(fixed_runs, float).reshape(-1, 2, 3)
+
+    def _nearest(points, runs):
         best = np.full(len(points), np.inf)
-        for start in range(0, len(to), 512):
-            chunk = to[start:start + 512]
-            d = np.linalg.norm(points[:, None, :] - chunk[None, :, :], axis=2)
+        for start in range(0, len(runs), 512):
+            a = runs[start:start + 512, 0]
+            run = runs[start:start + 512, 1] - a
+            off = points[:, None, :] - a[None, :, :]
+            length = np.einsum("jk,jk->j", run, run)
+            share = np.clip(np.einsum("ijk,jk->ij", off, run)
+                            / np.where(length > 0, length, 1.0), 0.0, 1.0)
+            d = np.linalg.norm(off - share[:, :, None] * run, axis=2)
             best = np.minimum(best, d.min(axis=1))
         return best
+
+    slope = None
+    if fix is not None and len(mov):
+        ends = np.vstack([mov, fix])
+        middle = ends.mean(axis=0)
+        wanted = np.concatenate([np.ones(len(mov)), np.zeros(len(fix))])
+        system = np.column_stack([ends - middle, np.ones(len(ends))])
+        found = np.linalg.lstsq(system, wanted, rcond=1e-9)[0]
+        rise = float(np.linalg.norm(found[:3]))
+        if rise > 0 and (np.abs(system @ found - wanted).max()
+                         <= tol() / 10 * rise):
+            slope = found
 
     def shares_at(points):
         points = np.asarray(points, float).reshape(-1, 3)
         if fix is None or not len(points):
-            return np.ones(len(points))
-        dm, df = _nearest(points, mov), _nearest(points, fix)
+            return np.ones(len(points)), points
+        dm, df = _nearest(points, moving_runs), _nearest(points, fixed_runs)
+        if slope is not None:
+            out = (points - middle) @ slope[:3] + slope[3]
+            out[df < tight()] = 0.0
+            out[dm < tight()] = 1.0
+            across = slope[:3] / float(slope[:3] @ slope[:3])
+            return out, points + (1.0 - out)[:, None] * across
         total = dm + df
         out = np.ones(len(points))
         apart = total >= tight()
         out[apart] = df[apart] / total[apart]
-        return out
+        return out, points
 
-    return moving, shares_at
+    return moving, shares_at, slope is not None
 
 
 def setpt_moving_corners(shape, faces, edges, vertices=()):
     """The corners a held-parts transform moves, as an (N, 3) array."""
     import numpy as np
     from OCP.BRep import BRep_Tool
-    moving, _shares = _setpt_reach(shape, faces, edges, vertices)
+    moving, _shares, _even = _setpt_reach(shape, faces, edges, vertices)
     seen, out = set(), []
     for edge in edges_of(shape):
         for v in _corners_of(edge):
@@ -8509,14 +10215,15 @@ def setpt_edge_shares(shape, faces, edges, points, point_edges,
     """For a SetPt draft drawn as edges alone: how far each point of the
     edge polylines follows the target, 1 on edges whose corners all move,
     0 on edges none of whose corners do, and in between where a moving
-    corner pulls an edge from a fixed one. `points` is (..., 3) and
-    `point_edges` gives each point's edge index."""
+    corner pulls an edge from a fixed one; and the place whose move each
+    takes that share of. `points` is (..., 3) and `point_edges` gives each
+    point's edge index."""
     import numpy as np
-    moving, shares_at = _setpt_reach(shape, faces, edges, vertices)
+    moving, shares_at, _even = _setpt_reach(shape, faces, edges, vertices)
     points = np.asarray(points, float)
     flat = points.reshape(-1, 3)
     owner = np.asarray(point_edges).reshape(-1)
-    out = np.zeros(len(flat))
+    out, places = np.zeros(len(flat)), flat.copy()
     for index, edge in enumerate(edges_of(shape)):
         ends = {hash(v) for v in _corners_of(edge)}
         if not ends & moving:
@@ -8525,11 +10232,13 @@ def setpt_edge_shares(shape, faces, edges, points, point_edges,
         if ends <= moving:
             out[mask] = 1.0
         elif mask.any():
-            out[mask] = shares_at(flat[mask])
-    return out.reshape(points.shape[:-1])
+            out[mask], places[mask] = shares_at(flat[mask])
+    return out.reshape(points.shape[:-1]), places.reshape(points.shape)
 
 
 def _make_freeform_plan(shape, faces, edges, vertices=()):
+    from functools import cache, partial
+
     import numpy as np
     from OCP.BRep import BRep_Tool
     from OCP.BRepTools import BRepTools, BRepTools_WireExplorer
@@ -8552,15 +10261,37 @@ def _make_freeform_plan(shape, faces, edges, vertices=()):
             exp.Next()
         return out
 
-    moving, shares_at = _setpt_reach(shape, faces, edges, vertices)
+    moving, shares_at, even = _setpt_reach(shape, faces, edges, vertices)
 
-    def _share(p):
-        return float(shares_at(np.asarray([p], float))[0])
+    def _follows(pole, on, full):
+        """The share a control point takes of a move, and of which place's;
+        `on` is where on its curve or surface it has most say."""
+        if full:
+            return 1.0, pnt_tuple(pole)
+        if even:
+            share, place = shares_at([pnt_tuple(pole)])
+            return float(share[0]), tuple(place[0].tolist())
+        return float(shares_at([pnt_tuple(on)])[0][0]), pnt_tuple(pole)
 
     def _greville(seq, degree, count):
         knots = [seq.Value(i) for i in range(seq.Lower(), seq.Upper() + 1)]
         return [sum(knots[i + 1:i + degree + 1]) / degree if degree
                 else knots[i] for i in range(count)]
+
+    def _pole_shares(bs, full):
+        us = _greville(bs.UKnotSequence(), bs.UDegree(), bs.NbUPoles())
+        vs = _greville(bs.VKnotSequence(), bs.VDegree(), bs.NbVPoles())
+        return {(i, j): _follows(bs.Pole(i, j),
+                                 bs.Value(us[i - 1], vs[j - 1]), full)
+                for i in range(1, bs.NbUPoles() + 1)
+                for j in range(1, bs.NbVPoles() + 1)}
+
+    def _kinked(bs, loops):
+        """`bs` free to fold along a line through each corner, for a move
+        that puts a kink in a side, and the shares of its poles."""
+        folding = _foldable(bs, [[corners[v][1] for _e, _o, v in loop]
+                                 for loop in loops])
+        return folding, _pole_shares(folding, False)
 
     corners = {}
     for edge in nedges:
@@ -8571,8 +10302,12 @@ def _make_freeform_plan(shape, faces, edges, vertices=()):
                     pnt_tuple(BRep_Tool.Pnt_s(occ.to_vertex(v))),
                     occ.to_vertex(v.Oriented(forward_of)))
 
+    # A side shrunk to a point stays out of the rebuild: a plane has no use
+    # for it, and ShapeFix puts it back on a surface that does.
     edge_plans = {}
     for edge in nedges:
+        if _pointlike(edge):
+            continue
         ends = {hash(v) for v in _vertices(edge)}
         if not ends & moving:
             edge_plans[hash(edge)] = {"keep": edge}
@@ -8593,8 +10328,8 @@ def _make_freeform_plan(shape, faces, edges, vertices=()):
         edge_plans[hash(edge)] = {
             "curve": bs,
             "first": bs.FirstParameter(), "last": bs.LastParameter(),
-            "shares": [1.0 if full else _share(pnt_tuple(bs.Value(t)))
-                       for t in at],
+            "shares": [_follows(bs.Pole(i), bs.Value(t), full)
+                       for i, t in enumerate(at, start=1)],
             "start": hash(start), "end": hash(end),
             "old": edge,
         }
@@ -8609,12 +10344,7 @@ def _make_freeform_plan(shape, faces, edges, vertices=()):
             raise GeometryError("Reshaping needs faces with surfaces")
         bs, _ = _face_bspline_surface(forward)
         full = index in held_f
-        us = _greville(bs.UKnotSequence(), bs.UDegree(), bs.NbUPoles())
-        vs = _greville(bs.VKnotSequence(), bs.VDegree(), bs.NbVPoles())
-        shares = {(i, j): 1.0 if full else _share(
-                      pnt_tuple(bs.Value(us[i - 1], vs[j - 1])))
-                  for i in range(1, bs.NbUPoles() + 1)
-                  for j in range(1, bs.NbVPoles() + 1)}
+        shares = _pole_shares(bs, full)
         outer = BRepTools.OuterWire_s(forward)
         wires = [outer]
         exp = TopExp_Explorer(forward, occ.WIRE)
@@ -8629,14 +10359,16 @@ def _make_freeform_plan(shape, faces, edges, vertices=()):
             walk = BRepTools_WireExplorer(wire, forward)
             while walk.More():
                 current = walk.Current()
-                loop.append((hash(current.Oriented(forward_of)),
-                             current.Orientation(),
-                             hash(walk.CurrentVertex())))
+                if not _pointlike(current):
+                    loop.append((hash(current.Oriented(forward_of)),
+                                 current.Orientation(),
+                                 hash(walk.CurrentVertex())))
                 walk.Next()
             loops.append(loop)
-        own = ShapeAnalysis_ShapeTolerance().Tolerance(face, 1)
+        own = {kind: ShapeAnalysis_ShapeTolerance().Tolerance(face, 1, kind)
+               for kind in (occ.FACE, occ.EDGE, occ.VERTEX)}
         flat = (flat_normal(face) is not None
-                or _trimmed_flat(face, max(tol(), own)))
+                or _trimmed_flat(face, max(tol(), own[occ.EDGE])))
         # modelled flat but a little off, as imported faces often are
         nearly = flat or (not full and _trimmed_flat(face, tol() * 20))
         try:
@@ -8655,6 +10387,7 @@ def _make_freeform_plan(shape, faces, edges, vertices=()):
             "index": index, "face": face, "forward": forward, "full": full,
             "surface": bs, "shares": shares, "loops": loops, "own": own,
             "flat": flat, "nearly": nearly, "was": was,
+            "kinked": cache(partial(_kinked, bs, loops)),
             "bent": None if full else _bent_plan(
                 forward, nearly, edge_plans),
             "triangles": (_triangle_plan(forward, loops, corners)
@@ -8664,14 +10397,61 @@ def _make_freeform_plan(shape, faces, edges, vertices=()):
             "kind": shape_kind(shape)}
 
 
+def _foldable(surface, loops):
+    """`surface` unchanged, with a line it may fold along wherever a corner
+    of `loops` sits partway along a side."""
+    import numpy as np
+    from OCP.ShapeAnalysis import ShapeAnalysis_Surface
+    out = surface.Copy()
+    on_surface = ShapeAnalysis_Surface(surface)
+    u0, u1, v0, v1 = surface.Bounds()
+    low, size = np.array([u0, v0]), np.array([u1 - u0, v1 - v0])
+    folds = ([], [])
+    for loop in loops:
+        at = np.array([(uv.X(), uv.Y()) for uv in (
+            on_surface.ValueOfUV(_pnt(tuple(p)), tol()) for p in loop)])
+        at = (at - low) / size
+        for before, here, after in zip(np.roll(at, 1, axis=0), at,
+                                       np.roll(at, -1, axis=0)):
+            for k in (0, 1):
+                if (abs(before[1 - k] - here[1 - k]) < 0.01
+                        and abs(after[1 - k] - here[1 - k]) < 0.01
+                        and (before[k] - here[k]) * (after[k] - here[k]) < 0):
+                    folds[k].append(here[k])
+    for k, insert, degree in ((0, out.InsertUKnot, out.UDegree()),
+                              (1, out.InsertVKnot, out.VDegree())):
+        last = 0.0
+        for value in sorted(folds[k]):
+            if last + 0.001 < value < 0.999:
+                insert(float(low[k] + value * size[k]), degree,
+                       float(size[k]) * 1e-6)
+                last = value
+    return out
+
+
+def _smooth_pieces(face) -> list:
+    """A face that folds along lines as faces smooth in themselves."""
+    from OCP.BRepLib import BRepLib
+    from OCP.GeomAbs import GeomAbs_Shape
+    from OCP.ShapeUpgrade import ShapeUpgrade_ShapeDivideContinuity
+    divide = ShapeUpgrade_ShapeDivideContinuity(face)
+    divide.SetTolerance(tight())
+    divide.SetSurfaceCriterion(GeomAbs_Shape.GeomAbs_C1)
+    divide.Perform()
+    pieces = faces_of(divide.Result()) or [face]
+    for piece in pieces:
+        BRepLib.SameParameter_s(piece, tight(), True)
+    return pieces
+
+
 def _tps_kernel(r):
     import numpy as np
     with np.errstate(divide="ignore", invalid="ignore"):
         return np.where(r > 0, r * r * np.log(r), 0.0)
 
 
-_BENT_GRID = 16
-_BENT_STEPS = 20
+_BENT_GRID = 32
+_BENT_STEPS = 40
 
 
 def _bent_plan(near, flat, edge_plans):
@@ -8689,6 +10469,9 @@ def _bent_plan(near, flat, edge_plans):
     walk = TopExp_Explorer(near, occ.EDGE)
     while walk.More():
         edge = occ.to_edge(walk.Current())
+        if _pointlike(edge):
+            walk.Next()
+            continue
         keys.append(hash(edge.Oriented(forward_of)))
         curve = occ.edge_adaptor(edge)
         t0, t1 = curve.FirstParameter(), curve.LastParameter()
@@ -8829,11 +10612,10 @@ def deform_parts(shape, faces, edges, vertices, matrix):
     A held face has every control point mapped, which is exact since the
     map is affine, so a curved face is carried as well as a flat one. A
     neighbour meeting both moving and fixed boundaries is stretched between
-    them: each control point moves by the share its Greville point lies
-    nearer the moving boundary than the fixed one. Where that cannot meet
-    the new boundary, the boundary's displacement is spread smoothly
-    across the face, and a flat straight-edged face can fall back to planar
-    triangles. Works the same however far from the origin.
+    them, each control point following as _setpt_reach says. Where that
+    cannot meet the new boundary, the boundary's displacement is spread
+    smoothly across the face, and a flat straight-edged face can fall back
+    to planar triangles. Works the same however far from the origin.
     """
     split = _each_body(shape, faces, edges, vertices,
                        lambda c, f, e, v: deform_parts(c, f, e, v, matrix))
@@ -8885,10 +10667,10 @@ def _apply_freeform_plan(plan, kind, matrix):
     def _set(p):
         return tuple(float(c) for c in linear @ np.asarray(p, float) + shift)
 
-    def _moved(pole, share):
-        p = pnt_tuple(pole)
-        q = _set(p)
-        return _pnt(tuple(a + share * (b - a) for a, b in zip(p, q)))
+    def _moved(pole, follows):
+        share, place = follows
+        return _pnt(tuple(a + share * (c - b) for a, b, c in zip(
+            pnt_tuple(pole), place, _set(place))))
 
     # Edges meet at shared corners, as in the original, so every wire stays
     # closed in either orientation of its face.
@@ -8912,6 +10694,12 @@ def _apply_freeform_plan(plan, kind, matrix):
         spread = [pnt_tuple(bs.Pole(i)) for i in range(1, bs.NbPoles() + 1)]
         if max(math.dist(spread[0], p) for p in spread) < tight():
             raise GeometryError("This would collapse an edge")
+        # imported edges stop a hair short of their corners, more than the
+        # kernel lets a new edge do
+        for key_, i in ((step["start"], 1), (step["end"], bs.NbPoles())):
+            at = BRep_Tool.Pnt_s(_corner(key_))
+            if tight() / 1000 < bs.Pole(i).Distance(at) <= tol():
+                bs.SetPole(i, at)
         mk = BRepBuilderAPI_MakeEdge(bs, _corner(step["start"]),
                                      _corner(step["end"]),
                                      step["first"], step["last"])
@@ -8971,6 +10759,11 @@ def _apply_freeform_plan(plan, kind, matrix):
             pieces.append(piece)
         return pieces or None
 
+    def _meets(face, within, allowed):
+        return face is not None and is_valid(face) and all(
+            ShapeAnalysis_ShapeTolerance().Tolerance(face, 1, kind_)
+            <= 1.001 * max(within, most) for kind_, most in allowed.items())
+
     rebuilt = []
     for step in plan["faces"]:
         if "keep" in step:
@@ -9007,28 +10800,53 @@ def _apply_freeform_plan(plan, kind, matrix):
             return _made(BRepBuilderAPI_MakeFace(bs, wires[0], True),
                          wires[1:])
 
+        def _kinked():
+            surface, shares = step["kinked"]()
+            surface = surface.Copy()
+            for (i, j), share in shares.items():
+                surface.SetPole(i, j, _moved(surface.Pole(i, j), share))
+            wires = _copies()
+            return _made(BRepBuilderAPI_MakeFace(surface, wires[0], True),
+                         wires[1:])
+
+        # a rebuild that had to loosen the tolerance to close the face has
+        # bent it out of shape; a twisting neighbour gets a little leeway
+        exact, loose = tol(), tol() if full else tol() * 10
         builds = []
         if not full and step["flat"]:
             # a flat neighbour stays flat when its new boundary allows it,
             # and a plane always reaches the whole of that boundary
-            builds.append(_on_plane)
+            builds.append((_on_plane, loose))
         if not full:
-            builds.append(lambda: _bent(step, _copies()))
-        builds.append(_on_surface)
-        # a rebuild that had to loosen the tolerance to close the face has
-        # bent it out of shape; a twisting neighbour gets a little leeway
-        loose = 1.001 * max(tol() if full else tol() * 10, step["own"])
+            # its own surface, stretched, where that meets the boundary: a
+            # vault stays the vault it was, which the fitted one only nears
+            builds.append((_on_surface, exact))
+            builds.append((lambda: _bent(step, _copies()), loose))
+        builds.append((_on_surface, loose))
+        if not full:
+            builds.append((_kinked, exact))
+        # an imported corner may be loose by far more than its edges, which is
+        # leave to pull those off the face only when nothing else works
+        own = step["own"]
+        tries = [(build, within, own) for build, within in builds]
+        widest = max(own.values())
+        if widest > 1.001 * max(tol(), own[occ.EDGE]):
+            tries += [(build, within, dict.fromkeys(own, widest))
+                      for build, within in builds]
         new_face = None
-        for build in builds:
+        for build, within, allowed in tries:
             try:
                 made = build()
             except Exception:                      # noqa: BLE001
                 continue
-            if (made is not None and is_valid(made)
-                    and ShapeAnalysis_ShapeTolerance().Tolerance(made, 1)
-                    <= loose):
-                new_face = made
-                break
+            if not _meets(made, within, allowed):
+                continue
+            if build is _kinked:
+                smooth = _smooth_pieces(made)
+                if not all(_meets(p, within, allowed) for p in smooth):
+                    continue
+            new_face = made
+            break
         if new_face is None:
             pieces = _triangles(step) if not full and step["nearly"] else None
             if not pieces:
@@ -9046,7 +10864,12 @@ def _apply_freeform_plan(plan, kind, matrix):
                     new_face = occ.to_face(new_face.Reversed())
             except GeometryError:
                 pass
-        rebuilt.append(new_face)
+        if build is not _kinked:
+            rebuilt.append(new_face)
+            continue
+        turned = new_face.Orientation() != made.Orientation()
+        rebuilt.extend(occ.to_face(p.Reversed()) if turned else p
+                       for p in smooth)
     out = join_surfaces(rebuilt)
     if shape_kind(out) != kind or not is_valid(out):
         raise GeometryError(f"This would collapse or break the {kind}")

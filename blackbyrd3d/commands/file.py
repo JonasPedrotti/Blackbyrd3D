@@ -9,6 +9,7 @@ import uuid
 from contextlib import contextmanager
 
 from .. import fileio
+from ..fileio.mesh_quality import MESH_EXTS, meshes_kept
 from .base import FileReq, OptionReq, SelectReq, command, has_text_editor
 
 
@@ -90,7 +91,7 @@ def cmd_save(ctx):
     ctx.echo(f"Saved {len(ctx.scene.all())} object(s) to {path}")
 
 
-@command("open", mutates=True)
+@command("open", mutates=True, checked=False)
 def cmd_open(ctx):
     """Open a model, replacing the current one."""
     path = yield FileReq("File to open (.byrd)", title="Open model",
@@ -108,7 +109,8 @@ def cmd_open(ctx):
         ctx.viewport.zoom_extents()
 
 
-@command("import", aliases=("imp",), mutates=True, space="any")
+@command("import", aliases=("imp",), mutates=True, space="any",
+         checked=False)
 def cmd_import(ctx):
     """Import a model file into the current one, or place an image as a
     picture, at its map position when it has a world file."""
@@ -132,7 +134,7 @@ def cmd_import(ctx):
         ctx.viewport.zoom_extents()
 
 
-@command("attach", aliases=("xref",), mutates=True)
+@command("attach", aliases=("xref",), mutates=True, checked=False)
 def cmd_attach(ctx):
     """Attach a model file or a point cloud by link: it shows where the file
     places it, but its geometry stays in its own file and is read from there
@@ -273,7 +275,8 @@ def cmd_embed(ctx):
     ctx.echo(f"'{choice}' is embedded in the drawing now.")
 
 
-@command("reload", aliases=("reloadattached",), mutates=True)
+@command("reload", aliases=("reloadattached",), mutates=True,
+         checked=False)
 def cmd_reload(ctx):
     """Read again every attached file that changed on disk since it was
     read, keeping each copy where it stands. Files that cannot be found
@@ -312,37 +315,55 @@ def _beside_project(ctx, name: str) -> str:
     return os.path.join(folder, name)
 
 
+# Where and as what the last export went, until the app closes.
+_last_export = {"folder": "", "ext": "", "filter": ""}
+
+
+def _export_default(ctx) -> str:
+    if not _last_export["folder"]:
+        return _beside_project(ctx, "untitled.byrd")
+    return os.path.join(_last_export["folder"],
+                        "untitled" + (_last_export["ext"] or ".byrd"))
+
+
 @command("export", aliases=("exp",), mutates=False)
 def cmd_export(ctx):
     """Export what is picked: picked before, it goes without asking."""
     objs = yield SelectReq("Select objects to export")
     ids = [o.id for o in objs]
     path = yield FileReq("Export path (.byrd/.3dm/.dxf/.stl/.step)",
-                         default=_beside_project(ctx, "untitled.byrd"),
+                         default=_export_default(ctx),
                          save=True,
-                         title="Export", filters=fileio.export_filter())
+                         title="Export", filters=fileio.export_filter(),
+                         name_filter=_last_export["filter"])
     path = _expand(path)
     window = ctx.window
+    ext = os.path.splitext(path)[1].lower()
+    picked = getattr(window, "_picked_filter", "") or ""
+    _last_export.update(folder=os.path.dirname(os.path.abspath(path)),
+                        ext=ext,
+                        filter=picked if ext and f"*{ext}" in picked else "")
     processor = getattr(window, "processor", None)
     live = window is not None and not getattr(processor, "headless", True)
     options = {"only_ids": ids}
-    if live:
-        if path.lower().endswith(".stl"):
-            quality = window._pick_stl_quality()
-            if quality is None:
-                ctx.echo("Export cancelled.")
-                return
-            options["stl_quality"] = quality
-        options["rhino_version"] = fileio.rhino_version_from_filter(
-            getattr(window, "_picked_filter", ""))
-    try:
+    with meshes_kept():
         if live:
-            note = window._export_showing_progress(path, **options)
-        else:
-            note = fileio.export_file(ctx.scene, path, **options)
-    except fileio.Cancelled:
-        ctx.echo("Export cancelled.")
-        return
+            if ext in MESH_EXTS:
+                quality = window._pick_mesh_quality(objs, ext)
+                if quality is None:
+                    ctx.echo("Export cancelled.")
+                    return
+                options["mesh_quality"] = quality
+            options["rhino_version"] = fileio.rhino_version_from_filter(
+                getattr(window, "_picked_filter", ""))
+        try:
+            if live:
+                note = window._export_showing_progress(path, **options)
+            else:
+                note = fileio.export_file(ctx.scene, path, **options)
+        except fileio.Cancelled:
+            ctx.echo("Export cancelled.")
+            return
     ctx.echo(f"Exported {len(ids)} object(s) to {path}"
              + (f" ({note})" if note else ""))
 
@@ -356,7 +377,7 @@ def cmd_setdefaultapp(ctx):
     yield from ()
 
 
-@command("new", mutates=True)
+@command("new", mutates=True, checked=False)
 def cmd_new(ctx):
     """Clear the scene and start a new document."""
     confirm = yield OptionReq("Clear the scene?", options=["Yes", "No"],

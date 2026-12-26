@@ -363,9 +363,9 @@ class _Win32:
             self.user32.GetWindowLongW.restype = ctypes.c_long
             self.user32.SetWindowLongW.argtypes = [
                 wintypes.HWND, ctypes.c_int, ctypes.c_long]
-            self.user32.MonitorFromWindow.restype = wintypes.HMONITOR
-            self.user32.MonitorFromWindow.argtypes = [
-                wintypes.HWND, wintypes.DWORD]
+            self.user32.MonitorFromRect.restype = wintypes.HMONITOR
+            self.user32.MonitorFromRect.argtypes = [
+                ctypes.POINTER(wintypes.RECT), wintypes.DWORD]
 
     def add_frame_styles(self, hwnd: int):
         self._load()
@@ -390,18 +390,21 @@ class _Win32:
 
     def _fit_to_work_area(self, msg):
         """A maximised window hangs its hidden frame over the screen edge;
-        keep it inside the monitor's work area instead."""
+        keep it inside the monitor's work area instead.
+
+        The monitor is the one the window is going to: coming back from
+        minimised it still sits at -32000, nearest the leftmost monitor."""
         ct, wt = self.ct, self.wt
 
         class MONITORINFO(ct.Structure):
             _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", wt.RECT),
                         ("rcWork", wt.RECT), ("dwFlags", wt.DWORD)]
 
-        mon = self.user32.MonitorFromWindow(msg.hWnd, 2)
+        rect = wt.RECT.from_address(msg.lParam)
+        mon = self.user32.MonitorFromRect(ct.byref(rect), 2)
         info = MONITORINFO()
         info.cbSize = ct.sizeof(MONITORINFO)
         if mon and self.user32.GetMonitorInfoW(mon, ct.byref(info)):
-            rect = wt.RECT.from_address(msg.lParam)
             work = info.rcWork
             rect.left, rect.top = work.left, work.top
             rect.right, rect.bottom = work.right, work.bottom

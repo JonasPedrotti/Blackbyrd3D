@@ -278,7 +278,7 @@ def _box(x, size=10.0):
 
 
 def test_a_union_that_lost_a_piece_is_not_taken(monkeypatch):
-    monkeypatch.setattr(g, "boolean_union", lambda a, b: g.make_box(
+    monkeypatch.setattr(g, "boolean_union", lambda a, b, reach=0.0: g.make_box(
         (0, 0, 0), 1, 1, 1))
     joined = g.union_all([_box(0.0), _box(10.0)])
     assert g.volume(joined) == pytest.approx(2000.0)

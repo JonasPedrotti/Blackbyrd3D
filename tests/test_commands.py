@@ -206,6 +206,7 @@ def test_rotate_scale_mirror(env):
     proc.run("mirror")
     proc.click_object(obj.id)
     proc.finish_selection()
+    proc.provide_text("copy=no")
     proc.provide_text("0,0,0")
     proc.provide_text("0,10,0")     # mirror across YZ-ish plane (x -> -x)
     assert len(scene.all()) == 1, "Copy is off, so the box itself is mirrored"
@@ -356,6 +357,10 @@ def test_selection_filter_commands(env):
     assert len(sel.ids) == 2
     proc.run("sellast")
     assert sel.ids == [srf.id]
+    plane = scene.add(g.planar_face(g.make_circle((0, 0, 9), 3)))
+    scene.update(plane.id, clip_plane={"enabled": True})
+    proc.run("selsrf")
+    assert sel.ids == [srf.id]
 
 
 def test_selection_by_state_commands(env):
@@ -490,6 +495,7 @@ def test_intersect_command(env):
     proc.run("intersect")
     proc.click_object(a.id)
     proc.click_object(b.id)
+    proc.finish_selection()
     curves = [o for o in scene.all() if o.kind == "curve"]
     assert len(curves) >= 1
 
@@ -735,6 +741,35 @@ def test_zoom_selected_math():
     assert vp.camera.distance < 30            # framed tight, not extents
     vp.zoom_to_points((0, 0, 0), (10, 10, 0))
     assert np.allclose(vp.camera.target, (5, 5, 0), atol=0.01)
+
+
+def test_zoom_selected_points():
+    """A point object, a held point and points of a scan all frame."""
+    import numpy as np
+    from blackbyrd3d.core.pointcloud import PointCloudShape
+    from blackbyrd3d.core.scene import Scene
+    from blackbyrd3d.core.selection import SelectionManager
+    from blackbyrd3d.ui.viewport import Viewport
+    scene = Scene()
+    sel = SelectionManager(scene)
+    vp = Viewport(scene, sel)
+    pt = scene.add(g.make_point((100, 50, 20)))
+    sel.set([pt.id])
+    assert vp.zoom_selected()
+    assert np.allclose(vp.camera.target, (100, 50, 20))
+
+    box = scene.add(g.make_box((200, 0, 0), 5, 5, 5))
+    sel.clear()
+    sel.set_subobjects([(box.id, "vertex", 3)])
+    assert vp.zoom_selected()
+    assert np.allclose(vp.camera.target, vp.held_points(box)[3])
+
+    cloud = scene.add(PointCloudShape(np.array(
+        [(0, 0, 0), (-40, 0, 0), (-60, 10, 0), (-50, 30, 4)], float)))
+    sel.clear()
+    sel.add_cloud_points({cloud.id: np.array([1, 2])})
+    assert vp.zoom_selected()
+    assert np.allclose(vp.camera.target, (-50, 5, 0))
 
 
 def test_box_click_height_flow(env):
@@ -991,7 +1026,9 @@ def test_closecrv(env):
     proc.click_object(arc.id)
     proc.finish_selection()
     assert g.is_closed_curve(scene.all()[0].shape)
+    assert sel.ids == [arc.id], "the closed curve stays picked"
     # a closed curve reports the problem instead of failing
+    sel.clear()
     proc.run("closecrv")
     proc.click_object(arc.id)
     proc.finish_selection()
@@ -1115,9 +1152,9 @@ def test_scale_by_reference_points(env):
     proc.finish_selection()
     proc.provide_text("0,0,0")           # base
     proc.provide_text("4,0,0")           # reference where it is now
-    ghost = proc.preview_for((8.0, 0.0, 0.0))   # dragging: factor 2
+    ghost = shown(proc, proc.preview_for((8.0, 0.0, 0.0)))   # factor 2
     assert g.volume(ghost) == pytest.approx(64)
-    ghost = proc.preview_for(12.0)              # typed new length previews too
+    ghost = shown(proc, proc.preview_for(12.0))   # typed new length previews too
     assert g.volume(ghost) == pytest.approx(8 * 27)
     proc.provide_text("8,0,0")           # commit at factor 2
     assert not proc.busy
@@ -1241,3 +1278,16 @@ def test_selblock_selects_every_block_instance(env):
     proc.run("selblock")
     assert len(sel.ids) == 3 and loose.id not in sel.ids
     assert proc.request is None
+
+
+def test_intersect_takes_the_selection_at_once(env):
+    scene, sel, hist, ctx, proc = env
+    a = scene.add(g.make_box((0, 0, 0), 10, 10, 10))
+    b = scene.add(g.make_sphere((10, 5, 5), 3))
+    c = scene.add(g.make_sphere((0, 5, 5), 3))
+    sel.set([a.id, b.id, c.id])
+    proc.run("intersect")
+    assert not proc.busy, "no prompt left to confirm"
+    curves = [o for o in scene.all() if o.kind == "curve"]
+    assert len(curves) >= 2, "the box meets both spheres"
+    assert set(sel.ids) == {o.id for o in curves}

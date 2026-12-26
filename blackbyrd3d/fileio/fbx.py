@@ -21,7 +21,7 @@ import zlib
 import numpy as np
 
 from ..core.mesh import MeshShape
-from ..core.tessellate import tessellate
+from .mesh_quality import export_mesh
 from ..utils.units import convert
 
 _MAGIC = b"Kaydara FBX Binary  \x00\x1a\x00"
@@ -119,14 +119,15 @@ def _ascii_doc(geoms) -> str:
     return "\n".join(L + conns) + "\n"
 
 
-def export_fbx(named_shapes, path: str, *, units: str = "mm"):
+def export_fbx(named_shapes, path: str, *, units: str = "mm",
+               quality: str = "standard"):
     """named_shapes: [(name, shape)] or [(name, shape, color)], measured in
     `units` (a document unit, see utils/units.py)."""
     geoms = []
     for entry in named_shapes:
         name, shape = entry[0], entry[1]
         color = entry[2] if len(entry) > 2 else None
-        mesh = tessellate(shape)
+        mesh = export_mesh(shape, quality)
         if not mesh.has_faces:
             continue
         tris = np.asarray(mesh.triangles, np.int64)

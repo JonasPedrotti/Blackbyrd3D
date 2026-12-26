@@ -378,6 +378,48 @@ def test_the_line_runs_on_past_its_guides():
     assert vp._guide_rails == [((0.0, 0.0, 0.0), (10.0, 10.0, 0.0))]
 
 
+def test_the_line_snaps_where_it_crosses_an_edge():
+    from blackbyrd3d.core import geometry as g
+    vp = _viewport()
+    vp.snaps.types["near"] = False
+    vp.scene.add(g.make_line((-5.0, 14.0, 0.0), (25.0, 14.0, 0.0)))
+    vp.snaps.guides += [(0.0, 0.0, 0.0), (10.0, 10.0, 0.0)]
+    px, py = _pixel(vp, (14.6, 14.6, 0.0))
+    point = vp.world_point_at(px + 2, py)
+    assert vp._active_snap[1] == "int"
+    assert point == pytest.approx((14.0, 14.0, 0.0), abs=1e-6)
+    assert vp._guide_rails == [((0.0, 0.0, 0.0), (10.0, 10.0, 0.0))]
+
+
+def test_beside_the_edge_the_crossing_beats_near():
+    from blackbyrd3d.core import geometry as g
+    vp = _viewport()
+    vp.snaps.types["near"] = True
+    vp.scene.add(g.make_line((-5.0, 14.0, 0.0), (25.0, 14.0, 0.0)))
+    vp.snaps.guides += [(0.0, 0.0, 0.0), (10.0, 10.0, 0.0)]
+    px, py = _pixel(vp, (14.3, 14.3, 0.0))
+    point = vp.world_point_at(px + 1, py)
+    assert vp._active_snap[1] == "int"
+    assert point == pytest.approx((14.0, 14.0, 0.0), abs=1e-6)
+    assert vp._guide_rails == [((0.0, 0.0, 0.0), (10.0, 10.0, 0.0))]
+
+
+def test_a_guide_tapped_on_a_face_lies_on_it_and_its_line_meets_the_edge():
+    """Past a command's first point too, not on the CPlane under the box."""
+    from blackbyrd3d.core import geometry as g
+    vp = _viewport()
+    vp.snaps.types["near"] = False
+    vp.scene.add(g.make_box((-30.0, -30.0, 0.0), 40.0, 40.0, 5.0))
+    for spot in ((-8.0, 0.0, 5.0), (0.0, 1.0, 5.0)):
+        assert vp.tap_guide(*_pixel(vp, spot))
+    assert [gd[2] for gd in vp.snaps.guides] == pytest.approx([5.0, 5.0])
+    px, py = _pixel(vp, (9.6, 2.2, 5.0))
+    point = vp.world_point_at(px, py)
+    assert vp._active_snap[1] == "int"
+    assert point[0] == pytest.approx(10.0, abs=1e-6)
+    assert point[2] == pytest.approx(5.0, abs=1e-6)
+
+
 def test_perp_lands_on_the_line_beyond_its_guides():
     vp = _viewport(base=(15.0, 8.0, 0.0))
     vp.snaps.types["perp"] = True

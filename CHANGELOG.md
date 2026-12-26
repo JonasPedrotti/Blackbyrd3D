@@ -2,6 +2,218 @@
 
 ## Unreleased
 
+- **DraftAngle on single faces.** Faces held with Ctrl+Shift are drafted
+  alone. Neutral=Plane keeps the faces' size at a plane through a picked
+  point.
+- **Pull direction drawn as an arrow.** DraftAngle and DraftAnalysis have a
+  Pull option that draws another pull direction than the CPlane's Z.
+- **DraftAnalysis with a parting plane.** Its Parting option takes a point:
+  faces on the other mould half no longer show as undercuts.
+- **TweenCurves takes edges.** Edges held with Ctrl+Shift, or clicked at
+  its prompts, work like curves. A typed count shows the curves at once
+  as thin grey lines; they land on the current layer, and Group puts them
+  in one group. Count and Group are kept until the program closes.
+- **SelSrf skips clipping planes.**
+- **Move Vertical on held points goes up.** A base point clicked on a face
+  no longer turns the CPlane to that face.
+- **Delete from the part list.** Pressing Delete on a row of the Face or
+  Whole object list deletes that face or object right away.
+- **Cap closes untidy openings.** Borders a hair out of plane, slivers and
+  gaps an old Join stretched shut are closed within up to 10x the
+  tolerance; the command line says how far it went.
+- **BooleanUnion caps open polysurfaces first.** No more bare "Boolean
+  union failed" when one of them is open.
+- **No command leaves broken geometry.** A result with zero-length or
+  stretched edges or a flat solid is undone with a message, Join included.
+- **Big Rhino files open faster.** Hatches and turned blocks take less
+  work, and the computer stays usable meanwhile.
+
+## 0.23.0
+
+- **Export remembers where it went.** Folder and format of the last export
+  are offered again until the app closes.
+- **Mesh quality on a slider.** STL, OBJ, 3MF and FBX exports pick Draft to
+  Ultra, each step showing its file size.
+- **Live mesh preview on export.** While the quality is chosen, the objects
+  show the exported mesh with its triangle edges.
+- **Draft meshes coarser.** An export no longer reuses a finer mesh left
+  from the screen, so each quality really differs.
+- **Gumball leaves a ghost.** While dragging, faint outlines show where
+  the objects started.
+- **Gumball remembers a typed move distance.** Clicking a move arrow offers
+  it again until the app closes, Enter takes it.
+- **CloseCurve keeps the selection.** The closed curves stay picked.
+- **No drawing on a face from a shared corner or edge.** Where other faces
+  meet it, the first point keeps the CPlane.
+- **Alt copies a held curve segment.** Dragging it with the gumball and Alt
+  copies it off as a line, the curve stays as it was.
+- **AppInt only in parallel views.** In perspective edges of stacked solids
+  seemed to cross almost everywhere.
+- **Band with curve parts keeps the whole gumball.** Segments and points of
+  curves caught with faces or edges of solids move and stretch along.
+- **Chamfer and fillet on edges meeting at a corner.** Where picking them
+  together broke the corner, they are worked one after another.
+- **Shift and Ortho follow the cursor on screen.** The axis or diagonal
+  is the one drawn toward the cursor, so a line from a raised corner runs
+  where you point in perspective too.
+- **3Point rectangle follows its axis.** The width point runs along the line
+  square to the first edge; Ctrl+click still stands it upright.
+- **Guide lines snap to edges.** The line through two guides snaps where it
+  crosses an edge, ahead of Near; a guide tapped on a face stays on it.
+- **Simulate.** Runs the robot along its paths with a timeline to play,
+  pause and click through; red marks show points it can't reach and parts
+  in the way.
+- **Tool centre point.** Tool marks the tool on the robot and the point it
+  works at, its axis read off the nozzle; it moves along when posed.
+- **Tool paths with a tool angle.** Path picks edges, takes drawn curves or
+  finds where parts meet, such as weld seams; ToolAngle stands the tool half
+  way between the faces, tipped and leant, with a live preview.
+- **MergeAllCoplanarFaces no longer crashes.** A flat sliver with an edge
+  of no length merges into its neighbour instead of closing the app.
+- **Pose: live collisions, chain on right-click, faster.** Parts turn red
+  while dragged, in milliseconds; right-click on Pose pulls the whole chain;
+  Home and grabbing again are quick, and files save without meshes inside.
+
+- **Motors and Shift+drag in Pose.** A joint can run at a speed or follow a
+  function, started with Play; Shift+drag in Pose pulls the whole chain.
+- **Gears and racks.** Gear lets one joint drive another at a ratio, read
+  off the parts and changed in the Joints panel; either joint moves the
+  other. Older releases open such files without the coupling.
+- **Collisions in Pose.** Parts that run into others turn red and are
+  named, without stopping the motion.
+- **SplitFace and InsetFace.** Split a face with curves or drawn lines, or
+  inset it into a smaller copy with trapezoids round it, and the object
+  stays one piece. A held face shows the extrude box on the Gumball again:
+  the box extrudes, the arrow only moves.
+- **Draw on a face.** The first point of a drawing command, picked over a
+  flat face, lands on it, and the rest of the command draws on the face's
+  plane. The grid and the CPlane stay as they were.
+- **MeshToBrep makes spline walls and their fillets exact.** Walls extruded
+  from a curve, such as gear flanks, become one spline face each, and so
+  does a fillet along such a wall's edge, also where it meets other
+  fillets in a mitre.
+- **Section hatches hold together zoomed in close.** A cap far from its
+  plane origin no longer turns to noise, hatch lines keep a minimum
+  spacing and stay hairlines, ambient occlusion fades where its depth
+  runs out, and zooming in stops where the picture still holds.
+- **Top views band and snap what stands above them.** Upright edges are
+  held by a Ctrl+Shift band and snap, Ctrl+Shift on such an edge asks
+  point or edge, and stacked snaps show the same names every time.
+- **Zoom Selected frames picked points.** Points held with Ctrl+Shift and
+  points picked out of a scan are framed instead of "Nothing selected".
+
+## 0.22.0
+
+- **MergeAllCoplanarFaces takes caps on twisted faces.** A cap over a notch
+  in a slightly twisted face merges with it when it follows the face
+  within the tolerance.
+- **End faces of arches from Rhino move and scale.** Move, Scale1D and the
+  gumball stretch the vault along instead of refusing or adding a block.
+- **Big groups move, scale, mirror and copy fluidly.** Floor plans of
+  thousands of curves follow the cursor at once, without the wait of
+  several seconds on picking, starting and letting go.
+- **Alt copies of big groups come faster.** Copying a floor plan with the
+  gumball takes about half as long, and stretching it one way is quicker.
+- **Long edges are picked zoomed in.** An edge running past the camera
+  takes the click and Near snaps to it, and edges beside curved faces or
+  from Rhino files move.
+- **BooleanUnionMerge no longer crashes on squashed round faces.** Flat
+  faces left over from a flattened rounding merge like any other.
+- **Edges ending partway along a side move further.** The face below folds
+  at that corner instead of refusing the move.
+- **Corners of some extruded and imported solids move again.** Polylines
+  with arcs take fillets after a move as well.
+- **BooleanUnion closes gaps and steps within the tolerance.**
+  BooleanUnionMerge no longer leaves a bad surface across them.
+- **Closing a view or window while it is still working no longer crashes.**
+  Meshing, measuring and the update check end quietly.
+- **Ctrl+Shift in a group lights the part its list points at.** Face, edge
+  or segment, as the whole object already did.
+- **The gumball's scale box stands at a clipping plane's slab.** Along the
+  normal it sits on the slab's face and follows it while you drag.
+- **Curves of two points bend.** Curve and InterpCrv put control points
+  between the two ends, ready to be pulled.
+- **Control points on screen snap.** With the Point snap on, picks and
+  drags land on every control point that is showing, and a control point
+  dragged with the mouse takes every snap itself.
+- **No more segments without length.** A curve's point dropped exactly on
+  its neighbour is refused with a message, by gumball, mouse and commands.
+- **Sections and elevations have tabs of their own (prototype).** This is
+  a first version and may still change. SectionView: draw a line in plan,
+  click the side to look toward, and the cut opens square on.
+  Lines, text and dimensions drawn there stay in it and move with it, and
+  the line in plan carries its letters and arrows, in three styles.
+  In 3D it shows the same way, and cuts the model while it is picked.
+- **Sections go on a sheet as they are.** Place on Sheet, or View in Detail,
+  puts one in at scale, locked, titled and following its section, with the
+  marks on the plans, in PDF, SVG and DXF too.
+- **Dimensions read right from every side.** Drawn in Back, Left, Bottom or
+  a section looking that way, their figures are no longer mirrored.
+- **Dimension figures print clean.** Dimensions and level marks in a detail
+  have their figures filled, not traced in thick lines, and text in a detail
+  goes out in the sheet's DXF.
+
+## 0.21.1
+
+- **Meshes show in Technical details.** Their edges and outlines are drawn
+  on the sheet, in PDF and in DXF, hide what stands behind them, are cut
+  by sections and plot finer than other lines unless given a print width.
+- **Int snaps where edges go through faces.** Solids, surfaces and curves
+  that run into each other snap at the points where an edge passes
+  through a face, without a boolean first.
+- **The city quarter has an underground garage.** The example's section
+  now cuts through a hall on columns below the building.
+- **A maximised window works again after minimising.** With a second
+  monitor on the left it came back frozen and took no clicks.
+- **Double-click or Alt+click a curve to add a control point.** On a
+  curve showing its points, a marker follows the cursor with the distance
+  to the nearer neighbour and the snap it keeps to.
+- **Merge coplanar faces works beside round ones.** Flat faces a hair
+  out of line stayed split when the solid also had a curved face.
+- **Extrude goes out of standing curves.** A flat curve extrudes along
+  its own normal, sideways when it stands; the new Direction option sets
+  another way by two points or an axis.
+- **Turned solids stay true far from home.** At survey coordinates a
+  rotated solid was drawn a few millimetres beside itself; files saved
+  that way are drawn right again when opened.
+
+## 0.21.0
+
+- **Crashes are easy to report.** After a crash, the next start shows
+  what went wrong, with a button to copy it and open a GitHub issue.
+- **The gumball sets a clipping plane's slab.** Its scale box along the
+  plane's normal scales the slab thickness, or drags out a new slab.
+- **Black cuts get a white hatch background.** A cut whose hatch lines
+  and background would both be black, as on a black layer, lies on white.
+- **Snap guides stay true far from home.** With Project on, the line down
+  from a snap no longer leans sideways at survey coordinates, nor do the
+  tracking guides.
+- **Intersect makes lean curves.** Where free-form surfaces meet, the
+  curve has a few control points or is a line, not hundreds of points.
+  Selected objects are intersected at once, every pair, and the curves
+  come back selected.
+- **Trim leaves no slivers.** A cutter grazing an object no longer leaves
+  hair thin pieces behind, and an object it only grazes is left alone.
+- **Twisted flat surfaces are drawn true.** A large surface bent a few
+  centimetres out of flat is shown within the tolerance, so what meets it
+  no longer seems to pass through or stop short.
+- **Trim with faces, crossing windows and intersection curves.** Held faces
+  cut, a right to left window trims every part it crosses, curves lying on
+  an object cut it there, and a polysurface comes apart only where it was
+  cut. A column trimmed flush with a slab is clicked by its outline.
+- **SetPt keeps the selection.** Picked objects stay picked, held faces,
+  edges and points stay held where they went.
+- **Show selected picks whole groups.** A click brings back the whole
+  hidden group, Ctrl+Shift+click one object of it.
+- **MeshToBrep finds more round faces.** Fillets cut by slanted faces,
+  mitred inner fillets, blends between rounds and corner balls become exact
+  cylinders, tori and spheres, and a large mesh no longer freezes the window.
+- **Move and Rotate show the objects live again.** They follow the cursor
+  before the click, and grey lines mark where they were picked up.
+- **Offset works on lines and curves above the CPlane.** A single line
+  offsets in the CPlane, the pick lands under the cursor on the curve's own
+  height, small circles no longer crash, and polyline corners stay sharp
+  past a short leg.
 - **The Linux dock shows Blackbyrd3D.** On Wayland desktops such as COSMIC
   the AppImage appeared as "py" with a gear icon.
 - **Solids reach Rhino as polysurfaces.** Some trimmed solids were saved to
@@ -22,6 +234,18 @@
 - **Insert a file as a block.** Insert offers FromFile, which places a model
   or scan at a point, embedded or linked; Embed keeps an attached file in the
   drawing.
+- **View keys keep the command running.** F1 to F4 turn the view in the
+  middle of a command without ending it, like the display keys already did.
+- **Mirror keeps the original.** Copy is on when Mirror starts; turned off,
+  it stays off until the program is closed.
+- **Copied groups stay groups.** Copy, paste, Alt with the gumball and the
+  arrays make a group of its own instead of loose objects, and the list of
+  stacked objects names a group as one row.
+- **A held move snaps onto faces.** Move along a held line or Vertical
+  offers Int where that line passes through a face, so a part lands on a
+  slab's top.
+- **A clipping plane's cut snaps.** The outline it cuts through a solid or
+  surface offers Mid, Center, Quad and Near like any curve.
 
 ## 0.20.0
 

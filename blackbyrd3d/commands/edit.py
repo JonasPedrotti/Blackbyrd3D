@@ -299,16 +299,29 @@ def cmd_offset(ctx):
                            max_count=1)
     from . import dragging
     shape = objs[0].shape
+    normal = tuple(float(c) for c in ctx.cplane.normal)
     mid = dragging.curve_middle(shape)
-    out = dragging.offset_direction(shape, tuple(ctx.cplane.normal))
+    out = dragging.offset_direction(shape, normal)
+    plane = g.offset_plane(shape, normal)
     lo, hi = g.bbox(shape)
     eps = max(math.dist(lo, hi) * 1e-4, 1e-6)
     try:
-        plus, minus = g.offset_curve(shape, eps), g.offset_curve(shape, -eps)
+        plus = g.offset_curve(shape, eps, normal)
+        minus = g.offset_curve(shape, -eps, normal)
     except g.GeometryError:
         plus = minus = None
     # a point a typed number became -> (its foot on the curve, signed distance)
     typed = {}
+
+    def _flat(p):
+        """The cursor dropped into the curve's plane: a curve high above
+        the CPlane is offset by how far the cursor is beside it, not by
+        how far below it."""
+        if plane is None:
+            return tuple(p)
+        o, n = plane
+        h = sum((a - b) * c for a, b, c in zip(p, o, n))
+        return tuple(a - h * c for a, c in zip(p, n))
 
     def _foot(p):
         try:
@@ -336,6 +349,7 @@ def cmd_offset(ctx):
         hit = typed.get(tuple(p))
         if hit is not None:
             return hit[1]
+        p = _flat(p)
         d = (math.dist(p, _foot(p)) if _through()
              else _OFFSET_STICKY["Distance"])
         return _side(p) * d
@@ -344,6 +358,7 @@ def cmd_offset(ctx):
         cur = ctx.cursor_point()
         foot, unit, sign = mid, out, 1.0
         if cur is not None:
+            cur = _flat(cur)
             near = _foot(cur)
             away = tuple(a - b for a, b in zip(cur, near))
             n = math.dist(away, (0.0, 0.0, 0.0))
@@ -359,13 +374,16 @@ def cmd_offset(ctx):
         if abs(v) < 1e-9:
             return None
         try:
-            return g.offset_curve(shape, v)
+            return g.offset_curve(shape, v, normal)
         except g.GeometryError:
             return None
 
     def _guide(p):
         hit = typed.get(tuple(p))
-        return [[hit[0] if hit is not None else _foot(p), p]]
+        if hit is not None:
+            return [[hit[0], p]]
+        p = _flat(p)
+        return [[_foot(p), p]]
 
     dist = _OFFSET_STICKY["Distance"]
     choices = None
@@ -375,7 +393,8 @@ def cmd_offset(ctx):
                    "ThroughPoint": [cur, "No" if cur == "Yes" else "Yes"]}
     dp = yield PointReq("Side to offset (click a side, or type a distance)",
                         number_from=_typed_point, choices=choices,
-                        preview_fn=_offset_to, guide_fn=_guide)
+                        preview_fn=_offset_to, guide_fn=_guide,
+                        pick_plane=plane)
     if dist is not None:
         _OFFSET_STICKY["ThroughPoint"] = ctx.opt(
             "ThroughPoint", _OFFSET_STICKY["ThroughPoint"])
@@ -386,7 +405,7 @@ def cmd_offset(ctx):
     if abs(value) < 1e-9:
         ctx.echo("Zero offset, nothing created.")
         return
-    new_shape = g.offset_curve(shape, value)
+    new_shape = g.offset_curve(shape, value, normal)
     obj = ctx.scene.add(new_shape, layer_id=objs[0].layer_id)
     ctx.echo(f"Offset -> {obj.name}.")
 
@@ -715,10 +734,26 @@ def cmd_trim(ctx):
     once, and it asks again for the next until Enter. A pick with no
     position (typed, scripted, or chosen from a list) cannot say which
     part, so it asks which piece instead, as trim always did.
+
+    Faces held with Ctrl+Shift cut as well as whole objects. A band drawn
+    right to left takes away every part it crosses, and a polysurface
+    comes apart only where it was cut. Curves lying on an object, as
+    Intersect makes them, cut it where they lie.
     """
-    cutters = yield SelectReq("Select cutting objects", keep=True)
+    faces = _held_faces(ctx)
+    cutters = []
+    if not faces or ctx.selection.ids:
+        cutters = yield SelectReq(
+            "Select cutting objects", keep=True,
+            min_count=0 if faces else 1)
+        faces = list(dict.fromkeys(faces + _held_faces(ctx)))
+    if not cutters and not faces:
+        return
     ctx.select_result(cutters)
     cutting = [(c.id, c.shape) for c in cutters]
+    for oid, _kind, i in faces:
+        obj = ctx.scene.get(oid)
+        cutting.append((oid, g.faces_of(obj.shape)[i]))
     shown = tuple(c.id for c in cutters)
     trimmed = 0
     while True:
@@ -727,9 +762,13 @@ def cmd_trim(ctx):
             + (", Enter when done" if trimmed else ""),
             kinds=("curve", "surface", "solid", "picture", "hatch"),
             min_count=0 if trimmed else 1, max_count=1,
-            allow_preselected=False, want_point=True, shown=shown)
+            allow_preselected=False, want_point=True, shown=shown,
+            marked=faces, want_band=True)
         if not picked:
             break
+        if ctx.pick_band is not None:
+            trimmed += _trim_crossed(ctx, picked, cutting, ctx.pick_band)
+            continue
         target = picked[0]
         at = ctx.pick_points.get(target.id)
         pieces = _pieces_to_trim(ctx, target, cutting)
@@ -758,6 +797,48 @@ def cmd_trim(ctx):
         ctx.echo(f"Trimmed {trimmed} part(s).")
 
 
+def _trim_crossed(ctx, objs, cutting, touches) -> int:
+    """Every part a crossing band touches taken away, on each object it
+    caught that the cutters cut; how many parts went."""
+    gone = 0
+    for target in objs:
+        others = [shape for cid, shape in cutting if cid != target.id]
+        if not others:
+            continue
+        try:
+            pieces = g.split_shape(target.shape, others,
+                                   direction=tuple(ctx.cplane.normal))
+        except g.GeometryError:
+            continue
+        pieces = [p for p in pieces if not g.is_sliver(p)]
+        if len(pieces) < 2:
+            continue
+        crossed = [touches(p.face() if hasattr(p, "face") else p)
+                   for p in pieces]
+        if not any(crossed):
+            continue
+        for piece, hit in zip(pieces, crossed):
+            if not hit:
+                kept = _add_split_piece(ctx, piece, target)
+                ctx.scene.update(kept.id, name=target.name)
+        ctx.scene.remove(target.id)
+        gone += sum(crossed)
+    if not gone:
+        ctx.echo("The band crossed nothing the cutters cut.")
+    return gone
+
+
+def _held_faces(ctx) -> list:
+    """The faces held as sub-objects, which cut as well as whole objects."""
+    out = []
+    for oid, kind, i in ctx.selection.subobjects:
+        obj = ctx.scene.get(oid)
+        if (kind == "face" and obj is not None
+                and 0 <= int(i) < len(g.faces_of(obj.shape))):
+            out.append((oid, "face", int(i)))
+    return out
+
+
 def _pieces_to_trim(ctx, target, cutting):
     """`target` cut by every cutter but itself, or None, said why."""
     others = [shape for cid, shape in cutting if cid != target.id]
@@ -769,12 +850,22 @@ def _pieces_to_trim(ctx, target, cutting):
                                direction=tuple(ctx.cplane.normal))
     except g.GeometryError:
         pieces = []
-    if len(pieces) < 2:
-        if any(g.shapes_touch(target.shape, c) for c in others):
-            return [target.shape]
-        ctx.echo(f"The cutters do not cross {target.name}; nothing to trim.")
-        return None
-    return pieces
+    if len(pieces) >= 2:
+        # slivers a grazing cutter shaves off are kept by no one
+        whole = [p for p in pieces if not g.is_sliver(p)]
+        if len(whole) < 2:
+            ctx.echo(f"{target.name} already ends at the cutters; "
+                     "nothing to trim.")
+            return None
+        return whole
+    # a curve lying on it, such as where it meets another, marks it
+    # rather than bounding it: clicking it must not delete it whole
+    bounding = [c for c in others if not (
+        g.shape_kind(c) == "curve" and g._lies_on(c, target.shape))]
+    if any(g.shapes_touch(target.shape, c) for c in bounding):
+        return [target.shape]
+    ctx.echo(f"The cutters do not cross {target.name}; nothing to trim.")
+    return None
 
 
 def _piece_nearest(pieces, at) -> int:
@@ -1105,7 +1196,8 @@ def pick_from_hidden(ctx, ids, prompt: str):
         ctx.scene.showing_only = offered
         _redraw_all(ctx)
         picked = yield SelectReq(prompt, allow_preselected=False,
-                                 accept=lambda o: o.id in offered)
+                                 accept=lambda o: o.id in offered,
+                                 whole_groups=True)
     finally:
         ctx.scene.showing_only = None
         _redraw_all(ctx)
@@ -1114,7 +1206,8 @@ def pick_from_hidden(ctx, ids, prompt: str):
 
 @command("showselected", aliases=("unhideselected",))
 def cmd_showselected(ctx):
-    """Show the hidden objects you pick and leave the rest hidden."""
+    """Show the hidden objects you pick and leave the rest hidden. A click
+    takes a whole group, Ctrl+Shift+click one object of it."""
     # Objects on an off layer would still be out of sight after showing.
     hidden = [o.id for o in ctx.scene.all()
               if not o.visible and ctx.scene.layers.is_visible(o.layer_id)]
@@ -1175,7 +1268,8 @@ def cmd_showindetail(ctx):
 @command("showselectedindetail")
 def cmd_showselectedindetail(ctx):
     """Show the objects you pick of those the detail you are inside has
-    hidden, and leave the rest hidden there."""
+    hidden, and leave the rest hidden there. A click takes a whole group,
+    Ctrl+Shift+click one object of it."""
     detail = _detail_here(ctx)
     if detail is None:
         return

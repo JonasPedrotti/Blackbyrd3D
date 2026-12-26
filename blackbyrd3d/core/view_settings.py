@@ -47,6 +47,7 @@ class PaneLook:
     target_locked: bool = False
     # how it draws, "shaded", "plaster"...; "" in a drawing older than that
     display_mode: str = ""
+    section: str = ""       # the section whose view it shows, by id
 
 
 @dataclass
@@ -139,7 +140,8 @@ def from_json(data, blobs=None) -> ViewSettings:
                                                        blobs)
         if isinstance(entry.get("look"), dict):
             pane["look"] = PaneLook(**{
-                k: (str(v) if k == "display_mode" else bool(v))
+                k: (str(v) if k in ("display_mode", "section")
+                    else bool(v))
                 for k, v in entry["look"].items() if k in names})
         settings.panes[str(key)] = pane
     return settings

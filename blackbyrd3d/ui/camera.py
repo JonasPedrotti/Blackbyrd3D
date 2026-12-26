@@ -76,6 +76,10 @@ def projection_for(name: str) -> str:
 # does not throw the view somewhere.
 SWIPE_MIN_PX = 12.0
 
+# How near the camera may come, as a fraction of the drawing's diagonal:
+# about where a float32 picture of it still holds together.
+NEAREST_FRACTION = 1e-5
+
 # Which named view stands on which axis, as (positive, negative) per column
 # of the eye direction. Read off STANDARD_VIEWS: front is azimuth -90, so
 # the eye is out at -Y and looking back at the model.
@@ -347,9 +351,21 @@ class Camera:
         if self.locked or self.position_locked:
             return
         self.distance *= math.pow(0.88, steps)
-        # The floor is numerical, not ergonomic: 0.01 stopped a
-        # millimetre-scale detail from ever filling the frame (GitHub #5).
-        self.distance = max(1e-6, min(self.distance, 1e9))
+        self.distance = max(self.closest(), min(self.distance, 1e9))
+
+    def closest(self) -> float:
+        """How near the camera may come: a fraction of the drawing, as far
+        as the graphics card's numbers resolve it. Nearer, faces, their
+        edges and a cut's hatch no longer line up, and the picture falls
+        apart. Never a fixed floor: 0.01 stopped a millimetre-scale detail
+        from ever filling the frame (GitHub #5)."""
+        box = self.drawing_bounds
+        if box is None:
+            box = self.scene_bounds
+        if box is None:
+            return 1e-6
+        lo, hi = (np.asarray(b, float) for b in box)
+        return max(1e-6, float(np.linalg.norm(hi - lo)) * NEAREST_FRACTION)
 
     def zoom_extents(self, bbox: tuple | None, aspect: float = 1.0):
         """Pull back until the box just fills the frame.
@@ -411,7 +427,7 @@ class Camera:
             # than a far one, hence subtracting its depth.
             dist = max((np.abs(high) / t - deep).max(),
                        (np.abs(across) / t_side - deep).max())
-        self.distance = max(float(dist), 1e-3)
+        self.distance = max(float(dist), 1e-3, self.closest())
 
     def set_standard_view(self, name: str):
         if name not in STANDARD_VIEWS:

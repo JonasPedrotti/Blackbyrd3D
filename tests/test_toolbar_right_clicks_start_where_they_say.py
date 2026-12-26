@@ -70,6 +70,20 @@ def test_a_3_point_rectangle_stands_up_off_a_point_above_an_end():
     assert tuple(round(v, 6) for v in hi) == (10, 0, 4)
 
 
+def test_a_3_point_rectangle_holds_its_width_square_off_the_edge():
+    scene = Scene()
+    proc = CommandProcessor(
+        CommandContext(scene, SelectionManager(scene), History(scene)))
+    proc.run("rectangle 3point")
+    for p in ("0,0,0", "10,0,0"):
+        proc.provide_text(p)
+    req = proc.request
+    base, direction = req.axis_lock
+    assert tuple(round(v, 6) for v in base) == (10, 0, 0)
+    assert abs(round(direction[1], 6)) == 1
+    assert req.lift_ok
+
+
 def test_an_ellipse_keeps_its_first_axis_where_it_was_clicked():
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
     from OCP.BRepExtrema import BRepExtrema_DistShapeShape

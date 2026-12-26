@@ -9,6 +9,7 @@ parts stand, which keeps a mechanism from flipping to its other pose.
 from __future__ import annotations
 
 import math
+import time
 
 import numpy as np
 
@@ -83,12 +84,15 @@ class Linkage:
             else:
                 self._node(body)
         ground = self._node(frozenset(held)) if held else None
-        boxes = np.array([scene.get(i).bbox() for i in ids], float)
+        # drawn boxes: they only set a scale, and measuring a turned
+        # B-spline part exactly took up to a second each grab
+        from .scene import drawn_box
+        boxes = np.array([drawn_box(scene.get(i)) for i in ids], float)
         low, high = boxes[:, 0].min(axis=0), boxes[:, 1].max(axis=0)
         self.centre = (low + high) / 2
         self.size = float(np.linalg.norm(high - low)) / 2 or 1.0
         self.slack = max(tol(), 1e-7 * self.size)
-        self.middle = [np.mean([np.mean(scene.get(i).bbox(), axis=0)
+        self.middle = [np.mean([np.mean(drawn_box(scene.get(i)), axis=0)
                                 for i in body], axis=0) - self.centre
                        if body else self.centre for body in self.nodes]
 
@@ -102,6 +106,16 @@ class Linkage:
             else:
                 welds.append((part, base))
         self.index = {k.joint.id: i for i, k in enumerate(self.links)}
+        # (driven, driver, k): u of the driven is k times the driver's
+        self.gears, self.gain = [], 1.0
+        for i, k in enumerate(self.links):
+            if k.joint.drive and k.joint.drive[0] in self.index:
+                n = self.index[k.joint.drive[0]]
+                ratio = k.joint.drive[1] * self._per(self.links[n]) / (
+                    self._per(k))
+                if abs(ratio) > 1e-12:
+                    self.gears.append((i, n, ratio))
+                    self.gain *= max(abs(ratio), 1.0 / abs(ratio))
         self.root = ground if ground is not None else self._last_base(
             self.node_of[prefer if prefer is not None else seeds[0]])
         self._grow(welds)
@@ -119,6 +133,10 @@ class Linkage:
         self._about = np.array([[[0, -z, y], [z, 0, -x], [-y, x, 0]]
                                 for x, y, z in self._a]).reshape(-1, 3, 3)
         self._about2 = self._about @ self._about
+
+    def _per(self, link) -> float:
+        """How much a joint's value changes for each bit of its `u`."""
+        return 1.0 if link.slides else math.degrees(1.0 / self.size)
 
     def _node(self, body) -> int:
         self.nodes.append(body)
@@ -145,7 +163,7 @@ class Linkage:
     def _grow(self, welds):
         """A tree from the root to every node; the joints left over close
         the circles."""
-        self.paths = {self.root: ()}
+        self.paths, self.roots = {self.root: ()}, [self.root]
         self._order, used = [], set()
         queue = [self.root]
         while True:
@@ -168,7 +186,17 @@ class Linkage:
                         self._order.append((far, near, None, 0))
                         queue.append(far)
             if not queue:
-                break
+                # parts only geared to these stand still at their own base
+                left = next((k for k in self.links if k.part not in self.paths
+                             or k.base not in self.paths), None)
+                if left is None:
+                    break
+                other = left.base if left.base not in self.paths else left.part
+                root = self._last_base(other)
+                root = other if root in self.paths else root
+                self.paths[root] = ()
+                self.roots.append(root)
+                queue.append(root)
         self.closing = [i for i, k in enumerate(self.links)
                         if i not in used and k.part in self.paths
                         and k.base in self.paths]
@@ -199,7 +227,7 @@ class Linkage:
         own[:, :3, :3] = turn
         own[:, :3, 3] = (self._o - (turn @ self._o[:, :, None])[:, :, 0]
                          + np.where(self._slides, u, 0.0)[:, None] * self._a)
-        at = {self.root: np.eye(4)}
+        at = {root: np.eye(4) for root in self.roots}
         for far, near, i, way in self._order:
             if i is None:
                 at[far] = at[near]
@@ -243,6 +271,11 @@ class Linkage:
             rows += [go[:3] * self.size, speed]
             wanted += [-_turn_of(off[:3, :3]) * self.size,
                        -(off[:3, :3] @ x + off[:3, 3] - x)]
+        for i, n, k in self.gears:
+            row = np.zeros(len(u))
+            row[i], row[n] = 1.0, -k
+            rows.append(row[None])
+            wanted.append(np.array([k * u[n] - u[i]]))
         if line is not None:
             part, (o1, a1), base, (o2, a2), only_way = line
             p, b = at[part], at[base]
@@ -372,7 +405,7 @@ class Linkage:
         that move it, the one that tells best how far it has gone. `speed`
         is how the point moves for each bit of that joint's `u`."""
         node = self.node_of[obj_id]
-        if node == self.root or node not in self.paths:
+        if node in self.roots or node not in self.paths:
             return None
         at, _own = self._placed(self.u)
         twists = self._of_node(self._twists(at), node)
@@ -450,8 +483,8 @@ class Linkage:
             new, stuck = self._within(u, (i,))
             # a leap is the mechanism flipping over; at the end of a swing the
             # others go by the root of what is left
-            near = max(12 * by, 1.5 * math.sqrt(by * self.size)
-                       if by < 1e-3 * self.size else 0.0)
+            near = self.gain * max(12 * by, 1.5 * math.sqrt(by * self.size)
+                                   if by < 1e-3 * self.size else 0.0)
             if new is not None and float(np.abs(new - self.u).max()) <= near:
                 self.u = new
                 step = min(2 * step, _STEP * self.size)
@@ -508,6 +541,113 @@ class Linkage:
                 return True
         return False
 
+    def pull(self, obj_id, point, target, across, tries=30,
+             budget=0.03) -> bool:
+        """Bring `point` of an object, as it stood at the start, towards
+        `target` along the directions `across` (rows), with every joint
+        between it and what stands still, each moving as little as it
+        takes and within its limits. False where nothing moves it."""
+        node = self.node_of.get(obj_id)
+        if node is None or node in self.roots or node not in self.paths:
+            return False
+        start, until = self.u, time.monotonic() + budget
+        p0 = np.asarray(point, float) - self.centre
+        goal = np.asarray(target, float) - self.centre
+        across = np.atleast_2d(np.asarray(across, float))
+        u, moved = self.u.copy(), False
+        for _ in range(tries):
+            if moved and time.monotonic() > until:
+                break                   # the next move of the mouse goes on
+            at, _own = self._placed(u)
+            m = at[node]
+            p = m[:3, :3] @ p0 + m[:3, 3]
+            off = across @ (goal - p)
+            if float(np.abs(off).max()) < 1e-4 * self.size:
+                break
+            go = self._of_node(self._twists(at), node)
+            rows = across @ (go[3:] + _cross(go[:3].T, p).T)
+            # only the ways that keep each circle shut and gears meshed
+            self.u = u
+            free = self.freedom().T
+            if not free.shape[1]:
+                break
+            j = rows @ free
+            damp = (0.05 * float(np.abs(j).max())) ** 2 + 1e-300
+            by = free @ np.linalg.solve(j.T @ j + damp * np.eye(j.shape[1]),
+                                        j.T @ off)
+            far = float(np.abs(by).max())
+            if far < 1e-9 * self.size:
+                break
+            by *= min(1.0, 0.1 * self.size / far)
+            new, _stuck = self._within(np.clip(u + by, self.low, self.high),
+                                       ())
+            if new is None:
+                break
+            gain = float(np.abs(off).max())
+            at, _own = self._placed(new)
+            q = at[node][:3, :3] @ p0 + at[node][:3, 3]
+            if float(np.abs(across @ (goal - q)).max()) >= gain * (1 - 1e-6):
+                break                   # as near as it comes
+            u, moved = new, True
+        self.u = u if moved else start
+        return moved
+
+    def aim(self, obj_id, point, beam, target, goal, tries=80) -> tuple:
+        """Bring `point` of an object, as it stood at the start, onto
+        `target` with its direction `beam` along `goal`, as a robot holds
+        its tool: the turn about the beam is left free, so the joints move
+        as little as they can. (reached, how far off in mm, how far off in
+        degrees); `u` stays where it got to."""
+        node = self.node_of.get(obj_id)
+        if node is None or node in self.roots or node not in self.paths:
+            return False, math.inf, math.inf
+        p0 = np.asarray(point, float) - self.centre
+        b0 = np.asarray(beam, float) / np.linalg.norm(beam)
+        goal_p = np.asarray(target, float) - self.centre
+        goal_b = np.asarray(goal, float) / np.linalg.norm(goal)
+        u = self.u.copy()
+
+        def off_at(u):
+            m = self._placed(u)[0][node]
+            p, b = m[:3, :3] @ p0 + m[:3, 3], m[:3, :3] @ b0
+            return p, b, np.concatenate([goal_p - p,
+                                         self.size * (goal_b - b)])
+
+        p, b, off = off_at(u)
+        for _ in range(tries):
+            if (np.linalg.norm(off[:3]) < 1e-3
+                    and np.linalg.norm(off[3:]) < 1e-5 * self.size):
+                break
+            at, _own = self._placed(u)
+            go = self._of_node(self._twists(at), node)
+            turn, move = go[:3], go[3:] + _cross(go[:3].T, p).T
+            # the beam swings as the turn crosses it
+            rows = np.vstack([move, self.size * _cross(turn.T, b).T])
+            self.u = u
+            free = self.freedom().T
+            if not free.shape[1]:
+                break
+            j = rows @ free
+            damp = (0.01 * float(np.abs(j).max())) ** 2 + 1e-300
+            by = free @ np.linalg.solve(j.T @ j + damp * np.eye(j.shape[1]),
+                                        j.T @ off)
+            far = float(np.abs(by).max())
+            if far < 1e-12 * self.size:
+                break
+            by *= min(1.0, 0.2 * self.size / far)
+            new, _stuck = self._within(np.clip(u + by, self.low, self.high),
+                                       ())
+            if new is None:
+                break
+            q, c, again = off_at(new)
+            if np.linalg.norm(again) >= np.linalg.norm(off) * (1 - 1e-9):
+                break                   # as near as it comes
+            u, p, b, off = new, q, c, again
+        self.u = u
+        miss = float(np.linalg.norm(off[:3]))
+        bent = math.degrees(math.acos(max(-1.0, min(1.0, float(b @ goal_b)))))
+        return miss < 0.5 and bent < 1.0, miss, bent
+
     def part_path(self, u) -> dict:
         """object id -> 4x4 in the world for a state between."""
         at, _own = self._placed(u)
@@ -517,6 +657,15 @@ class Linkage:
             if not np.allclose(m, np.eye(4), rtol=0, atol=1e-12):
                 out.update(dict.fromkeys(self.nodes[node], to @ m @ back))
         return out
+
+    def placed(self, obj_id) -> np.ndarray:
+        """The 4x4 one object moves by from the start, without working out
+        every other."""
+        at, _own = self._placed(self.u)
+        m = at.get(self.node_of.get(obj_id))
+        if m is None:
+            return np.eye(4)
+        return _shift(self.centre) @ m @ _shift(-self.centre)
 
     def parts(self) -> dict:
         """object id -> 4x4 from where it stood at the start."""

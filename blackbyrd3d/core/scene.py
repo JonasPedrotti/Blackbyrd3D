@@ -13,14 +13,17 @@ from dataclasses import dataclass, field, fields, replace
 
 import numpy as np
 
-from . import geometry
+from . import blocks, clipping, geometry
 from ..utils import memory
 from .deferred import DeferredShape
+from .dimension import DimensionShape
 from .layers import (DEFAULT_CUT_LINE_WIDTH,
                      HATCH_BACKGROUND_NONE, HATCH_INK, LayerManager,
                      hatch_token_rgb, screen_width_for)
 from .layout import SectionFill
-from .tessellate import DisplayMesh, tessellate
+from .level import LevelShape
+from .tessellate import (
+    MAX_STRETCH, DisplayMesh, stretch_of, tessellate)
 
 
 def _rebuild_record(rec: dict, shapes: list):
@@ -108,6 +111,19 @@ def ungrouped_once(group_id: str | None) -> str | None:
     return GROUP_SEP.join(chain[1:]) or None
 
 
+def copied_group(group_id: str | None, fresh: dict) -> str | None:
+    """A copy's groups: shaped like the original's but groups of their own,
+    shared by everything copied in one go through the same `fresh`."""
+    if not group_id:
+        return None
+    return GROUP_SEP.join(fresh.setdefault(step, uuid.uuid4().hex[:12])
+                          for step in group_chain(group_id))
+
+
+# What a mesh's edges plot at when nothing says, in mm on the paper.
+MESH_PRINT_MM = 0.09
+
+
 @dataclass
 class SceneObject:
     id: str
@@ -145,6 +161,9 @@ class SceneObject:
     # {key: value}, Rhino's Attribute User Text, kept by its rules: see
     # core/user_text.py, and never edit it in place
     user_text: dict | None = None
+    # the section it is drawn in, by id: shown where that section cuts and
+    # nowhere else, and carried along when the section moves
+    in_section: str | None = None
     _mesh: DisplayMesh | None = field(default=None, repr=False, compare=False)
     _bounds: tuple | None = field(default=None, repr=False, compare=False)
     # The scene holding this object, so a bare `.shape` read on something
@@ -273,7 +292,7 @@ _OBJECT_FIELDS = tuple(f.name for f in fields(SceneObject))
 _LOOK_FIELDS = frozenset((
     "kind", "layer_id", "visible", "color", "locked", "print_width",
     "material", "clip_plane", "annotation", "draw_order", "linetype",
-    "hatch_style"))
+    "hatch_style", "in_section"))
 _GEOMETRY_FIELDS = frozenset(("_shape", "_mesh"))
 _STRUCTURE_FIELDS = frozenset((
     "id", "name", "kind", "group_id", "block_id", "visible", "locked",
@@ -317,10 +336,61 @@ def _box_turned_square(scene, base, turn):
             tuple(float(c) for c in corners.max(axis=0)))
 
 
+def _carrier(by):
+    """(the 4x4 matrix the kernel applies for `by`, a shift or a matrix;
+    a function from an object to its shape, display mesh and box under it,
+    each of the last two None where it has to be made anew)."""
+    matrix = np.asarray(by, float)
+    if matrix.shape == (3,):
+        matrix = np.eye(4)
+        matrix[:3, 3] = by
+    matrix = geometry.applied_matrix(matrix)
+    linear = matrix[:3, :3]
+    shift = (matrix[:3, 3] if np.allclose(linear, np.eye(3), atol=1e-12)
+             else None)
+    rigid = blocks.rigid(matrix)
+    alike = geometry.is_similarity(matrix)
+    stretch = stretch_of(linear)
+    flattens = abs(np.linalg.det(linear)) < 1e-12
+    move = geometry.mover(matrix)
+    sx, sy, sz = matrix[:3, 3].tolist()
+
+    def stays_true(obj, mesh):
+        """Whether `mesh` mapped is what meshing the new shape would give."""
+        if mesh is None or mesh.is_cloud or obj.kind in ("picture",
+                                                         "pointcloud"):
+            return False
+        if rigid:
+            return True
+        if flattens or mesh.has_curvature:
+            return False
+        if isinstance(obj.shape, (DimensionShape, LevelShape)):
+            return False        # their marks keep a size of their own
+        return alike or (obj.kind == "curve" and (
+            mesh.stretched * stretch <= MAX_STRETCH
+            or geometry.runs_straight(obj.shape)))
+
+    def carry(obj):
+        shape, mesh, bounds = move(obj.shape), obj._mesh, None
+        if not stays_true(obj, mesh):
+            return shape, None, None
+        if shift is None:
+            return shape, mesh.turned(matrix, stretch), None
+        held = obj._bounds
+        if held is not None and held[0] is obj._shape:
+            bounds = (shape, tuple(
+                (c[0] + sx, c[1] + sy, c[2] + sz) for c in held[1]))
+        return shape, mesh.shifted(shift), bounds
+    return matrix, carry
+
+
 class Scene:
     def __init__(self):
         self.objects: dict[str, SceneObject] = {}
         self._order: list[str] = []
+        # says which view is worked in, by the key clipping planes know it
+        self.working_view = None
+        self.placing_detail = None      # a detail a command is sizing
         self.layers = LayerManager()
         self.layers.on_shown = self.realise_layer
         self._counters = {}
@@ -328,6 +398,8 @@ class Scene:
         self._batch_depth = 0           # see batched()
         self._batched_kinds: set[str] = set()
         self.revision = 0               # bumped on every change notification
+        self._drawn_boxes = None        # see drawn_boxes
+        self.line_ranks = None          # see Viewport._line_ranks
         # bumped on every one but a sheet's or the view's: what a detail
         # sees of the model does not change when a frame is zoomed or moved
         self.model_revision = 0
@@ -351,6 +423,9 @@ class Scene:
         # long as `dir` runs. Which way a curve runs is a fact about the
         # drawing, not about the pane you happened to ask in.
         self.dir_enabled: set[str] = set()
+        # the object showing its arrows turned round, as a click would leave
+        # them (commands/toolpath.py)
+        self.turned: str | None = None
         # Objects whose edges ShowEdges is drawing, and how, for as long as
         # its panel stays open.
         self.edges_shown: set[str] = set()
@@ -456,6 +531,9 @@ class Scene:
         self._fire(kind)
 
     def _fire(self, kind: str):
+        if self.layouts and kind in ("all", "objects", "layouts"):
+            from .layout import follow_sections
+            follow_sections(self)
         for fn, kinds in self._listeners:
             if kinds is None or kind == "all" or kind in kinds:
                 fn()
@@ -468,8 +546,8 @@ class Scene:
 
     def add(self, shape, name: str | None = None,
             layer_id: str | None = None,
-            obj_id: str | None = None) -> SceneObject:
-        """`obj_id` keeps the id an object was saved under, for what refers
+            obj_id: str | None = None, **looks) -> SceneObject:
+        """`looks` are other fields of the object. `obj_id` keeps the id an object was saved under, for what refers
         to it by id across a save and an open (a Wyrm graph does); taken
         already, the object gets a new one."""
         # A DeferredShape is geometry the file described and nothing has
@@ -486,6 +564,7 @@ class Scene:
             kind=kind,
             layer_id=layer_id or self.layers.current_id,
             _scene=self,
+            **looks,
         )
         self.objects[obj.id] = obj
         self._order.append(obj.id)
@@ -560,10 +639,12 @@ class Scene:
             lambda: (blocks.placed_mesh(mesh, matrix), matrix[:3, 3].copy()))
         return placed.shifted(matrix[:3, 3] - at)
 
-    def add_from(self, shape, like: SceneObject) -> SceneObject:
+    def add_from(self, shape, like: SceneObject,
+                 regroup: dict | None = None) -> SceneObject:
         """Add a shape carrying over another object's display attributes
-        (layer, colour, material, annotation, group) and its user text."""
-        obj = self.add(shape, layer_id=like.layer_id)
+        (layer, colour, material, annotation, group) and its user text.
+        A copy passes `regroup` (see copied_group) to sit in groups of its
+        own rather than join the original's."""
         fields = {}
         if like.color is not None:
             fields["color"] = like.color
@@ -572,7 +653,8 @@ class Scene:
         if like.annotation:
             fields["annotation"] = dict(like.annotation)
         if like.group_id:
-            fields["group_id"] = like.group_id
+            fields["group_id"] = (like.group_id if regroup is None
+                                  else copied_group(like.group_id, regroup))
         if like.print_width is not None:
             fields["print_width"] = like.print_width
         if like.section_fill:
@@ -581,9 +663,9 @@ class Scene:
             fields["hatch_style"] = dict(like.hatch_style)
         if like.user_text:
             fields["user_text"] = dict(like.user_text)
-        if fields:
-            obj = self.update(obj.id, **fields)
-        return obj
+        if like.in_section and clipping.is_drawing(shape):
+            fields["in_section"] = like.in_section
+        return self.add(shape, layer_id=like.layer_id, **fields)
 
     # -- converting what was only read (see core/deferred.py) --
 
@@ -676,15 +758,16 @@ class Scene:
         return self.layers.remove(layer_id)
 
     def remove(self, obj_id: str):
-        if obj_id in self.objects:
-            del self.objects[obj_id]
-            self._order.remove(obj_id)
-            self.notify("objects")
+        self.remove_many([obj_id])
 
     def remove_many(self, ids) -> int:
         """Remove several objects with one notification and one pass over
-        the order, not one of each per object."""
+        the order, not one of each per object. A section takes what is
+        drawn in it along: nothing else would show it."""
         going = {i for i in ids if i in self.objects}
+        if any(clipping.is_section(self.objects[i]) for i in going):
+            going |= {o.id for o in self.objects.values()
+                      if o.in_section in going}
         if not going:
             return 0
         for obj_id in going:
@@ -699,56 +782,64 @@ class Scene:
         old = self.objects[obj_id]
         new = _swapped(old, _shape=shape, kind=geometry.shape_kind(shape),
                        _mesh=mesh)
+        if new.in_section and not clipping.is_drawing(shape):
+            new.in_section = None       # made into a part of the model
         self.objects[obj_id] = new
         self._regenerate_dependents(obj_id)
+        if clipping.is_section(new):
+            clipping.carry_drawings(self, old, new)
         self.notify("objects")
         return new
 
     def move(self, ids, by):
-        """Move the objects `ids` rigidly, `by` a shift or a 4x4 matrix that
-        only turns and moves, their meshes and boxes along with them, as
-        one change.
+        """Put the objects `ids` through `by`, a shift or a 4x4 matrix, as
+        one change, their meshes and boxes along with them. Raises
+        GeometryError, changing nothing, when one cannot take it.
 
         Letting go of a floor plan of sixteen thousand curves moved them
         one replacement at a time, meshed and measured anew, over seconds;
-        here each keeps its geometry under a new location, its mesh is
-        shifted or turned rather than made again, and what is the same for
-        all is worked out once."""
-        matrix = np.asarray(by, float)
-        if matrix.shape == (3,):
-            matrix = np.eye(4)
-            matrix[:3, 3] = by
-        shift = (matrix[:3, 3]
-                 if np.allclose(matrix[:3, :3], np.eye(3), atol=1e-12)
-                 else None)
-        move = geometry.mover(matrix)
+        here each keeps its geometry under a new location where a location
+        can hold the matrix, its mesh is mapped rather than made again
+        where it stays true, and what is the same for all is worked out
+        once."""
+        matrix, carry = _carrier(by)
         # for the session journal, which would otherwise work the move out
         # again from the two shapes
         how = tuple(matrix[:3].ravel().tolist())
         objects = self.objects
         with memory.held():
-            for oid in ids:
+            carried = [(oid, *carry(objects[oid])) for oid in ids]
+            turned = []
+            for oid, shape, mesh, bounds in carried:
                 old = objects[oid]
-                shape = move(old.shape)
-                mesh = old._mesh
-                if (mesh is None or mesh.is_cloud
-                        or old.kind in ("picture", "pointcloud")):
-                    mesh = None
-                elif shift is None:
-                    mesh = mesh.turned(matrix)
-                else:
-                    mesh = mesh.shifted(shift)
                 new = _swapped(old, moved=True, _shape=shape, _mesh=mesh)
-                held = old._bounds
-                if (shift is not None and mesh is not None
-                        and held is not None and held[0] is old._shape):
-                    sx, sy, sz = how[3], how[7], how[11]
-                    new._bounds = (shape, tuple(
-                        (c[0] + sx, c[1] + sy, c[2] + sz) for c in held[1]))
+                if bounds is not None:
+                    new._bounds = bounds
                 new._came = (shape, id(old._shape), how)
                 objects[oid] = new
                 self._regenerate_dependents(oid)
+                if clipping.is_section(new):
+                    turned.append((old, new))
+        for old, new in turned:
+            clipping.carry_drawings(self, old, new)
         self.notify("objects")
+
+    def copy(self, objs, by=(0.0, 0.0, 0.0), regroup=None) -> list:
+        """Copies of `objs` put through `by` as `move` puts them, in groups
+        of their own (see `add_from`), as one change."""
+        matrix, carry = _carrier(by)
+        how = tuple(matrix[:3].ravel().tolist())
+        regroup, made = {} if regroup is None else regroup, []
+        with memory.held(), self.batched():
+            carried = [(obj, *carry(obj)) for obj in objs]
+            for obj, shape, mesh, bounds in carried:
+                new = self.add_from(shape, obj, regroup)
+                new._came = (shape, id(obj._shape), how)
+                new._mesh = mesh
+                if bounds is not None:
+                    new._bounds = bounds
+                made.append(new)
+        return made
 
     def add_record(self, op: str, inputs: list, output: str, **params):
         """Remember how an object was built (record history)."""
@@ -914,6 +1005,18 @@ class Scene:
                                   and o.id in self.showing_only))
                 and self.layers.is_visible(o.layer_id)]
 
+    def drawn_boxes(self) -> np.ndarray:
+        """`drawn_box` of every visible object, read once for all the panes
+        that aim their cameras by it."""
+        key = (self.revision, self.showing_only, SceneObject.look_epoch,
+               SceneObject.geometry_epoch,
+               tuple(la.id for la in self.layers.all()
+                     if self.layers.is_visible(la.id)))
+        if self._drawn_boxes is None or self._drawn_boxes[0] != key:
+            self._drawn_boxes = (key, boxes_of(self.visible_objects(),
+                                               drawn_box))
+        return self._drawn_boxes[1]
+
     def _in_sight(self, obj: SceneObject) -> bool:
         if self.showing_only is not None:
             return obj.id in self.showing_only
@@ -924,14 +1027,25 @@ class Scene:
         return obj.locked and not (self.showing_only is not None
                                    and obj.id in self.showing_only)
 
-    def selectable_objects(self) -> list[SceneObject]:
+    def _drawn_elsewhere(self, obj: SceneObject) -> bool:
+        """Drawn in a section the view being worked in does not show."""
+        return (obj.in_section is not None and self.working_view is not None
+                and clipping.drawn_elsewhere(self, obj, self.working_view()))
+
+    def shown_objects(self) -> list[SceneObject]:
+        """What is visible in the view being worked in."""
         return [o for o in self.visible_objects()
+                if not self._drawn_elsewhere(o)]
+
+    def selectable_objects(self) -> list[SceneObject]:
+        return [o for o in self.shown_objects()
                 if not self._held(o) and not self.layers.is_locked(o.layer_id)]
 
     def is_selectable(self, obj_id: str, locked: bool = False) -> bool:
         """Whether it can be picked; `locked` lets locked ones pass."""
         obj = self.get(obj_id)
         return (obj is not None and self._in_sight(obj)
+                and not self._drawn_elsewhere(obj)
                 and self.layers.is_visible(obj.layer_id)
                 and (locked or not self.is_locked(obj)))
 
@@ -967,11 +1081,12 @@ class Scene:
         """The pen width, in mm, a plot draws this object with.
 
         An object's own width if it has one, or else its layer's; 0 means
-        the device default, the same as Rhino's PlotWeight.
+        the device default, the same as Rhino's PlotWeight. A mesh left at
+        the default draws finer: its edges are many and close together.
         """
-        if obj.print_width is not None:
-            return obj.print_width
-        return self.layers.get(obj.layer_id).print_width
+        width = (obj.print_width if obj.print_width is not None
+                 else self.layers.get(obj.layer_id).print_width)
+        return MESH_PRINT_MM if width == 0 and obj.kind == "mesh" else width
 
     def screen_width_of(self, obj: SceneObject) -> float:
         """The width an object's edges draw at on screen, in pixels.
@@ -1003,6 +1118,9 @@ class Scene:
         pattern, its angle and spacing on the paper, and its colour, then
         the width and colour of the line round it. A style of its own is
         all of a piece, cut line and all, the way Rhino's is."""
+        return _readable(self._section_fill_of(obj))
+
+    def _section_fill_of(self, obj: SceneObject):
         layer = self.layers.get(obj.layer_id)
         own = obj.section_fill
         if own:
@@ -1209,3 +1327,17 @@ class Scene:
         self.trajectories = snap.get("trajectories", [])
         self.session = snap.get("session")
         self.notify()
+
+
+_BLACK_BELOW = 0.1
+
+
+def _readable(fill):
+    """A black background under black lines is a black cut: white instead,
+    which is what a black layer's background of its own colour means."""
+    def black(rgb):
+        return rgb is None or max(float(c) for c in rgb[:3]) < _BLACK_BELOW
+    if fill.background is None or not black(fill.background) \
+            or not black(fill.color):
+        return fill
+    return replace(fill, background=(1.0, 1.0, 1.0))

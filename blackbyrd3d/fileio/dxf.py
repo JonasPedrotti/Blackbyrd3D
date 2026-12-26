@@ -1339,6 +1339,57 @@ def _add_sheet_text(msp, x, y, em, text, attribs, centred=False,
                                                              align=align)
 
 
+def _lettering_outlines(scene, detail, data) -> list:
+    """The outlines of the text and figures a detail fills, about its
+    middle in model units: a DXF sheet is lines only."""
+    from ..core.hlr import edges_to_polylines
+    from ..core.layout import detail_basis
+    _d, right, up = detail_basis(detail)
+    axes = np.stack([right, up], axis=1)
+    out = []
+    for oid, *_drawn in data.get("texts") or []:
+        obj = None if isinstance(oid, tuple) else scene.get(oid)
+        if obj is None:
+            continue
+        shape = obj.shape.apart()[1] if hasattr(obj.shape, "apart") \
+            else obj.shape
+        fine = 1e-3 * math.dist(*geometry.bbox(shape))
+        for points in edges_to_polylines(geometry.edges_of(shape), fine):
+            out.append((points - np.asarray(detail.target, float)) @ axes)
+    return out
+
+
+def _add_section_marks(doc, msp, scene, detail):
+    """A detail's section marks, on a layer of their own."""
+    from ..core.text import cap_height_ratio
+    from ..ui.section_mark import LETTER_PX, UNIT_MM, sheet_marks
+    attribs = {"layer": "SECTION"}
+
+    def at(p):
+        return float(p[0]) * UNIT_MM, -float(p[1]) * UNIT_MM
+
+    for parts in sheet_marks(scene, detail):
+        if "SECTION" not in doc.layers:
+            doc.layers.add("SECTION")
+        if "SECTION_LINE" not in doc.linetypes:
+            doc.linetypes.add("SECTION_LINE", pattern=[
+                7.2, 4.2, -1.2, 0.6, -1.2])
+        for kind, what, *more in parts:
+            if kind in ("path", "dashed"):
+                look = {**attribs, "lineweight": 35}
+                if kind == "dashed":
+                    look["linetype"] = "SECTION_LINE"
+                msp.add_lwpolyline([at(p) for p in what], dxfattribs=look)
+            elif kind == "fill":
+                msp.add_hatch(dxfattribs=dict(attribs)) \
+                    .paths.add_polyline_path([at(p) for p in what],
+                                             is_closed=True)
+            else:
+                (x, y), em = at(what), LETTER_PX * UNIT_MM
+                _add_sheet_text(msp, x, y - em * cap_height_ratio() / 2, em,
+                                more[0], attribs, middle=True)
+
+
 def export_layout_dxf(window, layout, path: str) -> list:
     """The composed sheet as 2D DXF at paper-mm coordinates. Returns the
     files written: the DXF, then a PNG for each shaded or perspective
@@ -1396,11 +1447,14 @@ def export_layout_dxf(window, layout, path: str) -> list:
                     attribs["lineweight"] = round(width_mm * 100)
                 for poly in polys:
                     add(poly, attribs)
+            for poly in _lettering_outlines(window.scene, detail, data):
+                add(poly, {"layer": "VISIBLE"})
             if detail.display_mode == "technical" and detail.show_hidden:
                 for poly in data["hidden"]:
                     add(poly, {"layer": "HIDDEN"})
         if detail.show_border:
             _add_box(msp, x0, y0, detail.w, detail.h, {"layer": "ANNOT"})
+        _add_section_marks(doc, msp, window.scene, detail)
         from ..core.layout import detail_label_placed, label_height_of
         for text, lx, ly, align in detail_label_placed(
                 detail, window.scene.units):

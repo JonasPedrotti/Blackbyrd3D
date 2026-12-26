@@ -11,7 +11,7 @@ Commands that need a file open a filtered chooser by default. Append
 |---|---|
 | `booleandifference` (`difference`, `bd`) | Subtract solids from solids, in place. DeleteInput=No, the default, keeps what they were cut with; Yes removes it too. |
 | `booleanintersection` (`intersection`, `bi`) | Keep only the volume two or more solids share. |
-| `booleanunion` (`union`, `bu`) | Merge two or more solids into one. |
+| `booleanunion` (`union`, `bu`) | Merge two or more solids into one. Open polysurfaces are capped first, as Cap would. |
 | `booleanunionmerge` (`unionmerge`) | Boolean union, then MergeAllCoplanarFaces on the result. |
 | `curveboolean` (`curvebool`) | Closed curves around the regions of overlapping planar curves. |
 
@@ -45,7 +45,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `points` | Place point objects one after another until Enter. Undo (Ctrl+Z) takes back the last one while the command runs. |
 | `polyline` (`pl`, `pline`) | Polyline through picked points; Close or a click back on the start closes it, Enter finishes it open. |
 | `rectangle` (`rect`, `rec`) | Rectangle corner to corner; or Center out, or 3Point to lean it. |
-| `tweencurves` (`tween`) | Curves in even steps between two curves. |
+| `tweencurves` (`tween`) | Curves in even steps between two curves or edges. Curves selected and edges Ctrl+Shift-picked beforehand are taken as they are. |
 
 ## Deformation
 
@@ -53,7 +53,7 @@ Commands that need a file open a filtered chooser by default. Append
 |---|---|
 | `bend` | Bend objects along a spine by an angle. |
 | `curvaturegraph` (`combs`) | Toggle curvature combs on selected curves. |
-| `draftanalysis` (`draft`) | Colour faces by draft angle relative to the pull direction (+Z): green = enough draft, blue = vertical-side risk, red = undercut. |
+| `draftanalysis` (`draft`) | Colour faces by draft angle to the pull direction, the CPlane's Z: green has enough draft, blue stands too steep, red is an undercut. Pull draws another pull direction as an arrow from two points. Parting asks for a point on the parting plane, square to the pull: below it the other mould half pulls the other way, so its faces show green rather than as undercuts. Run it again to switch the colours off. |
 | `extend` | Lengthen curves at the end, the start or both, by dragging or typing a length. |
 | `flow` (`flowalongcrv`) | Flow objects from a base line onto a target curve. |
 | `matchcrv` (`match`) | Change a curve's end so it meets another curve with Position or Tangent continuity. |
@@ -108,6 +108,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `redoview` | Go forward again through the views `undoview` stepped back through. |
 | `rendered` (`render`) | Environment-lit display with materials and a ground shadow. |
 | `right` | Look at the model from the right. |
+| `sectionview` (`sv`, `elevation`) | Draw a section line across the plan, then click the side to look toward: it becomes a section with a view of its own, cut along the line and drawn square on. In front of the model it is an elevation. Move or turn the section and its view follows. Each has a tab beside Model, and what is drawn there in lines, text, dimensions and hatches stays in it. |
 | `selclippingplane` | Select every clipping plane object. |
 | `shaded` (`sh`) | Shaded display. |
 | `showedges` | Highlight all edges or only the naked edges of objects. |
@@ -138,7 +139,7 @@ Commands that need a file open a filtered chooser by default. Append
 | Command | Does |
 |---|---|
 | `annotedit` (`editnote`, `edittext`) | Edit the annotation nearest a picked point (text, style). |
-| `detail` | Draw a detail on the layout, a window showing the model from a view at a scale. |
+| `detail` | Draw a detail on the layout, a window showing the model from a view at a scale. **View** also lists the drawing's sections: a section comes in square on, cut and with its view locked, and Enter at the second corner makes the frame as big as the whole section. |
 | `detailborder` | Show or hide the border of the detail you are in. |
 | `detaildelete` | Delete the detail you are in. |
 | `detaillock` | Lock or unlock a detail's view and scale; its frame still moves. |
@@ -204,8 +205,8 @@ Commands that need a file open a filtered chooser by default. Append
 | `selnone` (`sn`) | Clear the selection. |
 | `show` (`unhide`) | Show every hidden object again. What was selected stays selected. |
 | `showindetail` | Show everything the detail you are inside has hidden. |
-| `showselected` (`unhideselected`) | Show the hidden objects you pick and leave the rest hidden. |
-| `showselectedindetail` | Show the objects you pick of those the detail you are inside has hidden, and leave the rest hidden there. |
+| `showselected` (`unhideselected`) | Show the hidden objects you pick and leave the rest hidden. A click takes a whole group, Ctrl+Shift+click one object of it. |
+| `showselectedindetail` | Show the objects you pick of those the detail you are inside has hidden, and leave the rest hidden there. A click takes a whole group, Ctrl+Shift+click one object of it. |
 | `smooth` | Relax a curve's control points toward their neighbours. |
 | `split` | Split a curve, surface, hatch or picture with cutting objects, or a curve at Points picked on it. |
 | `splitpoints` | Split, cutting a curve at points picked on it rather than by cutters. |
@@ -237,9 +238,11 @@ Commands that need a file open a filtered chooser by default. Append
 
 | Command | Does |
 |---|---|
+| `gear` (`rack`, `couple`) | Let one joint drive another at a ratio, as two gears, a pinion on a rack or a belt. Click the part of the joint that drives, then the part of the one it drives. The ratio is read off the parts: two gears by their sizes, turning the other way unless one runs inside the other, a rack by how far the pinion's rim goes. Type another ratio, for a rack its length per turn, or Reverse for the other way. Either joint then moves the other, in Pose, in the Joints panel and with the SpaceMouse, and each stops where the other is at its limit. A joint has one that drives it. In the Joints panel its row shows the ratio to change, less than 0 for the other way, and Unlink lets it go again. |
 | `hinge` (`joint`) | Join two parts so that one turns on the other. Click the axis on the part that moves, then the one it goes on: a round face, a round edge, or a straight edge such as a door's. Parts that are in place already stay where they are, others are brought together as by Mate, with Flip, Offset and Angle. Line takes the axis through two points instead, then the two parts, which stay where they are. A part selected before needs only the axis it goes on, and stays too. Joints may lead round in a circle: the last one brings the parts together. A group moves as one part and a locked part stands still. A joint holds nothing back: everything can still be moved and changed as before. The Joints panel and Pose move the parts. |
 | `joints` (`jointspanel`) | Open the Joints panel: a slider for every hinge and slider in the drawing, with its value, its home and its limits. A row under the cursor lights the joint's axis and parts in the model. |
-| `pose` | Move parts on their joints: drag a part in the model and it turns or slides as its joint lets it, with everything that hangs on it. In a closed mechanism all the others follow, until one is at its limit. A typed number sets the joint moved last, a name and a number that one, as "Hinge 01=30". Home puts every joint back to its home, 0 unless the Joints panel sets another, Enter keeps the pose, Esc puts everything back. With a SpaceMouse, click a part and the puck moves it on its joint: turn the cap for a hinge, push it for a slider. A click beside the parts gives the puck back to the view. |
+| `play` (`motors`, `animate`) | Run the motors: every hinge or slider whose Motor is set to Speed or Function in the Joints panel, under Home, limits and motor, moves as time goes on, and all that is joined or geared to it follows. At a constant speed a joint swings between its Min and Max, and runs on without them. A Function gives the value at t seconds, angles in degrees, as 30*sin(360*t). Pause stops the clock, a typed number goes to that second, Restart to the start. Enter keeps the pose, Esc puts everything back. Parts that run into others turn red, also while it runs. |
+| `pose` | Move parts on their joints: drag a part in the model and it turns or slides as its joint lets it, with everything that hangs on it. In a closed mechanism all the others follow, until one is at its limit. A typed number sets the joint moved last, a name and a number that one, as "Hinge 01=30". Home puts every joint back to its home, 0 unless the Joints panel sets another, Enter keeps the pose, Esc puts everything back. Shift+drag, or every drag after Chain (a right-click on Pose), pulls the part with the whole chain before it, as the bucket of an excavator arm: every joint on the way moves as little as it takes, within its limits, and out of reach the part stops as near as it gets. Joint goes back to one joint at a time. Parts that run into others turn red while they are dragged and are named when let go; two that overlapped as they were made only where they meet anew. With a SpaceMouse, click a part and the puck moves it on its joint: turn the cap for a hinge, push it for a slider. A click beside the parts gives the puck back to the view. |
 | `slider` (`slide`) | Join two parts so that one slides along the other, as a drawer or a carriage on its rail. Click the edge or axis on the part that moves, then the one it runs along. Min and Max come from how long that is: a drawer stops at the back and comes out at the front. Between two parallel edges the part stays where it is, otherwise it is brought to the axis as by Mate. Line and everything else is as with Hinge. |
 
 ## Mate
@@ -268,7 +271,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `lock` | Lock what is picked: still drawn and snapped to, but not pickable. |
 | `lockother` | Lock everything except what you picked, as Rhino's LockOther does. |
 | `matchprops` (`matchproperties`) | Copy an object's layer, colour, material, print width and hatch. |
-| `meshtobrep` | Convert mesh objects into BREP objects. With MergeFaces=Yes, coplanar triangles become one flat face each and faceted holes, bosses, rounded corners, countersinks, domes and fillets become exact cylinders, cones, spheres and tori; a closed mesh becomes a solid. |
+| `meshtobrep` | Convert mesh objects into BREP objects. With MergeFaces=Yes, coplanar triangles become one flat face each, faceted holes, bosses, rounded corners, countersinks, domes and fillets become exact cylinders, cones, spheres and tori, faceted walls extruded from a curve, such as gear flanks, become one spline face each, and so does a fillet along such a wall's edge, also where it meets other fillets in a mitre; a closed mesh becomes a solid. |
 | `pointcloud` (`pc`) | Point clouds: `info` says what a scan holds; `subsample` keeps an even fraction of its points, which is the cheap way to make a scan the laptop can orbit. |
 | `printwidth` (`plotweight`, `printweight`) | Set the pen width selected objects plot with, or ByLayer. |
 | `purge` | Remove empty layers and unused block definitions. |
@@ -309,7 +312,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `selprev` | Restore the previous selection. |
 | `selpt` (`selpoints`) | Select all point objects. |
 | `selsolid` (`selsolids`) | Select all solids. |
-| `selsrf` (`selsurfaces`) | Select all surfaces. |
+| `selsrf` (`selsurfaces`) | Select all surfaces (clipping planes excluded). |
 | `seltext` (`seltexts`) | Select all text objects. |
 | `unisolate` | Show again what 'isolate' hid. |
 
@@ -318,17 +321,19 @@ Commands that need a file open a filtered chooser by default. Append
 | Command | Does |
 |---|---|
 | `booleansplit` (`bsplit`) | Split solids with cutters, keeping every piece. |
-| `cap` | Close the planar holes of open surfaces to make solids. |
+| `cap` | Close the holes of open surfaces to make solids. Openings that are not quite clean, as a traced or scanned model leaves them, are closed within up to ten times the tolerance: slivers and doubled faces are tidied away, and faces hanging off the rest are kept as a separate object. An opening that is no plane, such as the zigzag foot of a spire with gables, is closed with flat pieces, and a curved patch only where no flat one fits. Surfaces that adjoin are joined first. The command line says how far it had to go. |
 | `chamferedge` (`che`) | Chamfer edges: click the edges to bevel, Enter, then the distance. All picks every edge of the solid clicked on. Edges Ctrl+Shift-picked beforehand are taken as they are, and a solid picked whole has every edge bevelled. |
 | `contour` | Section curves through objects at even spacing along Z, X, Y or the CPlane normal. |
 | `copyhole` | Copy holes, bosses or pockets of a solid: click an edge of each, Enter, then the point to copy from and as many points to copy to as wanted, on the same solid or others, Enter when done. |
-| `draftangle` (`adddraft`) | Give a whole solid a draft angle in one go, as ArtCAM's Add Draft does: every side standing steeper than the angle to the CPlane's Z leans to exactly that angle, holes widen the same way, so the part comes out of a mould. DraftAngle is set while selecting, a number typed there sets it, and Enter drafts at once. Neutral sets where each side keeps its size: Bottom keeps its foot, so a boss keeps the outline it stands on, Top keeps its top edge and widens the foot. With solids selected beforehand the angle is asked instead. Faces the kernel cannot lean, such as a sphere's, stay as they were. |
+| `draftangle` (`adddraft`) | Give a whole solid a draft angle in one go, as ArtCAM's Add Draft does: every side standing steeper than the angle to the CPlane's Z leans to exactly that angle, holes widen the same way, so the part comes out of a mould. DraftAngle is set while selecting, a number typed there sets it, and Enter drafts at once. Neutral sets where each side keeps its size: Bottom keeps its foot, so a boss keeps the outline it stands on, Top keeps its top edge and widens the foot, Plane asks for a point the one neutral plane runs through. Pull draws another pull direction than the CPlane's Z as an arrow from two points. With solids selected beforehand the angle is asked instead. Faces picked beforehand with Ctrl+Shift are drafted alone, steep or not. Faces the kernel cannot lean, such as a sphere's, stay as they were. |
 | `filletedge` (`fe`) | Fillet edges: click the edges to round, Enter, then the radius. All picks every edge of the solid clicked on. Edges Ctrl+Shift-picked beforehand are taken as they are, and a solid picked whole has every edge rounded. |
-| `intersect` (`int`) | Curves where two surfaces or solids meet. |
+| `insetface` (`inset`) | Inset a flat face: a smaller copy of it is cut into the face, its outline the same distance inside all round, holes grown by as much. Straight outlines are joined to it at the corners, so the ring parts into trapezoids and the arrow lifts the inner face into a frustum. Drag inside the face or type the distance. The object stays whole, and pushpull then raises or sinks the inner face. |
+| `intersect` (`int`) | Curves where surfaces or solids meet, every pair of them at once. |
 | `mergeallcoplanarfaces` (`mergeallfaces`) | Fuse coplanar neighbouring faces of each selected polysurface. |
 | `movehole` | Move holes, bosses or pockets of a solid: click an edge of each, Enter, then the point to move from and the point to move to, on the same solid or another. The place they leave is closed. |
 | `pushpull` (`pp`, `moveface`) | SketchUp-style push/pull: click a face, then drag or type how far. Positive pushes the face outward, negative carves inward. |
 | `section` (`sec`) | Cut the selection with a plane drawn as a line across it. |
+| `splitface` (`sf`) | Split one face of a solid or polysurface into several, the object staying whole: click the face, then pick cutting curves, or press Enter and draw a line across it. When one line does not part the face yet, a ring say, draw the next until it does. Curves off the face are projected onto it. A cut must cross the face from edge to edge or close on it. Curves selected beforehand are the cutting curves, so only the face is asked for. |
 
 ## Solids
 
@@ -353,7 +358,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `extendsrf` | Extend a surface past a Ctrl+Shift-picked boundary edge. |
 | `extractisocurve` (`isocurve`) | Copy isocurves of a surface at picked points, in U, V or Both. |
 | `extractsrf` (`extractsurface`, `extractface`) | Pull Ctrl+Shift-picked faces out of the polysurfaces holding them. |
-| `extrude` (`ext`, `extrudecrv`, `extrudesrf`) | Extrude curves or surfaces straight out, by dragging or typing a distance; Cap, BothSides and KeepOriginal options. |
+| `extrude` (`ext`, `extrudecrv`, `extrudesrf`) | Extrude curves or surfaces straight out, by dragging or typing a distance. Flat ones go out along their own normal; Direction sets another way by two points or an axis. Cap, BothSides and KeepOriginal options. |
 | `extrudetapered` (`extrudecrvtapered`, `taperext`) | Extrude closed curves or flat surfaces into solids whose sides lean in by a draft angle towards the far end, ready to come out of a mould; holes widen as the outside narrows, a negative angle flares the sides. Asked past the point where the sides meet, it extrudes as far as they still make a solid. DraftAngle changes the angle while picking the distance; KeepOriginal option. |
 | `helix` | Helix from base center, radius, pitch and turns. |
 | `loft` | Surface through two or more profile curves in order; Style Normal or Ruled. |
@@ -376,6 +381,16 @@ Commands that need a file open a filtered chooser by default. Append
 | `untrimborder` | Reset the outer border of surfaces and pictures, keep the holes. |
 | `untrimholes` (`untrimhole`) | Remove every hole from surfaces and pictures, keep the outer border. Polysurfaces and solids get every hole, boss and pocket closed. |
 
+## Toolpath
+
+| Command | Does |
+|---|---|
+| `path` (`seam`, `weldseam`, `toolpath`) | Paths a tool runs along, such as weld seams. |
+| `selpath` (`selpaths`, `selseam`, `selseams`) | Select all paths. |
+| `simulate` (`robotsim`, `runpaths`) | Run the robot along paths, to see that it reaches them. |
+| `tool` (`tcp`, `toolcenter`) | The tool on the robot and the point it works at, its tool centre point (TCP). |
+| `toolangle` (`weldangle`, `headangle`) | How the tool stands along paths. |
+
 ## Transforms
 
 | Command | Does |
@@ -385,7 +400,7 @@ Commands that need a file open a filtered chooser by default. Append
 | `arraypath` (`arraycrv`) | Copies along a curve; Freeform, Roadlike or no rotation. |
 | `arraypolar` | Copies in a ring around a center, over a set angle. |
 | `copy` (`co`, `cp`) | Copy objects or held parts from one point to others; Vertical copies along the CPlane normal only. |
-| `mirror` (`mi`) | Mirror objects across a line picked in the CPlane; Copy keeps the original. |
+| `mirror` (`mi`) | Mirror objects across a line picked in the CPlane; Copy keeps the original and is on until you turn it off for the session. |
 | `move` (`m`) | Move objects or held parts from one point to another; Vertical moves along the CPlane normal only. |
 | `orient` (`o2`) | Remap objects from two reference points to two target points (rotation + translation, Scale=Yes matches the point spacing). |
 | `orient3pt` (`o3`) | Remap objects from three reference points to three target points (full 3D reorientation). |

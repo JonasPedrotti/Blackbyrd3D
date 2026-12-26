@@ -16,7 +16,7 @@ import numpy as np
 
 from . import geometry as g
 from .mating import turned_about
-from .scene import outer_group
+from .scene import drawn_box, outer_group
 from .tolerance import tol
 
 HINGE, SLIDER = "Hinge", "Slider"
@@ -39,7 +39,7 @@ class _Side:
         shape = obj.shape
         if shape is None or shape is self.seen:
             return
-        points, box = _marks(shape), obj.bbox()
+        points, box = _marks(shape), drawn_box(obj)
         if self.marks is None:
             self.marks = points
         else:
@@ -71,6 +71,8 @@ class Joint:
     high: float | None = None
     home: float = 0.0
     span: tuple | None = None           # ends of the axis picked, from origin
+    drive: tuple | None = None          # (joint id, ratio) that turns it too
+    motor: tuple | None = None          # (speed a second, function of t)
 
     def clone(self) -> "Joint":
         return replace(self, part=replace(self.part), base=replace(self.base))
@@ -270,7 +272,8 @@ def add(scene, kind, part_id, base_id, origin, axis, span=None) -> Joint:
 
 
 def remove(scene, joint_id: str):
-    scene.joints = [j for j in scene.joints if j.id != joint_id]
+    scene.joints = [replace(j, drive=None) if j.drive and j.drive[0] ==
+                    joint_id else j for j in scene.joints if j.id != joint_id]
     scene.notify("objects")
 
 
@@ -312,7 +315,7 @@ def body(scene, obj_id: str) -> frozenset:
 
 def linked(scene, obj_id: str, without=None) -> set:
     """The ids of every part joined to an object, directly or through
-    others, its own body included; `without` one joint."""
+    others or gears, its own body included; `without` one joint."""
     found, queue = set(), [obj_id]
     while queue:
         oid = queue.pop()
@@ -321,12 +324,109 @@ def linked(scene, obj_id: str, without=None) -> set:
         ids = body(scene, oid)
         found |= ids
         for j in scene.joints:
-            if j is not without:
-                if j.part.id in ids:
-                    queue.append(j.base.id)
-                if j.base.id in ids:
-                    queue.append(j.part.id)
+            if j is not without and (j.part.id in ids or j.base.id in ids):
+                for k in (j, *geared(scene, j)):
+                    queue += [k.part.id, k.base.id]
     return found
+
+
+# -- gears: one joint drives another ------------------------------------------
+
+def geared(scene, joint) -> list:
+    """The joints a joint drives or is driven by."""
+    out = [j for j in scene.joints if j.drive and j.drive[0] == joint.id]
+    if joint.drive:
+        out += [j for j in scene.joints if j.id == joint.drive[0]]
+    return out
+
+
+def drives(scene, joint) -> Joint | None:
+    """The joint that drives this one, None for none."""
+    if not joint.drive:
+        return None
+    return next((j for j in scene.joints if j.id == joint.drive[0]), None)
+
+
+def couple(scene, joint_id: str, driver_id: str, ratio: float):
+    """Joint `joint_id` moves `ratio` times as far as `driver_id` does,
+    whichever of the two is moved; None as the driver lets it go."""
+    change(scene, joint_id, drive=None if driver_id is None
+           else (driver_id, float(ratio)))
+
+
+def leads_to(scene, joint_id: str, other_id: str) -> bool:
+    """Whether a joint drives another, through others too."""
+    seen = set()
+    while other_id and other_id not in seen:
+        if other_id == joint_id:
+            return True
+        seen.add(other_id)
+        j = next((j for j in scene.joints if j.id == other_id), None)
+        other_id = j.drive[0] if j is not None and j.drive else None
+    return False
+
+
+def _points(scene, obj_id) -> np.ndarray:
+    """Corners and points along the edges of a part's body."""
+    out = [np.asarray(g.vertex_points(scene.get(i).shape), float).reshape(-1, 3)
+           for i in body(scene, obj_id)]
+    out += [_marks(scene.get(i).shape) for i in body(scene, obj_id)]
+    return np.vstack(out)
+
+
+def _from_axis(points, o, a) -> np.ndarray:
+    off = points - o
+    return off - np.outer(off @ a, a)
+
+
+def radius(scene, joint) -> float:
+    """How far the part of a hinge reaches from its axis: a gear's size."""
+    o, a = joint.axis_now()
+    off = _from_axis(_points(scene, joint.part.id), o, a)
+    return float(np.linalg.norm(off, axis=1).max()) if len(off) else 0.0
+
+
+def suggested_ratio(scene, joint, driver) -> float:
+    """How far `joint` goes for each bit `driver` goes, read off the parts:
+    two gears by their sizes, turning the other way unless one runs inside
+    the other; a rack by how far the pinion's rim goes; else 1. Teeth that
+    reach into each other are taken by their middle, the pitch circle."""
+    if joint.kind == driver.kind == SLIDER:
+        return 1.0
+    if joint.kind == driver.kind == HINGE:
+        r1, r2 = radius(scene, driver), radius(scene, joint)
+        if min(r1, r2) < tol():
+            return 1.0
+        (o1, a1), (o2, _a2) = driver.axis_now(), joint.axis_now()
+        gap = float(np.linalg.norm(_from_axis(o2[None], o1, a1)[0]))
+        if abs(gap - abs(r1 - r2)) < abs(gap - (r1 + r2)):
+            return r1 / r2                  # inside a ring
+        if r1 + r2 > gap > tol():
+            r1, r2 = (r1 - r2 + gap) / 2, (r2 - r1 + gap) / 2
+        return -r1 / r2
+    hinge, slider = (driver, joint) if driver.kind == HINGE else (joint, driver)
+    r = radius(scene, hinge)
+    o, a = hinge.axis_now()
+    s = np.asarray(slider.axis_now()[1], float)
+    other = (slider.part.id if slider.part.id not in body(scene, hinge.part.id)
+             else slider.base.id)
+    off = _from_axis(_points(scene, other), o, a)
+    # straight across to the rack, square to both axes
+    towards = np.cross(a, s)
+    if float(np.linalg.norm(towards)) < 1e-6:
+        towards = off.mean(axis=0)
+    length = float(np.linalg.norm(towards))
+    if r < tol() or length < tol():
+        return 1.0
+    towards /= length
+    if float((off @ towards).mean()) < 0:
+        towards = -towards
+    near = float((off @ towards).min())
+    if tol() < near < r:
+        r = (r + near) / 2
+    rim = float(np.dot(np.cross(a, towards), s))
+    per_degree = math.radians(1.0) * r * (1.0 if rim >= 0 else -1.0)
+    return per_degree if joint is slider else 1.0 / per_degree
 
 
 def _held(scene, ids) -> bool:
@@ -350,6 +450,8 @@ def moving(scene, joint) -> tuple:
     part and all that hangs on it, or the base's side if the part's is
     locked. ((), 0) when neither can by itself: both are locked, or the
     joints lead round in a circle."""
+    if geared(scene, joint):
+        return (), 0
     side = linked(scene, joint.part.id, joint)
     if joint.base.id in side:
         return (), 0
@@ -425,8 +527,19 @@ def reach(scene, joint, value: float) -> Reach:
 
 def reached(link, i: int, short: bool = False) -> Reach:
     """Where a linkage stands now, led by its joint `i`."""
-    return Reach({oid: square(m) for oid, m in link.parts().items()},
-                 link.value(i), link.values(), link.blocker, short)
+    return Reach(squared(link.parts()), link.value(i), link.values(),
+                 link.blocker, short)
+
+
+def squared(parts: dict) -> dict:
+    """`parts` each squared, the parts of one body still sharing one matrix:
+    the viewport draws what shares a matrix in one go."""
+    done, out = {}, {}
+    for oid, m in parts.items():
+        if id(m) not in done:
+            done[id(m)] = square(m)
+        out[oid] = done[id(m)]
+    return out
 
 
 def place(scene, parts: dict):
@@ -435,9 +548,21 @@ def place(scene, parts: dict):
     for oid, m in parts.items():
         if not np.allclose(m, np.eye(4), rtol=0, atol=1e-12):
             alike.setdefault(m.tobytes(), (m, []))[1].append(oid)
+    was = {oid: scene.get(oid).shape for _m, ids in alike.values()
+           for oid in ids if scene.get(oid) is not None}
     with scene.batched():
         for m, ids in alike.values():
             scene.move(ids, m)
+    moved = scene.__dict__.setdefault("moved_from", {})
+    if len(moved) > 8192:
+        for old in list(moved)[:2048]:
+            del moved[old]
+    for m, ids in alike.values():
+        for oid in ids:
+            obj = scene.get(oid)
+            if obj is not None and oid in was and obj.shape is not was[oid]:
+                root, before = moved.get(was[oid], (was[oid], np.eye(4)))
+                moved[obj.shape] = (root, m @ before)
 
 
 def set_value(scene, joint, value: float) -> Reach:
@@ -495,6 +620,115 @@ def joint_of(scene, obj_id: str) -> Joint | None:
     return None if lead is None else link.links[lead[0]].joint
 
 
+def _box_through(box, m) -> np.ndarray:
+    """The box round a box moved by `m`."""
+    corners = np.array([[box[i][0], box[j][1], box[k][2]]
+                        for i in (0, 1) for j in (0, 1) for k in (0, 1)])
+    moved = _through(m, corners)
+    return np.array([moved.min(axis=0), moved.max(axis=0)])
+
+
+def _since(start, now, memo, moved=None) -> np.ndarray | None:
+    """The 4x4 a solid has been moved by since `start`, None if it was
+    changed rather than moved. `moved` (shape -> (the shape it first was,
+    4x4 since)) is what `place` did, read back rather than measured."""
+    if start is now:
+        return np.eye(4)
+    if moved:
+        root, m = moved.get(now, (now, None))
+        was, m0 = moved.get(start, (start, np.eye(4)))
+        if m is not None and root is was:
+            return m @ np.linalg.inv(m0)
+    key = ("since", start, now)
+    if key not in memo:
+        memo[key] = _rigid_between(_marks(start), _marks(now))
+    return memo[key]
+
+
+def clashes(scene, parts: dict, start: dict, memo: dict) -> frozenset:
+    """The ids of solids that run into each other where `parts` (id -> 4x4)
+    puts them. Two that overlapped where they first stood in `start` (id ->
+    shape), as a pin in its hole, only where they now overlap away from
+    there. `memo` keeps answers between calls; the cells each part fills
+    are kept on the scene."""
+    solids = [o for o in scene.visible_objects() if o.kind == "solid"
+              and o.shape is not None]
+    eye = np.eye(4)
+    live = {o.id: parts.get(o.id, eye) for o in solids}
+    refs = scene.__dict__.setdefault("clash_refs", {})
+    zones = scene.__dict__.setdefault("clash_zones", {})
+    moved = scene.__dict__.get("moved_from")
+    total, cells, fresh = {}, {}, set()
+    for o in solids:
+        ref = refs.get(o.id)
+        since = None if ref is None else _since(ref, o.shape, memo, moved)
+        if since is None:               # new to it, or changed, not moved
+            ref = refs[o.id] = start.get(o.id, o.shape)
+            since = _since(ref, o.shape, memo, moved)
+        if since is None:               # changed: all of it counts
+            ref, since = o.shape, eye
+            fresh.add(o.id)
+        total[o.id] = live[o.id] @ since
+        cells[o.id] = _cells(scene, o, ref, since)
+    solids = [o for o in solids if cells[o.id] is not None]
+    boxes = {o.id: _box_through((cells[o.id].lo, cells[o.id].hi),
+                                total[o.id]) for o in solids}
+    gap = 10 * tol()
+    found = set()
+    for n, a in enumerate(solids):
+        for b in solids[n + 1:]:
+            ba, bb = boxes[a.id], boxes[b.id]
+            if np.any(ba[0] > bb[1] - gap) or np.any(bb[0] > ba[1] - gap):
+                continue
+            relative = np.linalg.inv(total[a.id]) @ total[b.id]
+            new = a.id in fresh or b.id in fresh
+            if not new and np.allclose(relative, eye, rtol=0, atol=1e-9):
+                continue                # they stand as they did
+            ca, cb = cells[a.id], cells[b.id]
+            ra, rb = refs[a.id], refs[b.id]
+            zone = (None, None) if new else zones.get((ra, rb))
+            if zone is None:
+                pad = 2 * (ca.cell + cb.cell)
+                zone = zones[(ra, rb)] = (_zone_round(ca.into(cb, eye), pad),
+                                          _zone_round(cb.into(ca, eye), pad))
+            if (len(ca.into(cb, np.linalg.inv(relative), zone[0]))
+                    + len(cb.into(ca, relative, zone[1]))) >= 2:
+                found |= {a.id, b.id}
+    return frozenset(found)
+
+
+def _cells(scene, obj, ref, since):
+    """The cells `obj` fills where it stood as `ref`, read off its mesh."""
+    held = scene.__dict__.setdefault("clash_cells", {})
+    if ref not in held:
+        if len(held) > 512:
+            held.clear()
+        from .interference import Cells
+        mesh = obj.mesh
+        if not len(mesh.triangles):
+            held[ref] = None
+        else:
+            back = np.linalg.inv(since)
+            held[ref] = Cells(_through(back, mesh.vertices), mesh.triangles)
+    return held[ref]
+
+
+def _zone_round(points, pad):
+    """`_zone` round the points two parts shared as they were made, `pad`
+    out to the skin the cells leave out."""
+    if not len(points):
+        return None
+    return _zone((points.min(axis=0) - pad, points.max(axis=0) + pad))
+
+
+def _zone(box) -> tuple:
+    """Round what two parts share as they were made, and as far again as
+    half of it: turning in it, a door on a square post shares more."""
+    lo, hi = np.asarray(box, float)
+    grow = 0.5 * float((hi - lo).max()) + 10 * tol()
+    return tuple(lo - grow), tuple(hi + grow)
+
+
 def lit(scene, joint_id: str) -> tuple | None:
     """(ids of the part, the base's id, the two ends of the axis) to show a
     joint by. A slider's axis is as long as the one picked; others reach a
@@ -510,7 +744,7 @@ def lit(scene, joint_id: str) -> tuple | None:
     reach_of = set(ids)
     if joint.kind == SLIDER and scene.get(joint.base.id) is not None:
         reach_of.add(joint.base.id)
-    lows, highs = zip(*(scene.get(i).bbox() for i in reach_of))
+    lows, highs = zip(*(drawn_box(scene.get(i)) for i in reach_of))
     box = np.array([np.min(lows, axis=0), np.max(highs, axis=0)])
     corners = np.array([[box[i, 0], box[j, 1], box[k, 2]]
                         for i in (0, 1) for j in (0, 1) for k in (0, 1)])
@@ -533,6 +767,9 @@ def to_json(scene) -> list:
             "origin": list(map(float, j.origin)),
             "axis": list(map(float, j.axis)), "low": j.low, "high": j.high,
             "home": j.home, "span": j.span,
+            **({"drive": [j.drive[0], j.drive[1]]} if j.drive else {}),
+            **({"motor": {"speed": j.motor[0], "function": j.motor[1]}}
+               if j.motor else {}),
             **{key: {"id": side.id, "marks": side.marks.tolist(),
                      "moved": side.moved.tolist(), "lost": side.lost}
                for key, side in (("part", j.part), ("base", j.base))}})
@@ -559,7 +796,12 @@ def from_json(saved, ids: dict) -> list:
                 *(None if d.get(k) is None else float(d[k])
                   for k in ("low", "high")),
                 home=float(d.get("home") or 0.0),
-                span=tuple(map(float, d["span"])) if d.get("span") else None))
+                span=tuple(map(float, d["span"])) if d.get("span") else None,
+                drive=(str(d["drive"][0]), float(d["drive"][1]))
+                if d.get("drive") else None,
+                motor=(float(d["motor"].get("speed") or 0.0),
+                       str(d["motor"].get("function") or ""))
+                if d.get("motor") else None))
         except (KeyError, TypeError, ValueError):
             continue
     return out
@@ -568,7 +810,7 @@ def from_json(saved, ids: dict) -> list:
 def rescaled(joints, ids: dict, factor: float, taken: set) -> list:
     """Another scene's joints for this one, on the objects `ids` maps its
     own to, lengths times `factor`, named unlike those `taken`."""
-    out = []
+    out, new_ids = [], {}
     for j in joints:
         if j.part.id not in ids or j.base.id not in ids:
             continue
@@ -584,14 +826,25 @@ def rescaled(joints, ids: dict, factor: float, taken: set) -> list:
             limits = {k: None if v is None else v * factor
                       for k, v in (("low", j.low), ("high", j.high),
                                    ("home", j.home))}
+            if j.motor:
+                limits["motor"] = (j.motor[0] * factor, j.motor[1])
         name, n = j.name, 1
         while name in taken:
             n += 1
             name = f"{j.name} ({n})"
         taken.add(name)
-        out.append(replace(j, id=uuid.uuid4().hex[:8], name=name,
+        new_ids[j.id] = uuid.uuid4().hex[:8]
+        out.append(replace(j, id=new_ids[j.id], name=name,
                            part=sides[0], base=sides[1],
                            origin=tuple(c * factor for c in j.origin),
                            span=j.span and tuple(c * factor for c in j.span),
                            **limits))
+    kinds = {j.id: j.kind for j in joints}
+    for j in out:
+        if j.drive:
+            driver, ratio = j.drive
+            # a slider's lengths are `factor` times as long now
+            ratio *= factor if j.kind == SLIDER else 1.0
+            ratio /= factor if kinds.get(driver) == SLIDER else 1.0
+            j.drive = (new_ids[driver], ratio) if driver in new_ids else None
     return out
