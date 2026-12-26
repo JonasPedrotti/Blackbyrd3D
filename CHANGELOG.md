@@ -25,6 +25,8 @@
   union failed" when one of them is open.
 - **No command leaves broken geometry.** A result with zero-length or
   stretched edges or a flat solid is undone with a message, Join included.
+- **Big Rhino files open faster.** Hatches and turned blocks take less
+  work, and the computer stays usable meanwhile.
 
 ## 0.23.0
 
