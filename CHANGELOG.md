@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.24.0
 
 - **DraftAngle on single faces.** Faces held with Ctrl+Shift are drafted
   alone. Neutral=Plane keeps the faces' size at a plane through a picked
