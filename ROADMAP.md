@@ -33,8 +33,6 @@ and export for common file formats.
 - An anaglyph stereo view for red and cyan glasses, with adjustable eye
   separation and focal length.
 - Translations of the interface into other languages.
-- A project website, on GitHub Pages or its own domain, once enough people
-  show interest in Blackbyrd3D. GitHub stars are a good signal for that.
 
 ## 3. Wyrm
 
@@ -53,6 +51,14 @@ motors with Play are there. Next, moving a mechanism gets easier.
 
 - Send a part to a target point and let the joints work out how to get there.
 - Cams: a follower that moves along a given curve.
+- Animation: a simple timeline for parts, joints and the camera. Move the
+  playhead, pose the model, set a keyframe, and Blackbyrd3D fills in the
+  motion between.
+- More joints: a ball joint, and a screw that moves along as it turns.
+- Exploded view: pull an assembly apart to show how it goes together, in the
+  model and on a sheet.
+- Parts list: count the parts of an assembly and put the list on a sheet,
+  with numbered balloons pointing at the parts.
 
 ## 5. Laser
 
