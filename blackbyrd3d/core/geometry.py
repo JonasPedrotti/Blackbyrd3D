@@ -690,8 +690,15 @@ def mover(matrix):
     # _apply_trsf), asked for here with no more than that to ask
     curves = ({occ.EDGE: occ.TopoDS.Edge_s, occ.WIRE: occ.TopoDS.Wire_s}
               if rigid else {})
+    # the type of most of them says it already, quicker than the kernel
+    typed = ({occ.TopoDS_Edge: occ.TopoDS.Edge_s,
+              occ.TopoDS_Wire: occ.TopoDS.Wire_s}
+             if rigid else {})
 
     def move(shape):
+        cast = typed.get(type(shape))
+        if cast is not None and not shape.IsNull():
+            return cast(shape.Moved(location))
         if isinstance(shape, own_way):
             return shape.transformed(m)
         cast = (curves.get(shape.ShapeType())

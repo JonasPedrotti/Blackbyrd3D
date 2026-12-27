@@ -955,7 +955,8 @@ class SnapIndex:
         if not isinstance(objects, dict):
             return
         clouds = [obj for obj in list(objects.values())
-                  if obj.shape_ready and isinstance(obj.shape, PointCloudShape)
+                  if obj.kind == "pointcloud" and obj.shape_ready
+                  and isinstance(obj.shape, PointCloudShape)
                   and obj.shape._index is None]
         if not clouds:
             return
