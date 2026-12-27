@@ -16,6 +16,9 @@ if "QT_QPA_PLATFORM" not in os.environ:
 import gc  # noqa: E402
 
 import pytest  # noqa: E402
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
 
 import blackbyrd3d.commands  # registers all commands  # noqa: F401,E402
 
@@ -35,6 +38,20 @@ def _sweep_only_between_tests():
     gc.disable()
     yield
     gc.collect(1)
+
+
+@pytest.fixture(autouse=True)
+def _mouse_let_go():
+    """QTest keeps the buttons a test pressed for as long as the program
+    runs: left down by a test that ends in the middle of a drag, one made
+    a drag of every mouse move in the tests after it."""
+    yield
+    if QApplication.instance() is None:
+        return
+    pad = QWidget()
+    for button in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton,
+                   Qt.MouseButton.MiddleButton):
+        QTest.mouseRelease(pad, button)
 
 
 @pytest.fixture(autouse=True)
