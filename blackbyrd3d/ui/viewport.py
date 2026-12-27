@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import itertools
 import math
 import operator
 import os
@@ -1879,6 +1880,22 @@ def _shares_anchor(run, gpu) -> bool:
             and abs(here[2] - first[2]) <= BATCH_SPAN)
 
 
+_plan_serials = itertools.count(1)
+
+
+def _moved_run(meshes):
+    """(the serials these meshes were moved from, the vector they all went
+    by), or None when they did not all go together."""
+    source, move = [], None
+    for mesh in meshes:
+        came = mesh.__dict__.get("moved_from")
+        if came is None or (move is not None and came[1] != move):
+            return None
+        move = came[1]
+        source.append(came[0])
+    return tuple(source), move
+
+
 class _Batch:
     """A run of objects that look alike, on the GPU as one mesh.
 
@@ -2264,12 +2281,11 @@ class Viewport(QOpenGLWidget):
         self._locked_pool_kept = None
         self._batch_plan_kept = None           # see _batch_plan
         self._batch_base_kept = None           # see _batch_base
+        self._gold_held = False                # what its gold was drawn for
         self._carried_items = []               # see _draw_carried_origins
         self._plan_moved = None                # see _moved_plan
-        self._split_kept = None                # see _split_for_frame
         self._picked_looks: dict = {}          # see _picked_look
         self._plan_index = {}
-        self._drawn_kept = None                # see _drawn_objects
         self._grid = None
         self._grid_params = (
             int(config.get("display", "grid_extent", default=100))
@@ -2296,6 +2312,9 @@ class Viewport(QOpenGLWidget):
         self._ghost = None                     # DisplayMesh of pending result
         self._ghost_picture = None             # textured pending picture
         self._origin_ghost = None              # (key, edge segments)
+        self._origin_lines = None              # them on the card
+        self._origin_lines_stale = True
+        self._origin_anchor = None
         self.ghost_on_top = False
         self.ghost_faint = False
         self._inline_text_editor = None
@@ -2447,6 +2466,7 @@ class Viewport(QOpenGLWidget):
         self._build_grid(extent=self._grid_params[0],
                          major=self._grid_params[1])
         self._preview = _LineBatch(np.zeros((0, 3), np.float32), dynamic=True)
+        self._origin_lines = None
         self._markers = _LineBatch(np.zeros((0, 3), np.float32), dynamic=True)
         self._markers_key = None
         self._markers_anchor = None
@@ -3997,11 +4017,26 @@ class Viewport(QOpenGLWidget):
         if self._gpu_synced == key:
             return
         self._gpu_synced = key
+        layer_types = key[2]
+        group = _current_share_group()
+        # What each object is drawn from is the same in every pane: the
+        # first one asks them all, the others only look at the answer.
+        said = self.scene.pane_work.get("sync")
+        if said is not None and said[0] == (key[0], *key[2:],
+                                            SceneObject.geometry_epoch):
+            _key, rows, live, live_meshes = said
+            for oid, mesh, uid, lt_name in rows:
+                gpu = self._gpu.get(oid)
+                if (gpu is None or gpu.mesh_key != uid
+                        or gpu.dash_key != lt_name):
+                    self._make_gpu(oid, gpu, mesh, lt_name, group)
+            self._tess_pending.clear()
+            self._drop_gone(live, live_meshes)
+            return
         live = set()
         live_meshes = set()
-        layer_types = key[2]
         styles = {}
-        group = _current_share_group()
+        rows = []
         for obj in self._gpu_candidates():
             live.add(obj.id)
             gpu = self._gpu.get(obj.id)
@@ -4021,27 +4056,36 @@ class Viewport(QOpenGLWidget):
             if lt_name is None:
                 lt_name = styles[style] = self._effective_linetype(
                     obj, layer_types)
-            stale = None
-            if gpu is not None and (gpu.mesh_key != mesh.uid
-                                    or gpu.dash_key != lt_name):
-                stale, gpu = gpu, None
-            if gpu is None:
-                said = mesh.__dict__.get("_lazy_gpu")
-                known = (said is not None and said["mesh_key"] == mesh.uid
-                         and said["dash_key"] == lt_name)
-                if known or _batchable(mesh, lt_name):
-                    self._gpu[obj.id] = _GpuObject.lazy_for(
-                        mesh, lt_name, group, said if known else None)
-                else:
-                    dash = ((_lt.pattern_for(lt_name), 1.0)
-                            if lt_name != "Continuous" else None)
-                    self._gpu[obj.id] = _GpuObject(mesh, dash=dash,
-                                                   dash_key=lt_name)
-                if not known:
-                    self._warm_pick_index(mesh)
-            if stale is not None:
-                # after: a moved copy takes over the buffers it shares
-                stale.release()
+            rows.append((obj.id, mesh, mesh.uid, lt_name))
+            if (gpu is None or gpu.mesh_key != mesh.uid
+                    or gpu.dash_key != lt_name):
+                self._make_gpu(obj.id, gpu, mesh, lt_name, group)
+        if len(rows) == len(live):              # none is still being meshed
+            self.scene.pane_work["sync"] = (
+                (key[0], *key[2:], SceneObject.geometry_epoch), rows, live,
+                live_meshes)
+        self._drop_gone(live, live_meshes)
+
+    def _make_gpu(self, oid, stale, mesh, lt_name, group):
+        """An object's entry for `mesh`, in place of its `stale` one."""
+        said = mesh.__dict__.get("_lazy_gpu")
+        known = (said is not None and said["mesh_key"] == mesh.uid
+                 and said["dash_key"] == lt_name)
+        if known or _batchable(mesh, lt_name):
+            self._gpu[oid] = _GpuObject.lazy_for(
+                mesh, lt_name, group, said if known else None)
+        else:
+            dash = ((_lt.pattern_for(lt_name), 1.0)
+                    if lt_name != "Continuous" else None)
+            self._gpu[oid] = _GpuObject(mesh, dash=dash, dash_key=lt_name)
+        if not known:
+            self._warm_pick_index(mesh)
+        if stale is not None:
+            # after: a moved copy takes over the buffers it shares
+            stale.release()
+
+    def _drop_gone(self, live, live_meshes):
+        """Give back what is held for objects no longer in `live`."""
         for dead in set(self._gpu) - live:
             self._gpu[dead].release()
             del self._gpu[dead]
@@ -4239,7 +4283,7 @@ class Viewport(QOpenGLWidget):
         layers = tuple(la.id for la in self.scene.layers.all())
         shown = self.scene.visible_objects()
         state = (self.scene.revision, SceneObject.look_epoch, layers)
-        kept = self._drawn_kept
+        kept = self.scene.pane_work.get("drawn")
         if (kept is not None and kept[0] == state
                 and len(kept[1]) == len(shown)
                 and all(map(operator.is_, kept[1], shown))):
@@ -4253,7 +4297,7 @@ class Viewport(QOpenGLWidget):
                     return (0, order, -place.get(o.layer_id, 0))
                 return (1, -order, 0)
             objects = sorted(shown, key=key)
-            self._drawn_kept = (state, shown, list(objects))
+            self.scene.pane_work["drawn"] = (state, shown, list(objects))
         elsewhere = self._elsewhere()
         if self._target is None:
             elsewhere = elsewhere | self._put_by_sections()
@@ -4901,10 +4945,10 @@ class Viewport(QOpenGLWidget):
 
         Kept while the objects and their looks are, unless one of the
         markers is picked or carried, which draws on its own."""
-        state = (self._gpu_synced, self.scene.revision, mode,
-                 SceneObject.look_epoch)
-        kept = self._split_kept
-        if (self._target is None and kept is not None and kept[0] == state
+        state = (self.scene.revision, SceneObject.look_epoch)
+        shared = self._target is None and not self._tess_pending
+        kept = self.scene.pane_work.get(("split", mode))
+        if (shared and kept is not None and kept[0] == state
                 and len(kept[1]) == len(objects)
                 and all(map(operator.is_, kept[1], objects))):
             markers, opaque, see_through = kept[2]
@@ -4930,14 +4974,14 @@ class Viewport(QOpenGLWidget):
             if see_through:
                 opaque = [o for o in rest
                           if (o.material or {}).get("opacity", 1.0) >= 1.0]
-        if self._target is None and not live and not any(
+        if shared and not live and not any(
                 o.kind == "point" and self._looks_selected(o.id)
                 for o in rest):
             # with nothing picked among the points, what any pick of the
             # others leaves as it is
-            self._split_kept = (state, list(objects),
-                                (list(markers), list(opaque),
-                                 list(see_through)))
+            self.scene.pane_work["split", mode] = (
+                state, list(objects),
+                (list(markers), list(opaque), list(see_through)))
         return markers, opaque, see_through
 
     def _batched(self, objects, locked_layers, mode, darken) -> list:
@@ -4966,6 +5010,10 @@ class Viewport(QOpenGLWidget):
         plan = self._batch_plan(objects, locked_layers, mode, darken)
         starts, runs, looks, where, gold, before = self._batch_base(plan,
                                                                      built)
+        if self._gold_held != self.selection.held:
+            self._gold_held = self.selection.held
+            gold[0][:] = [None] * len(runs)     # dimmed, or gold again
+            before = before and (before[0], None)
         # Only the stretches holding something set apart or picked are run
         # again: every other one comes out as it did with neither.
         index = self._plan_index
@@ -5032,8 +5080,7 @@ class Viewport(QOpenGLWidget):
             if before is not None and before[0][k] is not None:
                 part = self._carried(before, k, plan, starts[k], built)
             else:
-                part = self._assemble(plan, starts[k], starts[k + 1], (),
-                                      built, picked)
+                part = self._whole(plan, k, starts, built, picked)
             runs[k] = part
             looks[k] = [(b, b.look) for b in part if isinstance(b, _Batch)]
         else:
@@ -5066,38 +5113,63 @@ class Viewport(QOpenGLWidget):
         batches, the `picked` ones in their picked look and those a drag
         carries (`live`, id to matrix) in their carried one, and on its own
         what is set apart and what cannot join a run."""
-        items, run, run_look = [], [], None
+        return self._from_spans(
+            plan, self._spans(plan, lo, hi, apart, picked, live), built)
+
+    def _from_spans(self, plan, spans, built) -> list:
+        return [plan[i][0] if look is None else
+                self._batch_of([(obj, gpu) for obj, gpu, _l in plan[i:j]],
+                               look, built)
+                for i, j, look in spans]
+
+    def _whole(self, plan, k, starts, built, picked) -> list:
+        """Stretch `k` put together with nothing in it picked, or all of
+        it. Which objects run together is worked out for all the panes."""
+        kept = self._batch_plan_kept
+        shared = kept[4] if kept is not None and kept[2] is plan else {}
+        key = (k, bool(picked), bool(picked) and self.selection.held)
+        spans = shared.get(key)
+        if spans is None:
+            spans = shared[key] = self._spans(plan, starts[k], starts[k + 1],
+                                              (), picked, None)
+        return self._from_spans(plan, spans, built)
+
+    def _spans(self, plan, lo, hi, apart, picked, live) -> list:
+        """[(start, end, look)] over `plan[lo:hi]`, a look of None for one
+        object on its own."""
+        spans, run, run_look = [], [], None
+        at = lo
 
         def finish():
-            if len(run) < 2:
-                items.extend(obj for obj, _gpu in run)
-            else:
-                items.append(self._batch_of(run, run_look, built))
+            if len(run) > 1:
+                spans.append((at, at + len(run), run_look))
+            elif run:
+                spans.append((at, at + 1, None))
             run.clear()
 
         for i in range(lo, hi):
             obj, gpu, look = plan[i]
-            if look is None or obj.id in apart:
-                finish()
-                items.append(obj)
-                continue
-            if obj.id in picked:
+            if look is not None and obj.id in apart:
+                look = None
+            if look is not None and obj.id in picked:
                 look = self._picked_look(look, obj)
-                if look is None:
-                    finish()
-                    items.append(obj)
-                    continue
+            if look is None:
+                finish()
+                spans.append((i, i + 1, None))
+                continue
             if live and obj.id in live:
                 look = self._carried_look(look, live[obj.id])
             if look is not run_look or not _shares_anchor(run, gpu):
                 finish()
                 run_look = look
+            if not run:
+                at = i
             run.append((obj, gpu))
             if (gpu.cut_key % BATCH_CUT_EVERY == 0
                     or len(run) >= BATCH_MAX_OBJECTS):
                 finish()
         finish()
-        return items
+        return spans
 
     def _batch_base(self, plan, built) -> tuple:
         """(where each stretch starts, its items with nothing set apart,
@@ -5158,14 +5230,17 @@ class Viewport(QOpenGLWidget):
                     and all(map(operator.is_, kept[1], objects))):
                 self._plan_index = kept[3]
                 return kept[2]
+            plan = self._shared_plan(state, objects)
+            if plan is not None:
+                return plan
             if (kept is not None and kept[0][2:] == state[2:]
                     and len(kept[1]) == len(objects)):
                 plan = self._moved_plan(kept[2], objects)
                 if plan is not None:
                     self._plan_moved = (kept[2], plan)
                     self._plan_index = kept[3]
-                    self._batch_plan_kept = (state, list(objects), plan,
-                                             kept[3])
+                    self._keep_plan(state, objects, plan, kept[3],
+                                    moved=kept[4]["serial"])
                     return plan
         # A batch draws no text background, nor a dimension's figures in
         # ink, brought forward by its rank over the lines they lie on. Text
@@ -5216,8 +5291,49 @@ class Viewport(QOpenGLWidget):
             plan.append((obj, gpu, look))
         self._plan_index = {obj.id: i for i, (obj, _g, _l) in enumerate(plan)}
         if state is not None:
-            self._batch_plan_kept = (state, list(objects), plan,
-                                     self._plan_index)
+            self._keep_plan(state, objects, plan, self._plan_index)
+        return plan
+
+    def _keep_plan(self, state, objects, plan, index, moved=None):
+        """Keep `plan`, here and for the other panes: the same objects look
+        the same in each, so one pane asks them all and the others take
+        its answer. `moved` is the serial of the plan it is a move of."""
+        shared = {"serial": next(_plan_serials), "moved": moved}
+        self._batch_plan_kept = (state, list(objects), plan, index, shared)
+        if self._tess_pending:
+            return
+        work = self.scene.pane_work
+        for old in [k for k in work if isinstance(k, tuple)
+                    and work[k][0][0] != state[1]]:
+            del work[old]               # of a look no pane has any more
+        work["plan", state[2], state[3]] = (state[1:], self._batch_plan_kept)
+
+    def _shared_plan(self, state, objects):
+        """Another pane's plan for the same objects, with this pane's GPU
+        entries in it, else None."""
+        found = self.scene.pane_work.get(("plan", state[2], state[3]))
+        if found is None or found[0] != state[1:]:
+            return None
+        _state, theirs, their_plan, index, shared = found[1]
+        if (len(theirs) != len(objects)
+                or not all(map(operator.is_, theirs, objects))):
+            return None
+        gpus = self._gpu
+        plan = []
+        for obj, was, look in their_plan:
+            gpu = gpus.get(obj.id)
+            if gpu is not was and (
+                    gpu is None or was is None
+                    or gpu.mesh_key != was.mesh_key
+                    or gpu.dash_key != was.dash_key):
+                return None
+            plan.append((obj, gpu, look))
+        kept = self._batch_plan_kept
+        if (kept is not None and shared["moved"] is not None
+                and kept[4]["serial"] == shared["moved"]):
+            self._plan_moved = (kept[2], plan)
+        self._batch_plan_kept = (state, theirs, plan, index, shared)
+        self._plan_index = index
         return plan
 
     def _moved_plan(self, plan, objects):
@@ -5267,17 +5383,17 @@ class Viewport(QOpenGLWidget):
         already on the card moved by the same vector, over that batch's
         buffers; else None. Letting go of a floor plan the gumball carried
         built and uploaded every batch of it again."""
-        source_key, move = [], None
-        for obj, _gpu in run:
-            came = obj.mesh.__dict__.get("moved_from")
-            if came is None:
-                return None
-            if move is None:
-                move = came[1]
-            elif came[1] != move:
-                return None
-            source_key.append(came[0])
-        source = self._batches.get(tuple(source_key))
+        work, revision = self.scene.pane_work, self.scene.revision
+        known = work.get("moved")
+        if known is None or known[0] != revision:
+            known = work["moved"] = (revision, {})
+        if key not in known[1]:
+            known[1][key] = _moved_run([obj.mesh for obj, _gpu in run])
+        found = known[1][key]
+        if found is None:
+            return None
+        source_key, move = found
+        source = self._batches.get(source_key)
         if source is None or source.gpu.__dict__.get("_unbuilt") is not None:
             return None
         return _Batch.moved(source, key, np.asarray(move, float))
@@ -7490,37 +7606,82 @@ class Viewport(QOpenGLWidget):
         if on_top:
             GL.glEnable(GL.GL_DEPTH_TEST)
 
-    def _origin_segments(self):
-        """The edges of what a gumball drag carries, where they stood
-        before the drag. None when nothing has moved yet."""
+    def _moved_from(self) -> frozenset:
+        """The objects a gumball drag has carried off from where they
+        stood, empty when nothing has moved yet."""
         live = self._live_preview()
         carried = getattr(self.selection, "live_from", None)
         if not live or not carried:
+            return frozenset()
+        known = self.scene.pane_work.get("carried")
+        if (known is not None and known[0] is live and known[1] is carried):
+            return known[2]
+        # a plan is carried by one matrix, not looked at once per object
+        still = {id(m) for m in {id(m): m for m in live.values()}.values()
+                 if np.allclose(m, np.eye(4), atol=1e-12)}
+        moved = frozenset(oid for oid in carried
+                          if oid in live and id(live[oid]) not in still)
+        self.scene.pane_work["carried"] = (live, carried, moved)
+        return moved
+
+    def _origin_segments(self, moved=None):
+        """The edges of what a gumball drag carries (`moved`, or all of it),
+        where they stood before the drag. None when there are none."""
+        if moved is None:
+            moved = self._moved_from()
+        if not moved:
             return None
-        moved = sorted(oid for oid in carried if oid in live and not
-                       np.allclose(live[oid], np.eye(4), atol=1e-12))
-        objs = [o for o in (self.scene.get(oid) for oid in moved)
-                if o is not None]
-        if not objs:
-            return None
-        key = tuple((o.id, id(o.mesh)) for o in objs)
+        key = (self.scene.revision, moved)
         if self._origin_ghost is None or self._origin_ghost[0] != key:
-            parts = [np.asarray(o.mesh.edge_segments, float).reshape(-1, 3)
-                     for o in objs if len(o.mesh.edge_segments)]
+            meshes = [o.mesh for o in map(self.scene.get, sorted(moved))
+                      if o is not None]
+            parts = [np.asarray(m.edge_segments, float).reshape(-1, 3)
+                     for m in meshes if len(m.local_edges)]
             self._origin_ghost = (key, np.concatenate(parts) if parts
                                   else None)
+            self._origin_lines_stale = True
         return self._origin_ghost[1]
 
     def _draw_origin_ghost(self, mvp):
-        """Where a gumball drag carried objects from, as faint outlines."""
+        """Where a gumball drag carried objects from, as faint outlines.
+
+        The batches it carries are drawn once more where they are on the
+        card, unmoved. Only what draws on its own has its lines put
+        together, once a drag: a whole plan's took seconds a frame."""
         if self._preview is None or self.space != "model":
             return
-        segs = self._origin_segments()
-        if segs is None:
+        moved = self._moved_from()
+        if not moved:
             self._origin_ghost = None
             return
-        self._preview.update(rebased(segs, self._frame_anchor))
-        self._draw_lines(self._preview, mvp, theme.ORIGIN_GHOST_COLOR, 1.2)
+        color = theme.ORIGIN_GHOST_COLOR
+        batches = []
+        if self.display_mode != "technical":
+            batches = [b for b in self._carried_items
+                       if isinstance(b, _Batch)]
+            moved = {o.id for o in self._carried_items
+                     if not isinstance(o, _Batch) and o.id in moved}
+        self._nudge_curves(False)
+        mvp64 = (self.camera.proj_matrix(self.width(), self.height())
+                 @ self.camera.view_matrix())
+        for batch in batches:
+            if batch.gpu.line_count:
+                self._draw_edge_lines(
+                    batch.gpu, self._anchored(mvp64, batch.gpu.anchor),
+                    color, 1.2)
+        segs = self._origin_segments(moved)
+        if segs is None or not len(segs):
+            return
+        if self._origin_lines is None:
+            self._origin_lines = _LineBatch(np.zeros((0, 3), np.float32),
+                                            dynamic=True)
+            self._origin_lines_stale = True
+        if self._origin_lines_stale:
+            self._origin_anchor = segs[0].copy()
+            self._origin_lines.update(rebased(segs, self._origin_anchor))
+            self._origin_lines_stale = False
+        self._draw_lines(self._origin_lines,
+                         anchored(mvp64, self._origin_anchor), color, 1.2)
 
     def _draw_ghost_points(self, mvp):
         """The ghost's free vertices, last of all, so that no snap marker or
@@ -7843,14 +8004,18 @@ class Viewport(QOpenGLWidget):
 
         Only while the mouse and the wheel are at rest: one text read from
         a file is laid out letter by letter the first time, longer than a
-        frame, and taken between two frames of a pan it was a jolt."""
-        busy = (time.monotonic() - self._input_at < SNAP_WARM_REST_S
+        frame, and taken between two frames of a pan it was a jolt. The
+        panes warm the same snaps, so they share the moment, and a mouse
+        busy in one of them holds up all."""
+        views = [v for v in self._sibling_views() if v.isVisible()] or [self]
+        last = max(v._input_at for v in views)
+        busy = (time.monotonic() - last < SNAP_WARM_REST_S
                 or QApplication.mouseButtons() != Qt.MouseButton.NoButton)
         if busy:
             self._snap_warmer.setInterval(100)
             return
         self._snap_warmer.setInterval(0)
-        if self.snaps.warm_step():
+        if self.snaps.warm_step(0.008 / len(views)):
             self._snap_warmer.stop()
 
     def _snap_at(self, px: float, py: float):

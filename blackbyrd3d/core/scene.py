@@ -9,7 +9,7 @@ import itertools
 import threading
 import uuid
 from contextlib import contextmanager
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import MISSING, dataclass, field, fields, replace
 
 import numpy as np
 
@@ -116,8 +116,10 @@ def copied_group(group_id: str | None, fresh: dict) -> str | None:
     shared by everything copied in one go through the same `fresh`."""
     if not group_id:
         return None
-    return GROUP_SEP.join(fresh.setdefault(step, uuid.uuid4().hex[:12])
-                          for step in group_chain(group_id))
+    for step in group_chain(group_id):
+        if step not in fresh:
+            fresh[step] = uuid.uuid4().hex[:12]
+    return GROUP_SEP.join(fresh[step] for step in group_chain(group_id))
 
 
 # What a mesh's edges plot at when nothing says, in mm on the paper.
@@ -319,6 +321,22 @@ def _swapped(old: SceneObject, moved: bool = False,
     return new
 
 
+_DEFAULTS = {f.name: f.default for f in fields(SceneObject)
+             if f.default is not MISSING}
+
+
+def _made(**given) -> SceneObject:
+    """SceneObject(**given) without a __setattr__ for every field, which
+    was a third of copying a plan of sixteen thousand objects."""
+    new = object.__new__(SceneObject)
+    new.__dict__.update(_DEFAULTS)
+    new.__dict__.update(given)
+    SceneObject.look_epoch += 1
+    SceneObject.geometry_epoch += 1
+    SceneObject.structure_epoch += 1
+    return new
+
+
 DEFINITION_BOX = ("definition bbox",)
 
 
@@ -401,6 +419,8 @@ class Scene:
         self._with_text = None          # see shown_with_text
         self._drawn_boxes = None        # see drawn_boxes
         self.line_ranks = None          # see Viewport._line_ranks
+        # what one pane worked out for a frame and the others need as well
+        self.pane_work: dict = {}
         # bumped on every one but a sheet's or the view's: what a detail
         # sees of the model does not change when a frame is zoomed or moved
         self.model_revision = 0
@@ -558,7 +578,9 @@ class Scene:
                 else geometry.shape_kind(shape))
         if not obj_id or obj_id in self.objects:
             obj_id = uuid.uuid4().hex[:8]
-        obj = SceneObject(
+        if not looks.keys() <= _DEFAULTS.keys():
+            raise TypeError(f"unknown fields: {set(looks) - set(_DEFAULTS)}")
+        obj = _made(
             id=obj_id,
             name=name or self._auto_name(kind),
             _shape=shape,
@@ -773,6 +795,7 @@ class Scene:
             return 0
         for obj_id in going:
             del self.objects[obj_id]
+        SceneObject.structure_epoch += 1
         self._order = [i for i in self._order if i not in going]
         self.notify("objects")
         return len(going)
@@ -1215,6 +1238,7 @@ class Scene:
 
     def clear(self):
         self.objects.clear()
+        SceneObject.structure_epoch += 1
         self._order.clear()
         self._counters.clear()
         self.layers = LayerManager()

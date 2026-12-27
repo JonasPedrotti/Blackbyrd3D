@@ -7,12 +7,19 @@ drawing back as it was and says why.
 
 from __future__ import annotations
 
+from OCP.TopLoc import TopLoc_Location
+
 from . import geometry
 
 
 def shapes_of(scene) -> dict:
     """What each object holds now, to tell later what an edit changed."""
     return {i: o._shape for i, o in scene.objects.items()}
+
+
+def _geometry_hash(shape) -> int:
+    """The same for a shape wherever it stands."""
+    return hash(shape.Located(TopLoc_Location()))
 
 
 def unsound_change(scene, before: dict, used=()) -> tuple[str, str] | None:
@@ -25,12 +32,20 @@ def unsound_change(scene, before: dict, used=()) -> tuple[str, str] | None:
     leave it unfixable."""
     objects = scene.objects
     gone = set(before) - set(objects)
+    held = None
     for oid, obj in objects.items():
         shape, old = obj._shape, before.get(oid)
         if shape is old or not isinstance(shape, geometry.TopoDS_Shape):
             continue
         if isinstance(old, geometry.TopoDS_Shape) and shape.IsPartner(old):
             continue                            # moved, not remade
+        if old is None:
+            if held is None:
+                held = {_geometry_hash(s): s for s in before.values()
+                        if isinstance(s, geometry.TopoDS_Shape)}
+            source = held.get(_geometry_hash(shape))
+            if source is not None and shape.IsPartner(source):
+                continue                        # a copy of what was there
         why = geometry.defect(shape)
         if why is None:
             continue

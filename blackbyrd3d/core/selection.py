@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import numpy as np
 
+from .scene import SceneObject
+
 
 class SelectionManager:
     def __init__(self, scene):
         self.scene = scene
         self._ids: list[str] = []      # ordered
+        self._pruned = None             # see ids
         # The same ids again, for asking. The draw loop asks once per object
         # in the drawing, so reading the list instead cost objects x
         # selection: 190 ms of every frame on a big file with all of it
@@ -57,6 +60,7 @@ class SelectionManager:
         """The one place the selection is written, so the two views of it
         cannot drift apart."""
         self._ids = list(ids)
+        self._pruned = None
         self._index = set(self._ids)
         self.generation += 1
         if (self.gumball_pivot is not None
@@ -65,11 +69,16 @@ class SelectionManager:
 
     @property
     def ids(self) -> list[str]:
-        # prune stale ids lazily
-        live = [i for i in self._ids if i in self.scene.objects]
-        if len(live) != len(self._ids):
-            self._assign(live)
-        return live
+        # prune stale ids lazily, once per change of what there is: a frame
+        # asks several times over
+        objects = self.scene.objects
+        state = (SceneObject.structure_epoch, id(objects), len(objects))
+        if self._pruned != state:
+            live = [i for i in self._ids if i in objects]
+            if len(live) != len(self._ids):
+                self._assign(live)
+            self._pruned = state
+        return list(self._ids)
 
     def objects(self) -> list:
         return [self.scene.objects[i] for i in self.ids]
@@ -158,6 +167,7 @@ class SelectionManager:
                 if oid == obj_id and k == kind]
 
     def toggle(self, obj_id: str):
+        self._pruned = None
         if obj_id in self._index:
             self._ids.remove(obj_id)
             self._index.discard(obj_id)
