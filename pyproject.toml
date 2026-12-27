@@ -36,7 +36,8 @@ dev = ["pytest>=8.0", "pytest-xdist>=3.5"]
 docs = ["mkdocs>=1.6", "mkdocs-material>=9.5"]
 
 [project.urls]
-Homepage = "https://github.com/JonasPedrotti/Blackbyrd3D"
+Homepage = "https://www.blackbyrd3d.com/"
+Repository = "https://github.com/JonasPedrotti/Blackbyrd3D"
 
 [project.scripts]
 byrd3d = "blackbyrd3d.launcher:main"

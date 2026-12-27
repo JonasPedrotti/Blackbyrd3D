@@ -11,7 +11,7 @@ Linux, Windows and macOS. Free.
 
 Built on [Serpentine3D](https://github.com/chisomobanzi/Serpentine3D) by Chisomo Banzi.
 
-[**Download**](#download) · [Documentation](docs/index.md) · [Coming from Rhino?](docs/coming-from-rhino.md) · [Roadmap](ROADMAP.md) · [Issues](https://github.com/JonasPedrotti/Blackbyrd3D/issues)
+[**Website**](https://www.blackbyrd3d.com/) · [**Download**](#download) · [Documentation](docs/index.md) · [Coming from Rhino?](docs/coming-from-rhino.md) · [Roadmap](ROADMAP.md) · [Issues](https://github.com/JonasPedrotti/Blackbyrd3D/issues)
 
 https://github.com/user-attachments/assets/a65425a0-7c4d-4b4c-b75c-a25835626488
 
@@ -151,11 +151,9 @@ What each step means: [ROADMAP.md](ROADMAP.md).
 
 ## How it is made
 
-Blackbyrd3D is written with a lot of help from AI, but there's an important difference between vibe coding and coding with AI.
-
-I don't simply prompt an AI and accept whatever it produces. The architecture, features, design decisions, and expected behavior are directed by me. Every change is manually tested in the running app, alongside an automated test suite. The branding and visual identity are designed by hand.
-
 I have spent thousands of hours in Rhino, on 2D plans, 3D planning, point cloud surveys and product design. So I know exactly how a program like this has to work for a good workflow.
+
+The architecture, features and design decisions come from me, and AI helps with writing the code. Every change is manually tested in the running app, alongside an automated test suite. The branding and visual identity are designed by hand.
 
 It is also not a hobby project that gets dropped next month.
 I use Blackbyrd3D for my own professional work every day, so I'm personally invested in making it better and keeping it actively maintained.
