@@ -32,7 +32,7 @@ def unsound_change(scene, before: dict, used=()) -> tuple[str, str] | None:
     leave it unfixable."""
     objects = scene.objects
     gone = set(before) - set(objects)
-    held = None
+    held = by_id = None
     for oid, obj in objects.items():
         shape, old = obj._shape, before.get(oid)
         if shape is old or not isinstance(shape, geometry.TopoDS_Shape):
@@ -40,6 +40,13 @@ def unsound_change(scene, before: dict, used=()) -> tuple[str, str] | None:
         if isinstance(old, geometry.TopoDS_Shape) and shape.IsPartner(old):
             continue                            # moved, not remade
         if old is None:
+            came = obj.__dict__.get("_came")    # see Scene.copy
+            if came is not None and came[0] is shape:
+                if by_id is None:
+                    by_id = {id(s): s for s in before.values()}
+                source = by_id.get(came[1])
+                if source is not None and shape.IsPartner(source):
+                    continue
             if held is None:
                 held = {_geometry_hash(s): s for s in before.values()
                         if isinstance(s, geometry.TopoDS_Shape)}

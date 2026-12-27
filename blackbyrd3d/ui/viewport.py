@@ -7642,6 +7642,12 @@ class Viewport(QOpenGLWidget):
             self._origin_lines_stale = True
         return self._origin_ghost[1]
 
+    def _standing_look(self, batch):
+        """The look a carried batch has when nothing of it is picked."""
+        at = self._plan_index.get(batch.id)
+        kept = self._batch_plan_kept
+        return None if at is None or kept is None else kept[2][at][2]
+
     def _draw_origin_ghost(self, mvp):
         """Where a gumball drag carried objects from, as faint outlines.
 
@@ -7655,6 +7661,10 @@ class Viewport(QOpenGLWidget):
             self._origin_ghost = None
             return
         color = theme.ORIGIN_GHOST_COLOR
+        # copies being pulled off: what they are copied from stays
+        stays = getattr(self.selection, "live_copies", False)
+        if stays:
+            color = CARRIED_ORIGIN_COLOR
         batches = []
         if self.display_mode != "technical":
             batches = [b for b in self._carried_items
@@ -7666,9 +7676,10 @@ class Viewport(QOpenGLWidget):
                  @ self.camera.view_matrix())
         for batch in batches:
             if batch.gpu.line_count:
+                look = self._standing_look(batch) if stays else None
                 self._draw_edge_lines(
                     batch.gpu, self._anchored(mvp64, batch.gpu.anchor),
-                    color, 1.2)
+                    *(look[1:3] if look else (color, 1.2)))
         segs = self._origin_segments(moved)
         if segs is None or not len(segs):
             return

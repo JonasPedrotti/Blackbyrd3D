@@ -99,6 +99,7 @@ CENTER_COLOR = (0.92, 0.92, 0.95)
 #             ("center",0) — the pivot: drag to move freely, right-click to
 #             choose what the axes are aligned to
 #             ("ext",axis) — the filled box, where there is something to grow
+COPY_LATER_FROM = 1000      # objects an Alt drag copies only as it ends
 _ONE_DOF = ("move", "rot", "scale", "ext")   # take a single typed value
 _last_move = ""     # the last typed move distance, kept until the app closes
 
@@ -1119,6 +1120,12 @@ class Gumball:
                     sources.append({"src": elist[idx], "cap": False,
                                     "into": None, "layer": obj.layer_id})
         else:
+            work = getattr(self.vp.scene, "pane_work", {})
+            known = work.get("sweep")       # as another pane worked it out
+            if known is not None and known[0] == key:
+                self._sweep_key, self._sweep_cache = key, list(known[1])
+                self._sweep_axes = {}
+                return self._sweep_cache
             for obj in sel.objects():
                 if obj.kind == "curve":
                     # cap so that a closed curve gives the box you were
@@ -1129,6 +1136,7 @@ class Gumball:
                 elif obj.kind == "surface" and obj.clip_plane is None:
                     sources.append({"src": obj.shape, "cap": False,
                                     "into": obj.id, "layer": obj.layer_id})
+            work["sweep"] = (key, tuple(sources))
         self._sweep_key, self._sweep_cache = key, sources
         self._sweep_axes = {}
         return sources
@@ -1968,6 +1976,7 @@ class Gumball:
         anchor, axes = state
         vp = self.vp
         copies = None
+        copy_later = False
         origin, direction = vp._eye().ray_through(px, py, vp.width(),
                                                   vp.height())
         kind, i = handle
@@ -2135,7 +2144,8 @@ class Gumball:
             copy_mode = bool(modifiers & Qt.KeyboardModifier.AltModifier) and \
                 handle[0] in ("move", "pad", "rot", "scale", "center")
             self._checkpoint("gumball " + handle[0])
-            if copy_mode:
+            copy_later = copy_mode and self._copied_later(objs)
+            if copy_mode and not copy_later:
                 new_objs = self._copies_of(objs)
                 copies = ([o.id for o in objs], [o.id for o in new_objs])
                 pivot = self._pivot()
@@ -2179,6 +2189,7 @@ class Gumball:
                             else None),
             "turned": 0.0, "reshaped": False, "tilt_axis": None,
             "extrude": ex, "made": {}, "copies": copies, "slab": slab,
+            "copy_later": copy_later,
             "tf": ({k: tuple(list(x) for x in v) for k, v in tf[0].items()}
                    if tf is not None else None),
             "tf_copy": tf is not None and _alt_held(modifiers),
@@ -2200,7 +2211,8 @@ class Gumball:
         corner can be dragged onto its neighbour. The control points on
         screen that stay put come last."""
         d = self.drag
-        ids = set(d["originals"]) | set(d.get("riders") or ())
+        ids = (set() if d.get("copy_later")     # those stay, the copies move
+               else set(d["originals"]) | set(d.get("riders") or ()))
         extra, points = self.still_points(d.get("cvs") or {},
                                           d["originals"], ids)
         return ids, extra, self._carried_meshes(), points
@@ -2510,7 +2522,7 @@ class Gumball:
         elif kind == "rot":
             self._turn_by(anchor, axes[i], value)
             label = f"rotate {value:.1f}°"
-            if d.get("copies"):
+            if d.get("copies") or d.get("copy_later"):
                 d["turned"] = float(value)
         elif kind == "scale" and d.get("pp"):  # taper a held face
             if abs(value) < 1e-4:
@@ -2537,7 +2549,7 @@ class Gumball:
             else:
                 self._scale_by(anchor, axes[i], value)
                 label = f"scale {value:.3f}"
-            if d.get("copies"):
+            if d.get("copies") or d.get("copy_later"):
                 d["reshaped"] = abs(value - 1.0) > 1e-9
         else:
             return d["last_label"]
@@ -2673,6 +2685,7 @@ class Gumball:
         self.vp.selection.live_preview = {oid: matrix
                                           for oid in d["originals"]}
         self.vp.selection.live_from = set(d["originals"])
+        self.vp.selection.live_copies = bool(d.get("copy_later"))
         self._repaint_panes()
 
     def _riders(self, held_ids):
@@ -2703,6 +2716,7 @@ class Gumball:
         d["rider_live"] = (whole, matrix)
         self.vp.selection.live_preview = {oid: matrix for oid in d["riders"]}
         self.vp.selection.live_from = set(d["riders"])
+        self.vp.selection.live_copies = False
         self._repaint_panes()
 
     def _land_riders(self, d, apply: bool):
@@ -2737,7 +2751,10 @@ class Gumball:
             return
         d["live"] = None
         if apply and not np.allclose(live[1], np.eye(4), atol=1e-12):
-            self._apply(live[0], live[1])
+            if d.get("copy_later"):
+                self._land_copies(*live)
+            else:
+                self._apply(*live)
         self._repaint_panes()
 
     @staticmethod
@@ -3297,6 +3314,8 @@ class Gumball:
             float(np.linalg.norm(d["offset"])) > 1e-9
             or abs(float(d.get("turned", 0.0))) > 1e-9
             or bool(d.get("reshaped")))
+        if d is not None and d.get("copy_later") and not d["copies"]:
+            changed = False         # back where it began: no copy was made
         self._land_riders(d, apply=True)
         if d is not None and d.get("tf") is not None:
             self._clear_tf_ghost()
@@ -3345,8 +3364,9 @@ class Gumball:
             elif d.get("extrude"):
                 self._drop_swallowed(d)
                 self._hold_far_faces(d)
-        elif d is not None and d.get("copies"):
-            self._drop_copies(d)             # an Alt-click is not a copy
+        elif d is not None and (d.get("copies") or d.get("copy_later")):
+            if d["copies"]:
+                self._drop_copies(d)         # an Alt-click is not a copy
             self.vp.window_discard_checkpoint()
         self.vp.selection.rebuilding = None
         self.drag = None
@@ -3388,6 +3408,32 @@ class Gumball:
         self.vp.selection.set([])
         self.vp.selection.set_subobjects(held)
 
+    @staticmethod
+    def _copied_later(objs) -> bool:
+        """Whether an Alt-drag of `objs` makes its copies as it ends rather
+        than as it begins: a whole plan's took over a second, twice, first
+        to copy it and then to move the copies."""
+        return len(objs) >= COPY_LATER_FROM and not any(
+            o.block_member is not None or o.clip_plane for o in objs)
+
+    def _land_copies(self, fn, matrix):
+        """The copies `_copied_later` put off, made where the drag ended."""
+        d, scene = self.drag, self.vp.scene
+        objs = [o for o in map(scene.get, d["originals"]) if o is not None]
+        pivot, refused = self._pivot(), False
+        with scene.batched():
+            try:
+                made = scene.copy(objs, by=matrix)
+            except g.GeometryError:
+                made, refused = scene.copy(objs), True
+            d["copies"] = ([o.id for o in objs], [o.id for o in made])
+            d["originals"] = {o.id: o.shape for o in made}
+            if refused:
+                self._apply(fn)     # one refuses it: each on its own
+            self.vp.selection.set(d["copies"][1])
+        if pivot is not None:
+            self._set_pivot(pivot)
+
     def _copies_of(self, objs, regroup=None) -> list:
         """An Alt-drag's copies of `objs`. A block instance's copy is another
         instance of the block, sharing its geometry, as in Rhino: copying
@@ -3397,7 +3443,8 @@ class Gumball:
         group is a group of its own too."""
         scene = self.vp.scene
         regroup = {} if regroup is None else regroup
-        placed = {o.id for o in objs if scene.instance_base(o) is not None}
+        placed = {o.id for o in objs if o.block_member is not None
+                  and scene.instance_base(o) is not None}
         plain = iter(scene.copy([o for o in objs if o.id not in placed],
                                 regroup=regroup))
         out = []
@@ -3618,7 +3665,8 @@ class Gumball:
         for obj_id in (d.get("made") or {}).values():
             vp.scene.remove(obj_id)          # nothing grew, so nothing stays
         for obj_id, original in d["originals"].items():
-            if vp.scene.get(obj_id) is not None:
+            obj = vp.scene.get(obj_id)
+            if obj is not None and obj._shape is not original:
                 vp.scene.replace_shape(obj_id, original)
         for obj_id, setting in (d.get("slab") or {}).items():
             if vp.scene.get(obj_id) is not None:

@@ -6,6 +6,7 @@ Core is Qt-free; UI subscribes via plain callables.
 from __future__ import annotations
 
 import itertools
+import os
 import threading
 import uuid
 from contextlib import contextmanager
@@ -567,17 +568,20 @@ class Scene:
 
     def add(self, shape, name: str | None = None,
             layer_id: str | None = None,
-            obj_id: str | None = None, **looks) -> SceneObject:
-        """`looks` are other fields of the object. `obj_id` keeps the id an object was saved under, for what refers
+            obj_id: str | None = None, kind: str | None = None,
+            **looks) -> SceneObject:
+        """`looks` are other fields of the object. `kind` is the shape's,
+        when the caller knows it. `obj_id` keeps the id an object was saved under, for what refers
         to it by id across a save and an open (a Wyrm graph does); taken
         already, the object gets a new one."""
         # A DeferredShape is geometry the file described and nothing has
         # converted. It answers for its own kind, because working the kind
         # out from the shape is exactly the conversion being put off.
-        kind = (shape.kind if isinstance(shape, DeferredShape)
-                else geometry.shape_kind(shape))
-        if not obj_id or obj_id in self.objects:
-            obj_id = uuid.uuid4().hex[:8]
+        if kind is None:
+            kind = (shape.kind if isinstance(shape, DeferredShape)
+                    else geometry.shape_kind(shape))
+        while not obj_id or obj_id in self.objects:
+            obj_id = os.urandom(4).hex()
         if not looks.keys() <= _DEFAULTS.keys():
             raise TypeError(f"unknown fields: {set(looks) - set(_DEFAULTS)}")
         obj = _made(
@@ -663,7 +667,8 @@ class Scene:
         return placed.shifted(matrix[:3, 3] - at)
 
     def add_from(self, shape, like: SceneObject,
-                 regroup: dict | None = None) -> SceneObject:
+                 regroup: dict | None = None,
+                 kind: str | None = None) -> SceneObject:
         """Add a shape carrying over another object's display attributes
         (layer, colour, material, annotation, group) and its user text.
         A copy passes `regroup` (see copied_group) to sit in groups of its
@@ -688,7 +693,7 @@ class Scene:
             fields["user_text"] = dict(like.user_text)
         if like.in_section and clipping.is_drawing(shape):
             fields["in_section"] = like.in_section
-        return self.add(shape, layer_id=like.layer_id, **fields)
+        return self.add(shape, layer_id=like.layer_id, kind=kind, **fields)
 
     # -- converting what was only read (see core/deferred.py) --
 
@@ -857,7 +862,10 @@ class Scene:
         with memory.held(), self.batched():
             carried = [(obj, *carry(obj)) for obj in objs]
             for obj, shape, mesh, bounds in carried:
-                new = self.add_from(shape, obj, regroup)
+                # a curve moved is a curve; what a matrix can make of the
+                # others is asked
+                new = self.add_from(shape, obj, regroup, kind=(
+                    "curve" if obj.kind == "curve" else None))
                 new._came = (shape, id(obj._shape), how)
                 new._mesh = mesh
                 if bounds is not None:
