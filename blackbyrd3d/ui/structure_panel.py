@@ -30,8 +30,17 @@ _VISIBLE_COL = 1
 _LOCK_COL = 2
 _SWITCH_COLS = (_VISIBLE_COL, _LOCK_COL)
 
+# From this many objects on, the tree follows the panes a moment later, once
+# the picture is drawn and the mouse is let go, and not while out of sight.
+LATER_FROM = 2000
+LATER_MS = 150
+
 _KEY_ROLE = Qt.ItemDataRole.UserRole
 _COUNT_ROLE = Qt.ItemDataRole.UserRole + 10
+
+# an object takes no drop: one lands above or below it
+_OBJECT_FLAGS = (Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsDragEnabled
+                 | Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
 
 
 class _Node:
@@ -218,6 +227,10 @@ class StructurePanel(QWidget):
         self._nodes: dict[str, _Node] = {}
         self._unfilled: set[str] = set()    # see _fill
         self._top_rows = None
+        self._behind = False                # see LATER_FROM
+        self._later = QTimer(self)
+        self._later.setSingleShot(True)
+        self._later.timeout.connect(self.catch_up)
 
         self.search = QLineEdit()
         self.search.setPlaceholderText("Filter by name")
@@ -301,15 +314,47 @@ class StructurePanel(QWidget):
                 tuple((la.id, la.visible, la.locked, la.parent)
                       for la in scene.layers.all()))
 
+    def _put_off(self) -> bool:
+        """Whether a change is left for `catch_up`."""
+        if len(self.scene.objects) < LATER_FROM:
+            return False
+        self._behind = True
+        if self.isVisible():
+            self._later.start(LATER_MS)
+        return True
+
+    def catch_up(self):
+        """Show what was put off."""
+        if not self._behind:
+            return
+        if QApplication.mouseButtons() != Qt.MouseButton.NoButton:
+            self._later.start(LATER_MS)
+            return
+        self._behind = False
+        if not self._follow_scene():
+            self._follow_selection()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._behind:
+            self._later.start(0)
+
     def _scene_changed(self):
+        if not self._put_off():
+            self._follow_scene()
+
+    def _follow_scene(self) -> bool:
         """A gumball drag notifies on every step and changes nothing here,
-        so the tree is only drawn again when what it shows has changed."""
+        so the tree is only drawn again when what it shows has changed,
+        which is what this answers."""
         quick = self._quick_signature()
         if quick == self._quick:
-            return
+            return False
         self._quick = quick
-        if self._structure_signature() != self._signature:
-            self.rebuild()
+        if self._structure_signature() == self._signature:
+            return False
+        self.rebuild()
+        return True
 
     def rebuild(self):
         if self._in_item_change:
@@ -331,7 +376,8 @@ class StructurePanel(QWidget):
             self.tree.addTopLevelItems(rows)
             self._unfold_kept(rows)
             self._show_selection()
-            self._filter(self.search.text())
+            if self.search.text().strip():
+                self._filter(self.search.text())
             self.tree.doItemsLayout()
             self.tree.verticalScrollBar().setValue(scroll)
         finally:
@@ -389,7 +435,8 @@ class StructurePanel(QWidget):
             item.setCheckState(column, Qt.CheckState.Checked if every
                                else Qt.CheckState.Unchecked)
             mixed = any(states) and not every
-            item.setData(column, _INHERITED_ROLE, mixed)
+            if mixed:
+                item.setData(column, _INHERITED_ROLE, True)
             item.setToolTip(column, on_tip if every else (
                 "Partly: click to set for all" if mixed else off_tip))
 
@@ -434,10 +481,8 @@ class StructurePanel(QWidget):
     def _object_row(self, obj):
         item = QTreeWidgetItem([_object_label(obj), "", ""])
         item.setData(_NAME_COL, _KEY_ROLE, "o:" + obj.id)
-        # an object takes no drop: one lands above or below it
-        item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsDropEnabled)
+        item.setFlags(_OBJECT_FLAGS)
         item.setIcon(_NAME_COL, icons.kind_icon(obj.kind))
-        item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
         item.setToolTip(_NAME_COL, f"{obj.kind.capitalize()}, double-click "
                                    "to rename")
         self._set_switches(item, [obj])
@@ -525,8 +570,10 @@ class StructurePanel(QWidget):
             self._updating = False
 
     def _selection_changed(self):
-        if self._updating:
-            return
+        if not self._updating and not self._put_off():
+            self._follow_selection()
+
+    def _follow_selection(self):
         self._updating = True
         try:
             self._show_selection()
@@ -544,7 +591,9 @@ class StructurePanel(QWidget):
 
         def walk(item):
             nonlocal first
-            ids = {o.id for o in self.objects_of(item)}
+            key = self._key(item)
+            ids = ({key[2:]} if key.startswith("o:")
+                   else {o.id for o in self.objects_of(item)})
             if ids and ids <= picked:
                 item.setSelected(True)
                 parent = item.parent()

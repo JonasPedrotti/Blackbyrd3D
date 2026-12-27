@@ -12,8 +12,8 @@ about what "moved" has to mean. Two of those are traps: layer linetypes are
 edited without notifying the scene, and background tessellation finishes
 without notifying it either.
 
-The walk is counted rather than inspected — asserting on scene.all() calls
-needs no GL context, which an offscreen test has no way to make.
+The walk is counted rather than inspected — counting how often it asks for
+its objects needs no GL context, which an offscreen test has no way to make.
 """
 
 import pytest
@@ -25,7 +25,7 @@ from blackbyrd3d.ui.viewport import Viewport
 
 @pytest.fixture
 def counted(_qapp):
-    """A viewport whose scene walk is counted and always empty.
+    """A viewport whose reconciling is counted and always empty.
 
     Empty because a non-empty walk builds GPU buffers, and there is no
     context to build them in; the reconciling is what is under test, not
@@ -35,11 +35,14 @@ def counted(_qapp):
     vp = Viewport(scene, SelectionManager(scene))
     walks = []
 
-    def all_objects():
-        walks.append(1)
-        return []
+    drop_gone = vp._drop_gone
 
-    scene.all = all_objects
+    def reconciled(*a):
+        walks.append(1)
+        drop_gone(*a)
+
+    vp._gpu_candidates = lambda: []
+    vp._drop_gone = reconciled          # the end of every reconcile
     return vp, scene, walks
 
 

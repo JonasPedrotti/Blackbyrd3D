@@ -25,7 +25,7 @@ def view():
 def _steps(view, monkeypatch):
     calls = []
     monkeypatch.setattr(view.snaps, "warm_step",
-                        lambda: calls.append(1) or False)
+                        lambda *_: calls.append(1) or False)
     return calls
 
 

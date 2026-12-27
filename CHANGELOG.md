@@ -36,6 +36,8 @@
 - **Smaller .byrd files.** Drawings take a quarter to almost half less
   space. One with a lot of geometry needs 0.24.0 or newer to open; smaller
   ones still open in older versions.
+- **Big plans run smoother, above all while they are dragged.** Picking, moving and copying thousands of
+  curves answers sooner, and every frame after it is drawn faster.
 
 ## 0.23.0
 

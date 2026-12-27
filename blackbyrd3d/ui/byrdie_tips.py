@@ -570,6 +570,7 @@ class TipCard(QFrame):
                 return
             window.show_structure()
             if self._sample is not None:
+                window.structure_panel.catch_up()
                 window.structure_panel.unfold_all()
         elif self._lists_before is not None:
             before, hidden = self._lists_before

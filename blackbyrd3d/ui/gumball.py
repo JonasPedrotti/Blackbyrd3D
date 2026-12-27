@@ -1573,12 +1573,12 @@ class Gumball:
         if run <= 0:
             return
         n = max(1, round(run / DASH_PERIOD))
-        pts = []
-        for k in range(n):
-            t0 = DASH0 + run * (k / n)
-            t1 = t0 + run * 0.55 / n
-            pts.extend([anchor - axis * t0 * s, anchor - axis * t1 * s])
-        self._lines(mvp, np.asarray(pts, float), color, 1.4)
+        # over a whole plan these are thousands of dashes, in every frame
+        starts = DASH0 + run * (np.arange(n) / n)
+        along = np.column_stack([starts, starts + run * 0.55 / n]).ravel()
+        self._lines(mvp, np.asarray(anchor, float)
+                    - along[:, None] * s * np.asarray(axis, float),
+                    color, 1.4)
 
     def scale_reach(self, anchor, axes, s) -> list:
         """How far back along each axis the scale box stands, in gumball
@@ -1677,6 +1677,13 @@ class Gumball:
             spans = []
         elif np.allclose(axes, np.eye(3), atol=1e-9):
             spans = [self._picked_box(objects)]
+        elif (np.isclose(np.abs(axes), 0.0, atol=1e-9)
+              | np.isclose(np.abs(axes), 1.0, atol=1e-9)).all():
+            # the planes of the front and side views: the same box, its
+            # sides named in another order
+            lo, hi = self._picked_box(objects)
+            a, b = np.asarray(axes, float) @ lo, np.asarray(axes, float) @ hi
+            spans = [(np.minimum(a, b), np.maximum(a, b))]
         else:
             # what is drawn says it to the meshing tolerance; measuring a
             # plan's B-reps turned held up every pick and release for seconds

@@ -528,6 +528,27 @@ def test_far_objects_far_apart_keep_their_anchors_apart(gl):
         assert hi[0] - lo[0] < vp_mod.BATCH_SPAN, "one batch spans both"
 
 
+@pytest.mark.parametrize("order", ("near first", "far first"))
+def test_a_plan_from_near_home_to_far_runs_on(gl, order):
+    """Every other line past the distance a mesh keeps an anchor of its own
+    from: the run was cut at each, four hundred batches for sixty."""
+    view = _view(0)
+    xs = [100.0, vp_mod.ANCHOR_NEAR * 2] * 6
+    for i, x in enumerate(xs if order == "near first" else xs[::-1]):
+        view.scene.add(g.make_line((x, i, 0.0), (x + 50.0, i, 0.0)))
+    _sync(view)
+    (batch,) = _batches(_items(view))
+    lo, hi = batch.mesh.bounds()
+    assert np.allclose(lo, (100.0, 0.0, 0.0), atol=0.01)
+    assert np.allclose(hi, (vp_mod.ANCHOR_NEAR * 2 + 50.0, 11.0, 0.0),
+                       atol=0.01)
+    assert batch.gpu.anchor is not None
+
+
+def test_a_run_near_home_keeps_the_worlds_own_numbers(gl):
+    assert all(b.gpu.anchor is None for b in _batches(_items(_view(9))))
+
+
 def test_dashes_keep_their_own_buffers(gl):
     view = _view(9)
     assert all(vp_mod._GpuObject(o.mesh, dash_key="Dashed").plain is False
