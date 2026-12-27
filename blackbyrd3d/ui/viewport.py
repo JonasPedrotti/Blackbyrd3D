@@ -1850,15 +1850,30 @@ def _selection_signature(selection) -> tuple:
     return ids, tuple(sorted(map(repr, getattr(selection, "subobjects", ()))))
 
 
+_HOME = (0.0, 0.0, 0.0)
+
+
+def _run_anchor(run):
+    """What a run's batch is drawn from: its first anchor, or home; None
+    when all of it is near home, in coordinates as they are."""
+    first = run[0][1].anchor
+    if first is None and any(gpu.anchor_xyz is not None for _o, gpu in run):
+        return np.zeros(3)
+    return first
+
+
 def _shares_anchor(run, gpu) -> bool:
-    """Whether `gpu` can join `run`'s batch: near home both, or anchored
-    near enough the run's first anchor to be drawn from it."""
+    """Whether `gpu` can join `run`'s batch: anchored near enough the run's
+    first anchor to be drawn from it, near home being anchored there. A plan
+    reaching from near home to far runs on across, or it fell into hundreds
+    of short runs."""
     if not run:
         return True
     first = run[0][1].anchor_xyz
     here = gpu.anchor_xyz
-    if first is None or here is None:
-        return first is None and here is None
+    if first is None and here is None:
+        return True
+    first, here = first or _HOME, here or _HOME
     return (abs(here[0] - first[0]) <= BATCH_SPAN
             and abs(here[1] - first[1]) <= BATCH_SPAN
             and abs(here[2] - first[2]) <= BATCH_SPAN)
@@ -5238,7 +5253,7 @@ class Viewport(QOpenGLWidget):
             batch = self._moved_batch(run, key)
             if batch is None:
                 batch = _Batch([obj.mesh for obj, _gpu in run], key,
-                               run[0][1].anchor)
+                               _run_anchor(run))
             self._batches[key] = batch
             built.append(key)
         self._dress(batch, look, run[0][0].id)
@@ -6914,7 +6929,7 @@ class Viewport(QOpenGLWidget):
             if self.scene.get(obj_id) is None:
                 self.dir_enabled.discard(obj_id)
         shown = [self.scene.get(i) for i in self.dir_enabled]
-        shown += [o for o in self.scene.shown_objects()
+        shown += [o for o in self.scene.shown_with_text()
                   if toolpath.is_path(o) and o.id not in self.dir_enabled]
         if not shown:
             return
@@ -6959,7 +6974,7 @@ class Viewport(QOpenGLWidget):
         """Each tool centre point drawn as the tools along a path are, a
         ring at the top of its line, and a dot where it works."""
         from ..core import toolpath
-        shown = [o for o in self.scene.shown_objects() if toolpath.is_tcp(o)]
+        shown = [o for o in self.scene.shown_with_text() if toolpath.is_tcp(o)]
         if not shown:
             return
         live = self._live_preview()
@@ -6993,7 +7008,8 @@ class Viewport(QOpenGLWidget):
         it. Not for more than a few at once: each is worked out from the
         parts around it the first time it is seen."""
         from ..core import toolpath
-        picked = [o for o in self.selection.objects() if toolpath.is_path(o)]
+        picked = [o for o in self.scene.shown_with_text()
+                  if self.selection.is_selected(o.id) and toolpath.is_path(o)]
         if not picked or len(picked) > PATH_TOOLS_MOST:
             return
         segs = []

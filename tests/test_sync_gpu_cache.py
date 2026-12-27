@@ -12,8 +12,8 @@ about what "moved" has to mean. Two of those are traps: layer linetypes are
 edited without notifying the scene, and background tessellation finishes
 without notifying it either.
 
-The walk is counted rather than inspected — asserting on scene.all() calls
-needs no GL context, which an offscreen test has no way to make.
+The walk is counted rather than inspected — counting how often it asks for
+its objects needs no GL context, which an offscreen test has no way to make.
 """
 
 import pytest
@@ -35,11 +35,11 @@ def counted(_qapp):
     vp = Viewport(scene, SelectionManager(scene))
     walks = []
 
-    def all_objects():
+    def candidates():
         walks.append(1)
         return []
 
-    scene.all = all_objects
+    vp._gpu_candidates = candidates
     return vp, scene, walks
 
 

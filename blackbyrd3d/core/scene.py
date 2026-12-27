@@ -398,6 +398,7 @@ class Scene:
         self._batch_depth = 0           # see batched()
         self._batched_kinds: set[str] = set()
         self.revision = 0               # bumped on every change notification
+        self._with_text = None          # see shown_with_text
         self._drawn_boxes = None        # see drawn_boxes
         self.line_ranks = None          # see Viewport._line_ranks
         # bumped on every one but a sheet's or the view's: what a detail
@@ -1000,6 +1001,8 @@ class Scene:
         The visible objects step aside during the pick, but need no fresh
         upload when it ends.
         """
+        if self.showing_only is None:
+            return self.visible_objects()       # worked out once for all panes
         return [o for o in self.all()
                 if (o.visible or (self.showing_only is not None
                                   and o.id in self.showing_only))
@@ -1036,6 +1039,20 @@ class Scene:
         """What is visible in the view being worked in."""
         return [o for o in self.visible_objects()
                 if not self._drawn_elsewhere(o)]
+
+    def shown_with_text(self) -> list[SceneObject]:
+        """What is shown and carries user text, which is where paths and
+        tools say what they are. Every pane asks on every frame, and most
+        drawings of thousands of curves hold none."""
+        key = (self.revision, len(self._order))
+        if self._with_text is None or self._with_text[0] != key:
+            self._with_text = (key, [i for i, o in self.objects.items()
+                                     if o.user_text])
+        ids = self._with_text[1]
+        if not ids:
+            return []
+        ids = set(ids)
+        return [o for o in self.shown_objects() if o.id in ids]
 
     def selectable_objects(self) -> list[SceneObject]:
         return [o for o in self.shown_objects()
