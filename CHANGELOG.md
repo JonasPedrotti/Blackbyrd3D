@@ -30,6 +30,9 @@
 - **Lighter meshes for dense freeform parts.** Smaller files that open
   faster, with fewer lines on such faces. Older files are meshed again
   the first time they open.
+- **Safer clean-up in the background.** Closed panels and windows are
+  cleared away between two actions only, which rules out one kind of
+  sudden crash.
 
 ## 0.23.0
 

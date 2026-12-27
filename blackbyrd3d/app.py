@@ -5644,6 +5644,7 @@ def run_app(app, splash=None):
     it before the geometry kernel imports so it covers the slow cold start).
     """
     app.setApplicationName(APP_TITLE)
+    memory.sweep_between_events(app)
     from .utils.updates import hold_running_mutex
     hold_running_mutex()
     # GNOME matches windows to the launcher (icon, grouping, pinning)

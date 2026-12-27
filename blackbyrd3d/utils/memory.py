@@ -34,3 +34,36 @@ def held():
         gc.freeze()
         if was:
             gc.enable()
+
+
+SWEEP_MS = 500
+
+
+def sweep():
+    """One pass of the collector if enough was made since the last. Python
+    still picks how deep it goes, so a big drawing is not walked in full
+    each time."""
+    if gc.get_count()[0] <= gc.get_threshold()[0]:
+        return
+    gc.enable()
+    try:
+        for _ in range(3):
+            set()       # sets a pass off; an empty list may be a reused one
+    finally:
+        gc.disable()
+
+
+def sweep_between_events(app):
+    """From here on the collector only runs from a timer in the event loop.
+
+    Left to itself it runs wherever an object happens to be made: in the
+    middle of Qt working on a window nobody holds any more, or in a
+    background thread. Freeing a widget there breaks the heap.
+    """
+    from PySide6.QtCore import QTimer
+    gc.disable()
+    timer = QTimer(app)
+    timer.setInterval(SWEEP_MS)
+    timer.timeout.connect(sweep)
+    timer.start()
+    return timer
