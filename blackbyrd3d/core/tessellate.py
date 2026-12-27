@@ -416,6 +416,26 @@ _PACKED = {"local": ("<f4", (3,)), "normals": ("<f4", (3,)),
            "curvature": ("<f4", ())}
 
 
+_PLANES = "_planes"
+
+
+def _to_planes(values: np.ndarray) -> np.ndarray:
+    """Each value as its step from the one before, all first bytes, then
+    all second ones: the same numbers, a third to a half smaller once
+    deflated. Whole numbers wrap round, so nothing is rounded."""
+    width = int(np.prod(values.shape[1:], dtype=int))
+    steps = values.reshape(len(values), width).view("<i4").copy()
+    steps[1:] -= steps[:-1].copy()
+    return steps.reshape(-1, 1).view(np.uint8).T.ravel()
+
+
+def _from_planes(planes: np.ndarray, dtype: str, tail: tuple) -> np.ndarray:
+    steps = np.ascontiguousarray(planes.reshape(4, -1).T).view("<i4")
+    steps = steps.reshape(-1, int(np.prod(tail, dtype=int)))
+    np.cumsum(steps, axis=0, dtype="<i4", out=steps)
+    return steps.view(dtype).reshape(-1, *tail)
+
+
 def pack_meshes(meshes: list) -> bytes:
     """Many meshes as one npz: each array end to end, with how long every
     mesh's part is. Sixteen thousand npz of their own were a third of a
@@ -443,8 +463,9 @@ def pack_meshes(meshes: list) -> bytes:
             bounds[i] = box
             has_bounds[i] = True
         has_curvature[i] = mesh.has_curvature
-    arrays = {name: (np.concatenate(parts[name]) if parts[name]
-                     else np.zeros((0, *tail), dtype))
+    arrays = {name + _PLANES: _to_planes(
+                  np.concatenate(parts[name]) if parts[name]
+                  else np.zeros((0, *tail), dtype))
               for name, (dtype, tail) in _PACKED.items()}
     arrays.update(lengths=lengths, origin=origin, far=far, bounds=bounds,
                   has_bounds=has_bounds, has_curvature=has_curvature)
@@ -459,6 +480,9 @@ def unpack_meshes(data: bytes) -> list:
         import io
         with np.load(io.BytesIO(data), allow_pickle=False) as stored:
             arrays = {name: stored[name] for name in stored.files}
+    for name, (dtype, tail) in _PACKED.items():
+        if name + _PLANES in arrays:        # files up to 0.23.0 have none
+            arrays[name] = _from_planes(arrays[name + _PLANES], dtype, tail)
     lengths = arrays["lengths"]
     ends = np.cumsum(lengths, axis=0)
     starts = ends - lengths

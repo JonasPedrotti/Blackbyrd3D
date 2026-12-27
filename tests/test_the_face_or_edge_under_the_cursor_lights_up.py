@@ -1,6 +1,8 @@
 """Where a command asks for a face or an edge, the one a click would take
 lights up before the click (#3)."""
 
+import time
+
 import numpy as np
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
@@ -78,7 +80,10 @@ def test_moving_the_mouse_is_enough(window):
     x, y = _px(pane, (5, 5, 10))
     QTest.mouseMove(pane, QPoint(round(x) + 3, round(y)))
     QTest.mouseMove(pane, QPoint(round(x), round(y)))
-    QTest.qWait(50)
+    # a slow machine looks up to 100 ms later (_aim_soon)
+    due = time.monotonic() + 5
+    while pane._part_hover is None and time.monotonic() < due:
+        QTest.qWait(10)
     assert pane._part_hover == (box.id, "face", _top(box.shape))
 
 

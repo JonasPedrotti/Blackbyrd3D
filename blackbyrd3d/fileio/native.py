@@ -1,4 +1,5 @@
-"""Native .byrd format: JSON scene description with base64 BREP geometry.
+"""Native .byrd format: JSON scene description with BREP geometry, as base64
+text or, in a big drawing, as bytes in a member of its own.
 
 Versions: 1 was bare JSON; 2 is the zip container (document.json,
 meta.json, thumbnail.png); 3 adds point clouds, trajectories and a session
@@ -22,7 +23,7 @@ from ..core.layers import (DEFAULT_CUT_LINE_WIDTH, DEFAULT_LAYER_ID,
 
 # The newest version this reader understands. Anything newer is refused
 # with the version it asks for, never a traceback.
-FORMAT_VERSION = 17
+FORMAT_VERSION = 18
 # What a document with none of the version-3 kinds is written as.
 PLAIN_VERSION = 2
 # The Blackbyrd3D release a version-3 file asks its reader to be.
@@ -34,11 +35,18 @@ _CHUNK = 8 * 1024 * 1024
 
 # Every display mesh of a file, objects' and blocks', in one member.
 MESH_PACK = "meshes.npz"
+# Their geometry as bytes in one member, instead of as text in
+# document.json. A drawing with less than this stays as it was, so an
+# older release still opens it.
+SHAPE_PACK = "shapes.bin"
+PACK_SHAPES_FROM = 1024 * 1024
 
 
 def _member_label(name: str) -> str:
     if name == MESH_PACK:
         return "Writing display meshes…"
+    if name == SHAPE_PACK:
+        return "Writing geometry…"
     if name.startswith("blobs/"):
         return "Writing point clouds…"
     if name.startswith("images/"):
@@ -105,7 +113,7 @@ def _write_container(doc: dict, path: str, thumbnail: bytes | None,
     # Stored, not deflated: float32 coordinates barely compress and a
     # million-point scan would spend seconds finding that out.
     for name, data in (blobs or {}).items():
-        if name == MESH_PACK:
+        if name in (MESH_PACK, SHAPE_PACK):
             members.append((name, data, zipfile.ZIP_DEFLATED, 6))
         else:
             members.append((name, data, zipfile.ZIP_STORED, None))
@@ -187,6 +195,7 @@ def _save_scene(scene, path, thumbnail, progress, display_meshes=True):
     session = getattr(scene, "session", None) or None
     blobs = {}
     packed = []
+    breps = []
     # In their own list below, so a reader older than version 3 opens the
     # rest of the drawing with the scan simply absent.
     drawn = [o for o in scene.all()
@@ -198,7 +207,7 @@ def _save_scene(scene, path, thumbnail, progress, display_meshes=True):
     keep_meshes = display_meshes and QGuiApplication.instance() is not None
     for n, obj in enumerate(drawn):
         progress(0.4 * n / len(drawn))
-        objects.append(_object_to_json(obj, linked.get(obj.id)))
+        objects.append(_object_to_json(obj, breps, linked.get(obj.id)))
         # What is on screen goes along, so opening the file shows it
         # without meshing everything again. Older readers never look.
         if (keep_meshes and obj.kind != "mesh" and obj.mesh_ready
@@ -222,7 +231,8 @@ def _save_scene(scene, path, thumbnail, progress, display_meshes=True):
                  linetype=obj.linetype, draw_order=obj.draw_order,
                  annotation=obj.annotation, user_text=obj.user_text)
             for obj in scene.all() if obj.kind == "picture"], blobs),
-        "block_defs": _block_defs_to_json(scene, packed, keep_meshes, path),
+        "block_defs": _block_defs_to_json(scene, packed, breps, keep_meshes,
+                                          path),
         "layouts": layouts_to_json(scene.layouts),
         "sheet_groups": sheet_groups_to_json(scene.sheet_groups),
         "annot_styles": {k: dict(v) for k, v in scene.annot_styles.items()},
@@ -391,11 +401,24 @@ def _save_scene(scene, path, thumbnail, progress, display_meshes=True):
                    for shape in new_shapes + in_blocks)):
         doc["version"] = 17
         doc["requires"] = "0.22.0"
+    if sum(map(len, breps)) >= PACK_SHAPES_FROM:
+        blobs[SHAPE_PACK] = _pack_shapes(breps)
+        doc["version"] = 18
+        doc["requires"] = "0.24.0"
+    else:
+        texts = [base64.b64encode(b).decode("ascii") for b in breps]
+        for od in objects:
+            if isinstance(od.get("brep"), int):
+                od["brep"] = texts[od["brep"]]
+        for bd in doc["block_defs"].values():
+            if "shapes" in bd:
+                bd["shapes"] = [texts[i] if isinstance(i, int) else i
+                                for i in bd["shapes"]]
     _write_container(doc, path, thumbnail, blobs, progress.part(0.4, 1.0))
 
 
-def _block_defs_to_json(scene, packed: list, keep_meshes: bool,
-                        path: str | None = None) -> dict:
+def _block_defs_to_json(scene, packed: list, breps: list,
+                        keep_meshes: bool, path: str | None = None) -> dict:
     """The block definitions, each with the meshes its instances are moved
     from, so opening the file meshes none of them again. An attached
     file's is only where that file is."""
@@ -413,9 +436,7 @@ def _block_defs_to_json(scene, packed: list, keep_meshes: bool,
             out[bid] = entry
             continue
         entry = {"name": bd["name"],
-                 "shapes": [base64.b64encode(
-                     geometry.shape_to_bytes(s, triangles=False)
-                     ).decode("ascii") for s in bd["shapes"]]}
+                 "shapes": [_kept_brep(s, breps) for s in bd["shapes"]]}
         for key in ("names", "colors"):
             if bd.get(key):
                 entry[key] = [list(v) if isinstance(v, tuple) else v
@@ -435,7 +456,41 @@ def _block_defs_to_json(scene, packed: list, keep_meshes: bool,
     return out
 
 
-def _object_to_json(obj, linked=None) -> dict:
+def _kept_brep(shape, breps: list) -> int:
+    breps.append(geometry.shape_to_bytes(shape, triangles=False))
+    return len(breps) - 1
+
+
+def _pack_shapes(breps: list) -> bytes:
+    """How many, how long each is, then one after another."""
+    import numpy as np
+    sizes = np.array([len(breps), *map(len, breps)], "<u8")
+    return b"".join([sizes.tobytes(), *breps])
+
+
+def _brep_reader(blobs):
+    """Shapes by what a file has for them: base64 text, or a place in the
+    pack."""
+    import numpy as np
+    pack, ends = None, None
+
+    def read(kept):
+        nonlocal pack, ends
+        if isinstance(kept, str):
+            return geometry.shape_from_bytes(base64.b64decode(kept))
+        if pack is None:
+            pack = blobs.read(SHAPE_PACK)
+            count = int(np.frombuffer(pack, "<u8", 1)[0])
+            sizes = np.frombuffer(pack, "<u8", count, 8).astype(np.int64)
+            ends = (8 * (count + 1) + np.cumsum(sizes)).tolist()
+            if (ends[-1] if ends else 8) != len(pack):
+                raise ValueError("The geometry in this file is damaged")
+        start = ends[kept - 1] if kept else 8 * (len(ends) + 1)
+        return geometry.shape_from_bytes(pack[start:ends[kept]])
+    return read
+
+
+def _object_to_json(obj, breps: list, linked=None) -> dict:
     # A block instance that still places its definition is written as where
     # it stands, not as the geometry over again.
     placed = (obj._scene.instance_base(obj)
@@ -468,8 +523,7 @@ def _object_to_json(obj, linked=None) -> dict:
         "group": obj.group_id,
         "block": obj.block_id,
         "brep": (None if obj.kind == "mesh" or placed is not None else
-                 base64.b64encode(geometry.shape_to_bytes(
-                     obj.shape, triangles=False)).decode("ascii")),
+                 _kept_brep(obj.shape, breps)),
         "mesh": (_mesh_to_json(obj.shape)
                  if obj.kind == "mesh" and placed is None else None),
         **({"instance": {"member": obj.block_member,
@@ -937,12 +991,12 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None,
     meshes_fit = (blobs is not None
                   and tessellate.mesh_cache_fits(doc.get("display_meshes")))
     stored_mesh = _stored_meshes(blobs) if meshes_fit else None
+    read_brep = _brep_reader(blobs)
     for bid, bd in doc.get("block_defs", {}).items():
         if bd.get("link"):
             _load_link(scene, bid, bd, project, notes)
             continue
-        shapes = [geometry.shape_from_bytes(base64.b64decode(s))
-                  for s in bd["shapes"]]
+        shapes = [read_brep(s) for s in bd["shapes"]]
         scene.block_defs[bid] = {"name": bd["name"], "shapes": shapes}
         if bd.get("names"):
             scene.block_defs[bid]["names"] = list(bd["names"])
@@ -994,7 +1048,7 @@ def _load_doc(scene, doc: dict, blobs=None, progress=None,
             if shape is None:
                 continue
         else:
-            shape = geometry.shape_from_bytes(base64.b64decode(od["brep"]))
+            shape = read_brep(od["brep"])
         obj = scene.add(shape, name=od["name"],
                         layer_id=id_map.get(od["layer"], "default"),
                         obj_id=od.get("id"))

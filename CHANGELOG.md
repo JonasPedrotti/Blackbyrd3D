@@ -33,6 +33,9 @@
 - **Safer clean-up in the background.** Closed panels and windows are
   cleared away between two actions only, which rules out one kind of
   sudden crash.
+- **Smaller .byrd files.** Drawings take a quarter to almost half less
+  space. One with a lot of geometry needs 0.24.0 or newer to open; smaller
+  ones still open in older versions.
 
 ## 0.23.0
 
