@@ -13,9 +13,28 @@ if "QT_QPA_PLATFORM" not in os.environ:
     os.environ.setdefault("__GLX_VENDOR_LIBRARY_NAME", "mesa")
     os.environ.setdefault("LIBGL_ALWAYS_SOFTWARE", "1")
 
+import gc  # noqa: E402
+
 import pytest  # noqa: E402
 
 import blackbyrd3d.commands  # registers all commands  # noqa: F401,E402
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _sweep_after_each_file():
+    yield
+    gc.collect()
+
+
+@pytest.fixture(autouse=True)
+def _sweep_only_between_tests():
+    """Python's cycle collector runs between tests, never inside one. A
+    window left by an earlier test is freed by it, and when that happened
+    while Qt was polishing that very window the heap broke and the whole
+    worker went down."""
+    gc.disable()
+    yield
+    gc.collect(1)
 
 
 @pytest.fixture(autouse=True)
