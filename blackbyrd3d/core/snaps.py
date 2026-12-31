@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import threading
+import time
 
 import numpy as np
 
@@ -56,6 +57,16 @@ _APPARENT_LIMIT = 160
 # point in space, which means they really meet: that is `int`'s answer, and
 # it is also what every corner of a polyline looks like from here.
 _APPARENT_GAP = 1e-6
+
+# How long one mouse move works on new outlines of cut objects.
+_SECTION_BUDGET_S = 0.03
+
+# Points of a scan the first step of a snap looks through.
+_CLOUD_BATCH = 40_000
+
+# A scan with more points than this is snapped to only once its index is
+# there; a smaller one is indexed on the spot.
+_CLOUD_WAITS_OVER = 2_000_000
 
 # How close to a guide's line the cursor has to come to be drawn onto it.
 # Tighter than the pick radius: a rail runs the whole width of the view, so
@@ -177,47 +188,155 @@ def ahead_of_eye(a3, b3, camera, width, height):
 _SECTION_SAMPLES = 48
 
 
+def _with_true_planes(shape) -> list:
+    """The faces of a shape for cutting, the flat ones on a real plane.
+
+    A Rhino file holds a flat face as a NURBS: cut as one it takes forty
+    times as long, and gives a straight edge whose middle is not in the
+    middle."""
+    from OCP.BRep import BRep_Builder, BRep_Tool
+    from OCP.Geom import Geom_Plane
+    from OCP.GeomLib import GeomLib_IsPlanarSurface
+    from OCP.TopAbs import TopAbs_Orientation
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.TopoDS import TopoDS_Face, TopoDS_Iterator
+    from OCP.gp import gp_Ax3, gp_Vec
+    from .occ import gp_Dir, gp_Pnt
+    builder = BRep_Builder()
+    out = []
+    for face in geometry.faces_of(shape):
+        flat = face
+        surface = BRep_Tool.Surface_s(face)
+        if not isinstance(surface, Geom_Plane):
+            check = GeomLib_IsPlanarSurface(surface, 1e-7)
+            if check.IsPlanar():
+                u0, u1, v0, v1 = surface.Bounds()
+                p, du, dv = gp_Pnt(), gp_Vec(), gp_Vec()
+                surface.D1((u0 + u1) / 2, (v0 + v1) / 2, p, du, dv)
+                normal = du.Crossed(dv)
+                if normal.Magnitude() > 1e-14:
+                    # facing as the surface does, or the wires turn inside out
+                    frame = gp_Ax3(p, gp_Dir(normal),
+                                   check.Plan().Position().XDirection())
+                    flat = TopoDS_Face()
+                    builder.MakeFace(flat, Geom_Plane(frame),
+                                     TopLoc_Location(),
+                                     BRep_Tool.Tolerance_s(face))
+                    wires = TopoDS_Iterator(
+                        face.Oriented(TopAbs_Orientation.TopAbs_FORWARD))
+                    while wires.More():
+                        builder.Add(flat, wires.Value())
+                        wires.Next()
+        out.append(flat)
+    return out
+
+
+class _Section:
+    """The outline a clipping plane cuts out of a solid or a surface, worked
+    out a face at a time: a curved face takes 20 ms, a detailed solid at
+    once held up the cursor for a second."""
+
+    def __init__(self, shape, eq):
+        from .occ import gp_Dir, gp_Pln, gp_Pnt
+        eq = np.asarray(eq, float)
+        n = -eq[:3]
+        o = n * eq[3] / float(n @ n)
+        self._plane = gp_Pln(gp_Pnt(*o), gp_Dir(*n))
+        self._eq = eq
+        try:
+            self._faces = _with_true_planes(shape)[::-1]
+        except Exception:                                  # noqa: BLE001
+            self._faces = []
+        self._edges: list = []
+        self.found = None               # (points, segments) once done
+
+    def work(self, budget_s: float) -> bool:
+        """Go on for a moment; True once `found` is there."""
+        start = time.perf_counter()
+        while self._faces:
+            self._cut(self._faces.pop())
+            if self._faces and time.perf_counter() - start > budget_s:
+                return False
+        if self.found is None:
+            try:
+                self.found = _outline(self._edges)
+            except Exception:                              # noqa: BLE001
+                self.found = [], np.zeros((0, 2, 3))
+        return True
+
+    def _cut(self, face):
+        from OCP.BRepAlgoAPI import BRepAlgoAPI_Section
+        from OCP.BRepBndLib import BRepBndLib
+        from OCP.Bnd import Bnd_Box
+        box = Bnd_Box()
+        BRepBndLib.Add_s(face, box, False)
+        if box.IsVoid():
+            return
+        lo, hi = np.array(box.Get()).reshape(2, 3)
+        n, d = self._eq[:3], self._eq[3]
+        slack = 1e-6 * float(np.linalg.norm(n))
+        if (np.where(n > 0, hi, lo) @ n + d < -slack
+                or np.where(n > 0, lo, hi) @ n + d > slack):
+            return
+        try:
+            sec = BRepAlgoAPI_Section(face, self._plane)
+            sec.Build()
+            if sec.IsDone():
+                self._edges.extend(geometry.edges_of(sec.Shape()))
+        except Exception:                                  # noqa: BLE001
+            pass
+
+
 def _section_of(obj, eq) -> tuple:
-    """The outline a clipping plane cuts out of a solid or a surface, as
-    it snaps: its mids, centres and quadrants (its corners are Int, see
-    _plane_cuts_near), and its segments for Near."""
-    from OCP.BRepAlgoAPI import BRepAlgoAPI_Section
+    """The whole of a _Section: how the outline snaps, its mids, centres and
+    quadrants (its corners are Int, see _plane_cuts_near), and its segments
+    for Near."""
+    section = _Section(obj.shape, eq)
+    section.work(math.inf)
+    return section.found
+
+
+def _outline(edges) -> tuple:
+    from OCP.GeomAbs import GeomAbs_CurveType
     from OCP.ShapeAnalysis import ShapeAnalysis_FreeBounds
     from OCP.TopTools import TopTools_HSequenceOfShape
-    from .occ import gp_Dir, gp_Pln, gp_Pnt
-    eq = np.asarray(eq, float)
-    n = -eq[:3]
-    o = n * eq[3] / float(n @ n)
-    try:
-        sec = BRepAlgoAPI_Section(obj.shape, gp_Pln(gp_Pnt(*o), gp_Dir(*n)))
-        sec.Build()
-        if not sec.IsDone():
-            return [], np.zeros((0, 2, 3))
-        edges = geometry.edges_of(sec.Shape())
-        if not edges:
-            return [], np.zeros((0, 2, 3))
-        loose = TopTools_HSequenceOfShape()
+    from .tolerance import tol
+    single, segs, met = [], [], set()
+    for e in edges:
+        ad = occ.edge_adaptor(e)
+        t0, t1 = ad.FirstParameter(), ad.LastParameter()
+        count = (2 if ad.GetType() == GeomAbs_CurveType.GeomAbs_Line
+                 else _SECTION_SAMPLES)
+        run = [ad.Value(t) for t in np.linspace(t0, t1, count)]
+        run = np.array([(q.X(), q.Y(), q.Z()) for q in run], float)
+        # an edge lying in the plane comes from both faces it joins
+        mid = ad.Value((t0 + t1) / 2)
+        spots = [tuple(np.round(q, 5)) for q in (run[0], run[-1])]
+        key = (*sorted(spots), tuple(np.round((mid.X(), mid.Y(), mid.Z()), 5)))
+        if key in met:
+            continue
+        met.add(key)
+        single.append(e)
+        segs.append(np.stack([run[:-1], run[1:]], axis=1))
+    if not segs:
+        return [], np.zeros((0, 2, 3))
+
+    def joined(edges):
+        loose, wires = TopTools_HSequenceOfShape(), TopTools_HSequenceOfShape()
         for e in edges:
             loose.Append(e)
-        wires = TopTools_HSequenceOfShape()
-        ShapeAnalysis_FreeBounds.ConnectEdgesToWires_s(loose, 1e-6, False,
+        ShapeAnalysis_FreeBounds.ConnectEdgesToWires_s(loose, tol(), False,
                                                        wires)
-        points = [(p, kind) for i in range(1, wires.Length() + 1)
-                  for p, kind in _static_snap_points(wires.Value(i))
-                  if kind != "end"]
-        segs = []
-        from OCP.GeomAbs import GeomAbs_CurveType
-        for e in edges:
-            ad = occ.edge_adaptor(e)
-            t0, t1 = ad.FirstParameter(), ad.LastParameter()
-            count = (2 if ad.GetType() == GeomAbs_CurveType.GeomAbs_Line
-                     else _SECTION_SAMPLES)
-            run = [ad.Value(t) for t in np.linspace(t0, t1, count)]
-            run = np.array([(q.X(), q.Y(), q.Z()) for q in run], float)
-            segs.append(np.stack([run[:-1], run[1:]], axis=1))
-        return points, np.concatenate(segs)
-    except Exception:                                      # noqa: BLE001
-        return [], np.zeros((0, 2, 3))
+        return [wires.Value(i) for i in range(1, wires.Length() + 1)]
+
+    wires = joined(single)
+    if len(single) < len(edges) and not all(w.Closed() for w in wires):
+        # an outline that runs out and back along an edge needs it twice
+        wires = joined(edges)
+    points = [(p, kind) for wire in wires
+              for p, kind in _static_snap_points(wire)
+              if kind != "end"]
+    return points, np.concatenate(segs)
 
 
 # A mesh offers its corners while it is small enough for that to stay
@@ -413,6 +532,32 @@ def _boxes_reaching(boxes, camera, px, py, width, height,
     return ~finite | behind | over
 
 
+def _boxes_on_the_cursor(lo, hi, camera, px, py, width, height,
+                         radius_px) -> np.ndarray:
+    """Which boxes, given by their (N, 3) corners, the pick circle runs into,
+    told in space rather than on screen: a box the eye stands beside covers
+    the whole screen, and in a scan those are thousands."""
+    origin, ray = (np.asarray(v, float) for v in
+                   camera.ray_through(px, py, width, height))
+    ray = ray / np.linalg.norm(ray)
+    # how wide the circle is at the eye, and how much wider per unit ahead
+    wide, spread = 0.0, 0.0
+    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        o, d = (np.asarray(v, float) for v in camera.ray_through(
+            px + dx * radius_px, py + dy * radius_px, width, height))
+        wide = max(wide, float(np.linalg.norm(o - origin)))
+        spread = max(spread, float(np.linalg.norm(d / float(d @ ray) - ray)))
+    ahead = np.maximum((np.where(ray > 0, hi, lo) - origin) @ ray, 0.0)
+    pad = (1.1 * (wide + spread * ahead) + 1e-9)[:, None]
+    lo = lo - pad - origin
+    hi = hi + pad - origin
+    safe = np.where(np.abs(ray) < 1e-12, 1e-12, ray)
+    t0, t1 = lo / safe, hi / safe
+    enter = np.minimum(t0, t1).max(axis=1)
+    leave = np.maximum(t0, t1).min(axis=1)
+    return leave >= enter
+
+
 def _reaching(objects, camera, px, py, width, height, radius_px,
               boxes=None) -> list:
     """The objects whose box, seen on screen, comes within `radius_px` of
@@ -562,67 +707,155 @@ def _misses_the_cursor(mesh, camera, cursor, width, height, pad) -> bool:
                 or scr[:, 1].max() < cursor[1] - pad)
 
 
-def _cursor_segments(objects, camera, px, py, width, height, radius_px,
-                     clip=()):
-    """Edges of visible objects passing within the pick radius, on screen.
+class _EdgePool:
+    """The edges of the objects near the cursor, gathered once for all that
+    one mouse move asks of them: gathering, cutting and projecting them
+    anew for each question was most of a move in a cut drawing.
 
-    Solids come too. The edge of a box is not a curve object and it is still
-    a line you can see, so a rail passing over one crosses something. A
-    clipping plane cuts them back to what it leaves in sight.
+    A mesh stays out, its edges being every triangle of a terrain."""
 
-    Every object's edges are projected in one go: one call per object was
-    most of a mouse move on a drawing with hundreds near the cursor.
-    """
-    cursor = np.array([float(px), float(py)])
-    r2 = float(radius_px) ** 2
-    starts, ends, owners, names, places = [], [], [], [], []
+    def __init__(self, objects):
+        self.objects = {obj.id: obj for obj in objects if obj.kind != "mesh"}
+        self._uncut = None
+        self._near: dict = {}
+
+    def near(self, objects, view, clip) -> list:
+        """_cursor_segments of these objects, all of them in the pool."""
+        key = bool(len(clip or ()))
+        if key not in self._near:
+            if self._uncut is None:
+                self._uncut = _edges_near(
+                    _gathered_edges(self.objects.values()), *view)
+            self._near[key] = _segments_near(self._uncut, *view, clip)
+        return _as_segments(self._near[key], {obj.id for obj in objects})
+
+
+def _gathered_edges(objects):
+    """The edges of the objects in one go: starts, ends, which object each
+    is of, its place in that object, and the objects' ids."""
+    edges, owners, names, places = [], [], [], []
     for obj in objects:
-        mesh = getattr(obj, "mesh", None)
-        edges = getattr(mesh, "edge_segments", None)
-        if edges is None or not len(edges):
+        e = getattr(getattr(obj, "mesh", None), "edge_segments", None)
+        if e is None or not len(e):
             continue
-        # eight corners to save projecting the segments is only a saving
-        # when there are more than eight of them, and a drawing made of
-        # single lines has one each
-        if len(edges) > 32 and _misses_the_cursor(mesh, camera, cursor,
-                                                  width, height, radius_px):
-            continue
-        e = np.asarray(edges, float)
-        a3, b3 = e[:, 0, :], e[:, 1, :]
-        place = np.arange(len(a3))
-        if clip:
-            a3, b3, cut = _clipped_segments(a3, b3, clip)
-            a3, b3, place = a3[cut], b3[cut], place[cut]
-        if not len(a3):
-            continue
-        a3, b3 = ahead_of_eye(a3, b3, camera, width, height)
-        places.append(place)
-        starts.append(a3)
-        ends.append(b3)
-        owners.append(np.full(len(a3), len(names)))
+        edges.append(np.asarray(e, float))
+        places.append(np.arange(len(e)))
+        owners.append(np.full(len(e), len(names)))
         names.append(obj.id)
-    if not starts:
-        return []
-    a3, b3 = np.concatenate(starts), np.concatenate(ends)
-    owner = np.concatenate(owners)
-    place = np.concatenate(places)
+    if not edges:
+        return None
+    e = np.concatenate(edges)
+    return (e[:, 0, :], e[:, 1, :], np.concatenate(owners),
+            np.concatenate(places), names)
+
+
+def _off_cursor(a3, b3, camera, px, py, width, height):
+    """How far, in pixels squared, each segment passes from the cursor, and
+    its ends on screen; behind the eye is infinitely far."""
     both = camera.project(np.concatenate([a3, b3]), width, height)
     sa, sb = both[:len(a3)], both[len(a3):]
-    ab = sb[:, :2] - sa[:, :2]
-    ap = cursor[None, :] - sa[:, :2]
-    den = np.einsum("ij,ij->i", ab, ab)
-    t = np.clip(np.einsum("ij,ij->i", ap, ab)
-                / np.where(den < 1e-12, 1e-12, den), 0.0, 1.0)
-    d = cursor[None, :] - (sa[:, :2] + ab * t[:, None])
-    keep = ((sa[:, 2] > 0) & (sb[:, 2] > 0)
-            & (np.einsum("ij,ij->i", d, d) <= r2))
-    chosen = np.nonzero(keep)[0][:_APPARENT_LIMIT]
+    ax, ay = sa[:, 0] - px, sa[:, 1] - py
+    dx, dy = sb[:, 0] - sa[:, 0], sb[:, 1] - sa[:, 1]
+    t = np.clip(-(ax * dx + ay * dy)
+                / np.maximum(dx * dx + dy * dy, 1e-12), 0.0, 1.0)
+    d2 = (ax + dx * t) ** 2 + (ay + dy * t) ** 2
+    d2[(sa[:, 2] <= 0) | (sb[:, 2] <= 0)] = np.inf
+    return d2, sa, sb
+
+
+def _edges_near(edges, camera, px, py, width, height, radius_px):
+    """The gathered edges that can pass within the pick radius: the ones
+    that do uncut, a cut only ever taking away from them, and the ones
+    reaching behind the eye, whose pixels say nothing yet."""
+    if edges is None:
+        return None
+    a3, b3, owner, place, names = edges
+    d2, sa, sb = _off_cursor(a3, b3, camera, px, py, width, height)
+    # a hair wider: an end cut or cut back is worked out anew
+    keep = ((d2 <= (float(radius_px) + 0.01) ** 2)
+            | ((sa[:, 2] <= 0) != (sb[:, 2] <= 0)))
+    ahead, other = np.maximum(sa[:, 2], sb[:, 2]), np.minimum(sa[:, 2],
+                                                              sb[:, 2])
+    keep |= (ahead > 0) & (other < 2e-3 * ahead)
+    i = np.flatnonzero(keep)
+    return a3[i], b3[i], owner[i], place[i], names
+
+
+def _segments_near(edges, camera, px, py, width, height, radius_px,
+                   clip=()):
+    """Those of the gathered edges passing within the pick radius: their
+    ends, the ends on screen, the owners, the places and the ids."""
+    if edges is None:
+        return None
+    a3, b3, owner, place, names = edges
+    if clip:
+        a3, b3, cut = _clipped_segments(a3, b3, clip)
+        a3, b3, owner, place = a3[cut], b3[cut], owner[cut], place[cut]
+    if not len(a3):
+        return None
+    a3, b3 = ahead_of_eye(a3, b3, camera, width, height)
+    d2, sa, sb = _off_cursor(a3, b3, camera, px, py, width, height)
+    i = np.flatnonzero(d2 <= float(radius_px) ** 2)
+    return a3[i], b3[i], sa[i], sb[i], owner[i], place[i], names
+
+
+def _as_segments(near, wanted=None) -> list:
+    """What _segments_near found as one tuple each, the first so many, of
+    the objects with a `wanted` id if given."""
+    if near is None:
+        return []
+    a3, b3, sa, sb, owner, place, names = near
+    if wanted is None:
+        chosen = range(min(len(a3), _APPARENT_LIMIT))
+    else:
+        ours = np.array([name in wanted for name in names], bool)
+        chosen = np.flatnonzero(ours[owner])[:_APPARENT_LIMIT]
     return [(a3[i], b3[i], sa[i], sb[i], names[owner[i]], int(place[i]))
             for i in chosen]
 
 
+def _cursor_segments(objects, camera, px, py, width, height, radius_px,
+                     clip=(), pool=None):
+    """Edges of visible objects passing within the pick radius, on screen.
+
+    Solids come too. The edge of a box is not a curve object and it is still
+    a line you can see, so a rail passing over one crosses something. A
+    clipping plane cuts them back to what it leaves in sight. `pool` is an
+    _EdgePool to take them from.
+
+    Every object's edges are projected in one go: one call per object was
+    most of a mouse move on a drawing with hundreds near the cursor.
+    """
+    objects = list(objects)
+    found = []
+    if pool is not None:
+        pooled = [obj for obj in objects if obj.id in pool.objects]
+        if pooled:
+            found = pool.near(pooled, (camera, px, py, width, height,
+                                       radius_px), clip)
+            objects = [obj for obj in objects if obj.id not in pool.objects]
+        if not objects:
+            return found
+    cursor = np.array([float(px), float(py)])
+    reaching = []
+    for obj in objects:
+        mesh = getattr(obj, "mesh", None)
+        # eight corners to save projecting the segments is only a saving
+        # when there are more than eight of them, and a drawing made of
+        # single lines has one each
+        if (len(getattr(mesh, "local_edges", ())) > 32
+                and _misses_the_cursor(mesh, camera, cursor, width, height,
+                                       radius_px)):
+            continue
+        reaching.append(obj)
+    view = camera, px, py, width, height, radius_px
+    found += _as_segments(_segments_near(
+        _edges_near(_gathered_edges(reaching), *view), *view, clip))
+    return found[:_APPARENT_LIMIT]
+
+
 def _apparent_crossings(objects, camera, px, py, width, height,
-                        radius_px, clip=()) -> list[tuple]:
+                        radius_px, clip=(), pool=None) -> list[tuple]:
     """Where two edges cross on screen without meeting in space.
 
     A rafter passing over a wall never touches it, so `int` has nothing at
@@ -633,12 +866,12 @@ def _apparent_crossings(objects, camera, px, py, width, height,
     the cursor is already on top of.
     """
     segs = _cursor_segments(objects, camera, px, py, width, height,
-                            radius_px, clip)
+                            radius_px, clip, pool)
     return _crossings_on_screen(segs, camera, touching=False)
 
 
 def _crossings_along(along, objects, camera, px, py, width, height,
-                     radius_px, clip=()) -> list[tuple]:
+                     radius_px, clip=(), pool=None) -> list[tuple]:
     """Where the line a point is held to crosses the edges near the cursor,
     as seen: the points on that line.
 
@@ -654,7 +887,7 @@ def _crossings_along(along, objects, camera, px, py, width, height,
         return []
     unit = axis / n
     segs = _cursor_segments(objects, camera, px, py, width, height,
-                            radius_px, clip)
+                            radius_px, clip, pool)
     if not segs:
         return []
     # a second point on the axis, a sensible way along it and in front of
@@ -691,18 +924,18 @@ def _crossings_along(along, objects, camera, px, py, width, height,
 
 
 def _real_crossings(objects, camera, px, py, width, height, radius_px,
-                    clip=()) -> list[tuple]:
+                    clip=(), pool=None) -> list[tuple]:
     """Where two curves meet in space, near the cursor: the crossings of
     their drawn segments that agree in depth too. Worked out over the
     segments under the cursor, not every pair of curves in the drawing."""
     curves = [obj for obj in objects if obj.kind == "curve"]
     segs = _cursor_segments(curves, camera, px, py, width, height,
-                            radius_px, clip)
+                            radius_px, clip, pool)
     return _crossings_on_screen(segs, camera, touching=True)
 
 
 def _plane_cuts_near(objects, camera, px, py, width, height, radius_px,
-                     clip) -> list[tuple]:
+                     clip, pool=None) -> list[tuple]:
     """Where the clipping planes pass through the edges under the cursor:
     the corners of the section a solid shows, the points a curve pierces
     a plane at."""
@@ -710,7 +943,8 @@ def _plane_cuts_near(objects, camera, px, py, width, height, radius_px,
         return []
     cut = [obj for obj in objects if not obj.clip_plane
            and not isinstance(obj.shape, PointCloudShape)]
-    segs = _cursor_segments(cut, camera, px, py, width, height, radius_px)
+    segs = _cursor_segments(cut, camera, px, py, width, height, radius_px,
+                            pool=pool)
     if not segs:
         return []
     a = np.array([s[0] for s in segs], float)
@@ -916,6 +1150,7 @@ class SnapIndex:
         self._int_cache: tuple[int, list] | None = None
         self._on_cache: tuple | None = None
         self._cloud_cache = {}
+        self._indexing: list = []       # clouds on a thread for their index
         self._cut_cache = {}
         self._pierce_cache: dict = {}
         self._through_cache: dict = {}
@@ -950,7 +1185,10 @@ class SnapIndex:
 
     def _warm_clouds(self):
         """Index newly arrived scans in the background, so the first snap
-        on a big cloud does not stall drawing for seconds."""
+        on a big cloud does not stall drawing for seconds. Not one that is
+        hidden, nor with Point off: nothing would snap to it."""
+        if not (self.enabled and self.types.get("point")):
+            return
         objects = getattr(self.scene, "objects", None)
         if not isinstance(objects, dict):
             return
@@ -958,14 +1196,26 @@ class SnapIndex:
                   if obj.kind == "pointcloud" and obj.shape_ready
                   and isinstance(obj.shape, PointCloudShape)
                   and obj.shape._index is None]
+        if clouds:
+            shown = {obj.id for obj in self._snappable()}
+            self._index_clouds([obj for obj in clouds if obj.id in shown])
+
+    def _index_clouds(self, clouds):
+        """Index these scans on a thread, those not on one already."""
+        clouds = [obj for obj in clouds
+                  if not any(obj.shape is s for s in self._indexing)]
         if not clouds:
             return
+        self._indexing.extend(obj.shape for obj in clouds)
 
         def build():
             # a second thread for a cloud still building waits on its lock
             for obj in clouds:
-                obj.shape.chunk_index()
+                shape = obj.shape
+                shape.chunk_index()
                 obj.bbox()
+                self._indexing[:] = [s for s in self._indexing
+                                     if s is not shape]
 
         threading.Thread(target=build, daemon=True,
                          name="cloud-snap-index").start()
@@ -1082,7 +1332,7 @@ class SnapIndex:
         if cached is None or cached[0] != on:
             keep = np.isin(block["kinds"], list(on)) if len(block["kinds"]) \
                 else np.zeros(0, bool)
-            cached = (on, block["points"][keep], block["kinds"][keep])
+            cached = (on, block["points"][keep], block["kinds"][keep], {})
             block["by_types"] = cached
         pts, kinds = [cached[1]], [cached[2]]
         for obj in close:
@@ -1090,9 +1340,13 @@ class SnapIndex:
                 continue
             arr, arr_kinds = self._point_arrays(obj)
             if len(arr_kinds):
-                keep = np.isin(arr_kinds, list(on))
-                pts.append(arr[keep])
-                kinds.append(arr_kinds[keep])
+                held = cached[3].get(obj.id)
+                if held is None or held[0] is not arr:
+                    keep = np.isin(arr_kinds, list(on))
+                    held = cached[3][obj.id] = (arr, arr[keep],
+                                                arr_kinds[keep])
+                pts.append(held[1])
+                kinds.append(held[2])
         if len(pts) == 1:
             return cached[1], cached[2]
         return np.concatenate(pts), np.concatenate(kinds)
@@ -1171,7 +1425,7 @@ class SnapIndex:
         return pts
 
     def _edges_through_faces(self, objects, camera, px, py, width, height,
-                             radius_px, clip=()) -> list:
+                             radius_px, clip=(), pool=None) -> list:
         """Where the edges under the cursor pass through the faces of
         another object: the corners of where two solids run into each
         other, the point a curve goes through a surface.
@@ -1189,7 +1443,7 @@ class SnapIndex:
                  if obj.kind in ("curve", "solid", "surface", "compound")
                  and isinstance(obj.shape, TopoDS_Shape)}
         segs = _cursor_segments(edged.values(), camera, px, py, width,
-                                height, radius_px, clip)
+                                height, radius_px, clip, pool)
         # with this many under the cursor there is no telling which is meant
         if not segs or len(segs) >= _APPARENT_LIMIT:
             return []
@@ -1267,8 +1521,10 @@ class SnapIndex:
     def _sections(self, objects, clip) -> tuple:
         """The outlines the clipping planes cut out of the solids and
         surfaces near the cursor: their snap points and their segments,
-        kept per object and plane until either changes."""
+        kept per object and plane until either changes. New ones only for
+        a moment at a time: the rest come with the next moves."""
         points, segs = [], []
+        left = _SECTION_BUDGET_S
         for obj in objects:
             if obj.clip_plane or obj.kind not in ("solid", "surface",
                                                   "compound") \
@@ -1290,13 +1546,24 @@ class SnapIndex:
                 key = (obj.id, tuple(float(c) for c in eq))
                 entry = self._cut_cache.get(key)
                 if entry is None or entry[0] != obj.mesh.uid:
-                    if len(self._cut_cache) > 256:
+                    if left <= 0:
+                        continue
+                    if len(self._cut_cache) > 2048:
                         self._cut_cache.clear()
-                    entry = (obj.mesh.uid, *_section_of(obj, eq))
+                    entry = (obj.mesh.uid, _Section(obj.shape, eq))
                     self._cut_cache[key] = entry
-                points.extend(entry[1])
-                if len(entry[2]):
-                    segs.append(entry[2])
+                section = entry[1]
+                if section.found is None:
+                    if left <= 0:
+                        continue
+                    start = time.perf_counter()
+                    done = section.work(left)
+                    left -= time.perf_counter() - start
+                    if not done:
+                        continue
+                points.extend(section.found[0])
+                if len(section.found[1]):
+                    segs.append(section.found[1])
         return points, (np.concatenate(segs) if segs
                         else np.zeros((0, 2, 3)))
 
@@ -1311,6 +1578,10 @@ class SnapIndex:
         shape = obj.shape
         entry = self._cloud_cache.get(obj.id)
         if entry is None or entry[0] is not shape:
+            if shape._index is None and shape.count > _CLOUD_WAITS_OVER:
+                # many seconds of sorting: it snaps once that is done
+                self._index_clouds([obj])
+                return None
             # Indexed where the points are stored, which for a scan at
             # survey coordinates is about its own origin; only the chunk
             # corners come out into the world, and there are eight of them
@@ -1330,8 +1601,15 @@ class SnapIndex:
         if index is not None:
             # Detail-frame clipping belongs to samples, not chunk corners:
             # a box can enclose the whole frame with every corner outside.
-            screen = camera.project(corners.reshape(-1, 3), width, height,
-                                    clipped=False).reshape(-1, 8, 3)
+            kept = np.flatnonzero(_boxes_on_the_cursor(
+                corners[:, 0], corners[:, 7], camera, px, py, width, height,
+                radius_px))
+            for eq in clip or ():       # a chunk wholly cut away
+                eq = np.asarray(eq, float)
+                kept = kept[(corners[kept] @ eq[:3] + eq[3]
+                             >= -_clip_slack(eq)).any(axis=1)]
+            screen = camera.project(corners[kept].reshape(-1, 3), width,
+                                    height, clipped=False).reshape(-1, 8, 3)
             front = screen[:, :, 2] > 0
             lo = screen[:, :, :2].min(axis=1)
             hi = screen[:, :, :2].max(axis=1)
@@ -1341,20 +1619,57 @@ class SnapIndex:
                         (hi[:, 1] > py - radius_px))
             # A box crossing the eye plane can project beyond its corners.
             keep = front.any(axis=1) & (~front.all(axis=1) | overlaps)
-            xyz = xyz[index.gather(keep)]
-        if not len(xyz):
-            return None
-        xyz = shape.to_world(xyz)
-        if clip:
-            xyz = xyz[in_sight(xyz, clip)]
-        screen = camera.project(xyz, width, height)
-        d2 = (screen[:, 0] - px) ** 2 + (screen[:, 1] - py) ** 2
-        valid = np.flatnonzero((screen[:, 2] > 0) & (d2 < radius_px ** 2))
-        if not len(valid):
-            return None
-        # Pixel distance wins; stacked points then choose the nearest eye depth.
-        nearest = valid[np.lexsort((screen[valid, 2], d2[valid]))[0]]
-        return tuple(float(v) for v in xyz[nearest])
+            # how near the cursor a chunk's points can come at best
+            ahead = front.all(axis=1)
+            off = np.maximum(np.maximum(lo - (px, py), (px, py) - hi), 0.0)
+            off = np.where(ahead, np.hypot(off[:, 0], off[:, 1]), 0.0)
+            depth = np.where(ahead, screen[:, :, 2].min(axis=1), 0.0)
+            batches = self._cloud_batches(index, kept[keep], off[keep],
+                                          depth[keep])
+        else:
+            batches = [(None, 0.0)]
+        best = None
+        for chunks, nearest in batches:
+            if best is not None and best[0] <= max(nearest, 1.0) ** 2:
+                break           # nothing left is nearer, or tells apart
+            some = xyz if chunks is None else xyz[index.gather(chunks)]
+            if not len(some):
+                continue
+            some = shape.to_world(some)
+            if clip:
+                some = some[in_sight(some, clip)]
+            screen = camera.project(some, width, height)
+            d2 = (screen[:, 0] - px) ** 2 + (screen[:, 1] - py) ** 2
+            valid = np.flatnonzero((screen[:, 2] > 0) & (d2 < radius_px ** 2))
+            if not len(valid):
+                continue
+            # Pixel distance wins; stacked points then choose the nearest
+            # eye depth.
+            i = valid[np.lexsort((screen[valid, 2], d2[valid]))[0]]
+            if best is None or d2[i] < best[0]:
+                best = (d2[i], tuple(float(v) for v in some[i]))
+        return None if best is None else best[1]
+
+    @staticmethod
+    def _cloud_batches(index, kept, off, depth) -> list:
+        """The chunks `kept` to look through in turn, as (mask, how many
+        pixels off the cursor it starts): those on the cursor first, front
+        to back, twice as many points each time. A scan seen whole has
+        millions under the cursor, and the first few mostly settle it."""
+        off = np.floor(off)
+        order = np.lexsort((depth, off))
+        points = np.cumsum(np.diff(index.starts)[kept[order]])
+        out, start = [], 0
+        size, end = _CLOUD_BATCH, _CLOUD_BATCH
+        while start < len(order):
+            stop = max(int(np.searchsorted(points, end)), start) + 1
+            mask = np.zeros(index.count, bool)
+            mask[kept[order[start:stop]]] = True
+            out.append((mask, float(off[order[start]])))
+            start = stop
+            size *= 2
+            end = points[min(stop, len(points)) - 1] + size
+        return out
 
     # -- query --
 
@@ -1458,21 +1773,23 @@ class SnapIndex:
         close = _reaching(objects, camera, px, py, width, height,
                           radius_px * max(_REACH.values(), default=1.0),
                           block["boxes"])
+        pool = _EdgePool(close)
         if self.types.get("int"):
             for p in (_real_crossings(close, camera, px, py, width, height,
-                                      radius_px, clip) if on_curve is None
+                                      radius_px, clip, pool)
+                      if on_curve is None
                       else self._crossings_of(on_curve, close)):
                 pts.append(p)
                 kinds.append("int")
             if on_curve is None:
                 for p in self._edges_through_faces(close, camera, px, py,
                                                    width, height, radius_px,
-                                                   clip):
+                                                   clip, pool):
                     pts.append(p)
                     kinds.append("int")
             if along is not None:
                 for p in _crossings_along(along, close, camera, px, py, width,
-                                          height, radius_px, clip):
+                                          height, radius_px, clip, pool):
                     pts.append(p)
                     kinds.append("int")
                 # and where it passes through a face, as a part moved
@@ -1483,7 +1800,7 @@ class SnapIndex:
             # a clipping plane is a surface too, and where it cuts through
             # a curve, a solid or a mesh is as much an intersection
             for p in _plane_cuts_near(close, camera, px, py, width, height,
-                                      radius_px, clip):
+                                      radius_px, clip, pool):
                 pts.append(p)
                 kinds.append("int")
         # in perspective where edges seem to cross depends on where the
@@ -1491,7 +1808,7 @@ class SnapIndex:
         if (self.types.get("appint")
                 and getattr(camera, "projection", None) == "parallel"):
             for p in _apparent_crossings(close, camera, px, py, width,
-                                         height, radius_px, clip):
+                                         height, radius_px, clip, pool):
                 pts.append(p)
                 kinds.append("appint")
         # the outline a clipping plane cuts out of a solid snaps as a curve
@@ -1877,36 +2194,41 @@ class SnapIndex:
                    if obj.kind != "mesh" and len(obj.mesh.local_edges)]
         if sections is not None and len(sections):
             sources.append((sections, None))
-        for seg, owner in sources:
-            a3, b3 = seg[:, 0, :].astype(float), seg[:, 1, :].astype(float)
-            cut = np.ones(len(a3), bool)
-            if clip:
-                a3, b3, cut = _clipped_segments(a3, b3, clip)
-            a3, b3 = ahead_of_eye(a3, b3, camera, width, height)
-            sa = camera.project(a3, width, height)
-            sb = camera.project(b3, width, height)
-            valid = (sa[:, 2] > 0) & (sb[:, 2] > 0) & cut
-            if not valid.any():
+        sources = [(seg, owner) for seg, owner in sources if len(seg)]
+        if not sources:
+            return None
+        seg = np.concatenate([np.asarray(q, float) for q, _o in sources])
+        source = np.repeat(np.arange(len(sources)),
+                           [len(q) for q, _o in sources])
+        a3, b3 = seg[:, 0, :], seg[:, 1, :]
+        if clip:
+            a3, b3, cut = _clipped_segments(a3, b3, clip)
+            a3, b3, source = a3[cut], b3[cut], source[cut]
+        a3, b3 = ahead_of_eye(a3, b3, camera, width, height)
+        sa = camera.project(a3, width, height)
+        sb = camera.project(b3, width, height)
+        ab = sb[:, :2] - sa[:, :2]
+        ap = cursor[None, :] - sa[:, :2]
+        denom = np.einsum("ij,ij->i", ab, ab)
+        denom[denom < 1e-12] = 1e-12
+        t = np.clip(np.einsum("ij,ij->i", ap, ab) / denom, 0, 1)
+        d = cursor[None, :] - (sa[:, :2] + ab * t[:, None])
+        d2 = np.einsum("ij,ij->i", d, d)
+        d2[(sa[:, 2] <= 0) | (sb[:, 2] <= 0)] = np.inf
+        flat = getattr(camera, "projection", "") == "parallel"
+        reached = np.flatnonzero(d2 < radius_px ** 2)
+        tried = set()
+        for i in reached[np.argsort(d2[reached], kind="stable")]:
+            if source[i] in tried:          # each object's closest spot only
                 continue
-            ab = sb[:, :2] - sa[:, :2]
-            ap = cursor[None, :] - sa[:, :2]
-            denom = np.einsum("ij,ij->i", ab, ab)
-            denom[denom < 1e-12] = 1e-12
-            t = np.clip(np.einsum("ij,ij->i", ap, ab) / denom, 0, 1)
-            closest = sa[:, :2] + ab * t[:, None]
-            d = cursor[None, :] - closest
-            d2 = np.einsum("ij,ij->i", d, d)
-            d2[~valid] = np.inf
-            i = int(np.argmin(d2))
-            if d2[i] < radius_px ** 2:
-                # how far along the screen is not how far along the edge
-                # in perspective: a long edge running away is squeezed at
-                # its far end, and the snap landed down the edge from the
-                # cursor
-                flat = getattr(camera, "projection", "") == "parallel"
-                w = float(_world_param(t[i], sa[i, 2], sb[i, 2], flat))
-                found.append((d2[i], tuple(a3[i] + (b3[i] - a3[i]) * w),
-                              owner in seen))
+            tried.add(source[i])
+            # how far along the screen is not how far along the edge
+            # in perspective: a long edge running away is squeezed at
+            # its far end, and the snap landed down the edge from the
+            # cursor
+            w = float(_world_param(t[i], sa[i, 2], sb[i, 2], flat))
+            found.append((d2[i], tuple(a3[i] + (b3[i] - a3[i]) * w),
+                          sources[source[i]][1] in seen))
         for _d2, world, spared in sorted(found, key=lambda f: f[0]):
             if spared or hidden is None or not hidden(world):
                 return world
