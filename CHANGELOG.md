@@ -11,6 +11,9 @@
   Rhino files and curves with arcs in them were refused.
 - **SetPt keeps its axes.** X, Y and Z stay as last chosen until the
   program closes.
+- **Vertical nodes in Wyrm.** View > Vertical Nodes runs the graph from top
+  to bottom instead of left to right, and turns the one that is open.
+- **Line in Wyrm.** A straight line between two points.
 
 ## 0.24.0
 

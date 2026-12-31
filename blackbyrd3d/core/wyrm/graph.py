@@ -112,6 +112,7 @@ class Graph:
         # the ids of the components in it; a component is in one at most
         self.groups: dict[str, list[str]] = {}
         self.group_names: dict[str, str] = {}   # those given a name
+        self.vertical = False      # runs top to bottom, not left to right
         # each component's last result, and what it was made from
         self._made_from: dict[str, tuple] = {}
 
@@ -606,7 +607,7 @@ class Graph:
     # ---------------------------------------------------------- persistence
 
     def to_dict(self) -> dict:
-        return {
+        data = {
             "version": 1,
             "nodes": [{"id": n.id, "key": n.key, "x": n.x, "y": n.y,
                        "params": dict(n.params), "preview": n.preview}
@@ -617,10 +618,14 @@ class Graph:
                                            if gid in self.group_names else [])
                        for gid, ids in self.groups.items()],
         }
+        if self.vertical:
+            data["flow"] = "vertical"
+        return data
 
     @classmethod
     def from_dict(cls, data: dict) -> "Graph":
         graph = cls()
+        graph.vertical = data.get("flow") == "vertical"
         for item in data.get("nodes", []):
             if item.get("key") not in COMPONENTS:
                 continue

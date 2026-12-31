@@ -19,7 +19,7 @@ from .style import (
 )
 
 
-def placing_cursor(comp):
+def placing_cursor(comp, vertical=False):
     """The cursor a component waits on: a small node, its icon, title and
     ports, with a plus at its corner, its middle where it will go."""
     bold = QFont()
@@ -29,7 +29,7 @@ def placing_cursor(comp):
     title = metrics.elidedText(comp.title, Qt.TextElideMode.ElideRight, 110)
     ports = max(len(comp.inputs), len(comp.outputs), 1)
     body = QRectF(6, 4, 37 + metrics.horizontalAdvance(title),
-                  max(26, ports * 9 + 8))
+                  26 if vertical else max(26, ports * 9 + 8))
     pix = QPixmap(int(body.right()) + 9, int(body.bottom()) + 9)
     pix.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pix)
@@ -46,11 +46,17 @@ def placing_cursor(comp):
     painter.drawText(body.adjusted(27, 0, 0, 0),
                      Qt.AlignmentFlag.AlignVCenter, title)
     painter.setPen(QPen(QColor("#1b1c1f"), 1))
-    for x, side in ((body.left(), comp.inputs), (body.right(), comp.outputs)):
+    for output, side in ((False, comp.inputs), (True, comp.outputs)):
         for i, port in enumerate(side):
-            y = body.top() + body.height() * (i + 1) / (len(side) + 1)
+            share = (i + 1) / (len(side) + 1)
+            if vertical:
+                at = QPointF(body.left() + body.width() * share,
+                             body.bottom() if output else body.top())
+            else:
+                at = QPointF(body.right() if output else body.left(),
+                             body.top() + body.height() * share)
             painter.setBrush(PORT_COLOURS.get(port.kind, WIRE))
-            painter.drawEllipse(QPointF(x, y), 3, 3)
+            painter.drawEllipse(at, 3, 3)
     corner = body.bottomRight()
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(ACCENT)

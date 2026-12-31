@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 
 from ...core.wyrm import COMPONENTS
 from ...examples import wyrm_examples
+from .items import wire_path
 from .special import node_size
 from .style import ACCENT, BODY, MUTED, NODE_HEIGHT, WIRE, component_icon
 
@@ -37,12 +38,13 @@ def graph_preview(data, width, height):
                          Qt.AlignmentFlag.AlignCenter, "empty")
         painter.end()
         return pix
+    vertical = data.get("flow") == "vertical"
     boxes = {}
     for n in nodes:
         comp = COMPONENTS[n["key"]]
         params = n.get("params", {})
         _labels, w, h = node_size(comp, params.get("flags"),
-                                  params.get("name"), params)
+                                  params.get("name"), params, vertical)
         boxes[n["id"]] = (QRectF(n.get("x", 0.0), n.get("y", 0.0), w, h),
                           comp)
     bounds = QRectF()
@@ -57,12 +59,14 @@ def graph_preview(data, width, height):
     painter.setPen(QPen(WIRE, 2 / scale))
     for source, _out, target, _in in (data or {}).get("wires", []):
         if source in boxes and target in boxes:
-            a = QPointF(boxes[source][0].right(), boxes[source][0].center().y())
-            b = QPointF(boxes[target][0].left(), boxes[target][0].center().y())
-            bend = max(40.0, abs(b.x() - a.x()) * 0.5)
-            path = QPainterPath(a)
-            path.cubicTo(a + QPointF(bend, 0), b - QPointF(bend, 0), b)
-            painter.drawPath(path)
+            out, into = boxes[source][0], boxes[target][0]
+            if vertical:
+                a = QPointF(out.center().x(), out.bottom())
+                b = QPointF(into.center().x(), into.top())
+            else:
+                a = QPointF(out.right(), out.center().y())
+                b = QPointF(into.left(), into.center().y())
+            painter.drawPath(wire_path(a, b, vertical))
     for rect, comp in boxes.values():
         painter.setPen(QPen(QColor("#4a4d55"), 1 / scale))
         painter.setBrush(BODY)
@@ -70,11 +74,14 @@ def graph_preview(data, width, height):
         icon = component_icon(comp)
         if icon is not None:
             # where the component draws it: after its input names
-            labels = node_size(comp)[0]
+            labels = node_size(comp, vertical=vertical)[0]
             side = NODE_HEIGHT - 8
-            icon.paint(painter, QRect(int(rect.left() + labels + 6),
-                                      int(rect.center().y() - side / 2),
-                                      side, side))
+            left, top = rect.left() + 6, rect.center().y() - side / 2
+            if vertical:
+                top = rect.top() + labels + 4
+            else:
+                left += labels
+            icon.paint(painter, QRect(int(left), int(top), side, side))
     painter.end()
     return pix
 

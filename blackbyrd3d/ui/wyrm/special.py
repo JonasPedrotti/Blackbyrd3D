@@ -45,8 +45,9 @@ class ValueItem(NodeItem):
         return QFontMetrics(bold).horizontalAdvance(title) + 12
 
     @classmethod
-    def size(cls, comp, flags=None, title=None, params=None):
-        labels, width, height = super().size(comp, flags, title)
+    def size(cls, comp, flags=None, title=None, params=None, vertical=False):
+        labels, width, height = super().size(comp, flags, title,
+                                             vertical=vertical)
         if title and title != comp.title:
             return labels, ((cls.width_alone or NODE_WIDTH)
                             + cls.name_room(title)), NODE_HEIGHT
@@ -201,8 +202,8 @@ class SwatchItem(ValueItem):
     little room."""
 
     @classmethod
-    def size(cls, comp, flags=None, title=None, params=None):
-        labels, width, height = NodeItem.size(comp, flags)
+    def size(cls, comp, flags=None, title=None, params=None, vertical=False):
+        labels, width, height = NodeItem.size(comp, flags, vertical=vertical)
         width = round(width / 2)
         if title and title != comp.title:
             width += cls.name_room(title)
@@ -265,7 +266,7 @@ class PanelItem(NodeItem):
         self._glide.valueChanged.connect(self._scroll_to)
 
     @classmethod
-    def size(cls, comp, flags=None, title=None, params=None):
+    def size(cls, comp, flags=None, title=None, params=None, vertical=False):
         width, height = (params or {}).get("size",
                                            (PANEL_WIDTH, PANEL_HEIGHT))
         # wider by the room its marks take, so the text keeps its room
@@ -537,7 +538,8 @@ def item_for(editor, node):
     return ITEMS.get(node.key, NodeItem)(editor, node)
 
 
-def node_size(comp, flags=None, title=None, params=None):
-    """A component's input names column, width and height, as its item
-    sizes itself."""
-    return ITEMS.get(comp.key, NodeItem).size(comp, flags, title, params)
+def node_size(comp, flags=None, title=None, params=None, vertical=False):
+    """The room a component's input names take, its width and height, as
+    its item sizes itself."""
+    return ITEMS.get(comp.key, NodeItem).size(comp, flags, title, params,
+                                              vertical)

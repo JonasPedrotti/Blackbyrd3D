@@ -43,8 +43,6 @@ graphs and clearer feedback when something fails.
 
 - Loops: run part of a graph again and again, each pass building on the
   last, for growth, relaxation and other step by step forms.
-- Switch between a horizontal and a vertical workflow: the graph runs from
-  left to right or from top to bottom, whichever you prefer.
 
 ## 4. Assembly
 

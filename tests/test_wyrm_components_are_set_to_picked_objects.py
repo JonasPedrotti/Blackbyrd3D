@@ -68,8 +68,8 @@ def test_the_add_menu_offers_the_geometries_with_their_icons(win):
         "Subtraction", "Multiplication", "Division", "Series", "Range",
         "Random", "Round", "List Item", "Remove Item", "Merge", "Weave", "Concatenate",
         "Text Tag", "Level", "Construct Point", "Vector", "Distance", "Unit X", "Unit Y", "Unit Z",
-        "Deconstruct Point", "Contour", "Point On Curve", "Divide Curve",
-        "Curve Corners",
+        "Deconstruct Point", "Line", "Contour", "Point On Curve",
+        "Divide Curve", "Curve Corners",
         "Move", "Rotate",
         "Group", "Ungroup", "Delaunay Mesh", "Mesh Edges", "Custom Preview"]
     # the swatch shows its colour, and needs no icon for it
@@ -2535,7 +2535,8 @@ def _entries(menu):
 
 def test_the_menu_bar_holds_file_and_edit(win):
     editor = win.show_wyrm()
-    assert [a.text() for a in editor.menus.actions()] == ["File", "Edit"]
+    assert [a.text() for a in editor.menus.actions()] == [
+        "File", "Edit", "View"]
 
 
 def test_the_node_bar_shows_every_component_by_category(win):
@@ -2550,7 +2551,7 @@ def test_the_node_bar_shows_every_component_by_category(win):
         "Text": ["concatenate", "text_tag", "level"],
         "Vector": ["construct_point", "vector", "distance", "unit_x",
                    "unit_y", "unit_z", "deconstruct_point"],
-        "Curve": ["contour", "point_on_curve", "divide_curve",
+        "Curve": ["line", "contour", "point_on_curve", "divide_curve",
                   "corners"],
         "Transform": ["move", "rotate", "group", "ungroup"],
         "Mesh": ["delaunay", "mesh_edges"], "Display": ["custom_preview"]}

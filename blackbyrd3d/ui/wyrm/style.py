@@ -50,6 +50,10 @@ VALUE_GAP = 14              # between the value and the output
 INPUT_ROW = 20              # height each input takes down the left
 
 
+NAME_ROW = 24               # the row of names along the top or bottom of a
+                            # component whose graph runs top to bottom
+
+
 BODY = QColor("#34363b")
 
 

@@ -1,4 +1,4 @@
-"""Contour, Point On Curve, Divide Curve and Curve Corners."""
+"""Line, Contour, Point On Curve, Divide Curve and Curve Corners."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import numpy as np
 from ... import geometry as g
 from ...mesh import MeshShape
 from . import COMPONENTS, Component
-from ..kinds import GeometryGroup, WyrmError, Port, Vector
+from ..kinds import GeometryGroup, WyrmError, Port, Vector, coordinates
 
 MOST_CONTOURS = 2000        # the most levels one shape is cut at
 KEEP_CUTS_OF = 4            # meshes whose cuts are kept, the latest ones
@@ -15,6 +15,25 @@ KEEP_CUTS_OF = 4            # meshes whose cuts are kept, the latest ones
 # A mesh's cuts by level, so a slider that only changes which levels are
 # drawn hands on the same curves again: (mesh, {(direction, level): curves})
 _CUTS: dict[int, tuple] = {}
+
+
+def _line(A, B):
+    start, end = coordinates(A), coordinates(B)
+    if np.linalg.norm(np.subtract(end, start)) < g.tight():
+        raise WyrmError("A and B are the same point")
+    return g.make_line(start, end)
+
+
+COMPONENTS["line"] = Component(
+    "line", "Line", "Curve",
+    inputs=(Port("A", "point", label="Start",
+                 description="Where the line starts"),
+            Port("B", "point", label="End",
+                 description="Where the line ends")),
+    outputs=(Port("L", "curve", label="Line",
+                  description="The line from A to B"),),
+    icon="line", solve=_line,
+    description="The straight line between point A and point B")
 
 
 def _contour(G, D, N, S=0.0):

@@ -80,6 +80,7 @@ class WyrmScene(QGraphicsScene):
                                   if item not in moving)
                   if box.intersects(near) and box.intersects(shown)]
         best = {"x": None, "y": None, "wire": None}
+        vertical = self.canvas.editor.graph.vertical
 
         def offer(axis, gap, guide):
             if abs(gap) <= reach and (best[axis] is None
@@ -96,10 +97,11 @@ class WyrmScene(QGraphicsScene):
         # a wire from or to a component staying put runs straight, before
         # any edge lines up
         for a, b in self._wired_ports(grabbed, moving):
-            offer("wire", b.scenePos().y() - a.scenePos().y(),
-                  ("wire", a, b))
+            gap = b.scenePos() - a.scenePos()
+            offer("wire", gap.x() if vertical else gap.y(), ("wire", a, b))
         if best["wire"] is not None:
-            best["y"], best["wire"] = best["wire"], None
+            best["x" if vertical else "y"] = best["wire"]
+            best["wire"] = None
         dx = best["x"][0] if best["x"] else 0.0
         dy = best["y"][0] if best["y"] else 0.0
         for item in moving:
@@ -230,7 +232,7 @@ class WyrmScene(QGraphicsScene):
                 item.setVisible(False)
         temps = []
         for _ in wires:
-            temp = WireItem()
+            temp = WireItem(vertical=self.canvas.editor.graph.vertical)
             temp.mode = "move"
             self.addItem(temp)
             temps.append(temp)
@@ -316,7 +318,7 @@ class WyrmScene(QGraphicsScene):
                 self.canvas.editor.disconnect(wire)
                 port = self.canvas.node_items[wire.source].port(wire.output,
                                                                True)
-            temp = WireItem()
+            temp = WireItem(vertical=self.canvas.editor.graph.vertical)
             temp.mode = self._mode
             self.addItem(temp)
             temp.set_ends(port.scenePos(), event.scenePos())
@@ -572,7 +574,8 @@ class WyrmCanvas(QGraphicsView):
             if key in COMPONENTS:
                 at = self.mapToScene(event.position().toPoint())
                 # the component's middle where it was let go
-                _labels, width, height = node_size(COMPONENTS[key])
+                _labels, width, height = node_size(
+                    COMPONENTS[key], vertical=self.editor.graph.vertical)
                 self.editor.add_component(
                     key, at - QPointF(width / 2, height / 2))
             event.acceptProposedAction()
@@ -615,7 +618,7 @@ class WyrmCanvas(QGraphicsView):
         self.wire_items = []
         nodes = self.editor.graph.nodes
         for wire in self.editor.graph.wires:
-            item = WireItem(wire)
+            item = WireItem(wire, self.editor.graph.vertical)
             target = nodes.get(wire.target)
             if target is not None:
                 item.display = target.wire_display(wire.input)
