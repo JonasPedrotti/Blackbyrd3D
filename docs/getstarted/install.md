@@ -9,7 +9,7 @@ to install.
 |---|---|
 | **Linux** | [`Blackbyrd3D-x86_64.AppImage`](https://github.com/JonasPedrotti/Blackbyrd3D/releases/latest/download/Blackbyrd3D-x86_64.AppImage) — `chmod +x` and run |
 | **Linux ARM** (64-bit, glibc 2.39 or newer, such as Ubuntu 24.04 or Fedora 40) | [`Blackbyrd3D-aarch64.AppImage`](https://github.com/JonasPedrotti/Blackbyrd3D/releases/latest/download/Blackbyrd3D-aarch64.AppImage) - `chmod +x` and run. E57 import is not available there yet. |
-| **Windows** | [`Blackbyrd3D-Setup-x86_64.exe`](https://github.com/JonasPedrotti/Blackbyrd3D/releases/latest/download/Blackbyrd3D-Setup-x86_64.exe) - installer ([Privacy](../privacy.md)). Unsigned for now: choose **More info**, then **Run anyway** |
+| **Windows** | [`Blackbyrd3D-Setup-x86_64.exe`](https://github.com/JonasPedrotti/Blackbyrd3D/releases/latest/download/Blackbyrd3D-Setup-x86_64.exe) - installer ([Privacy](../privacy.md)). Unsigned for now: choose **More info**, then **Run anyway**. Signing through [SignPath Foundation](https://signpath.org) is planned, see the [Code signing policy](../code-signing.md) |
 | **macOS** (Apple Silicon, macOS 14 or newer) | [`Blackbyrd3D-arm64.dmg`](https://github.com/JonasPedrotti/Blackbyrd3D/releases/latest/download/Blackbyrd3D-arm64.dmg) - drag to Applications, then on first launch **System Settings > Privacy & Security > Open Anyway** |
 
 On Linux, give the AppImage a home of its own before the first start,

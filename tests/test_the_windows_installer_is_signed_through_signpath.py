@@ -302,4 +302,4 @@ def test_the_code_signing_policy_is_published_and_linked():
     mkdocs = (ROOT / "mkdocs.yml").read_text(encoding="utf-8")
     assert "Code signing: code-signing.md" in mkdocs
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert "[Code signing](docs/code-signing.md)" in readme
+    assert "[Code signing policy](docs/code-signing.md)" in readme
