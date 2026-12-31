@@ -7,6 +7,10 @@
 - **Snapping no longer stalls in cut drawings and big scans.** Clipping
   planes and scans of many million points hold up the cursor far less, and
   a hidden scan costs nothing. Mid on a cut edge is its true middle.
+- **SetPt and ProjectToCPlane take every joined curve.** Polylines from
+  Rhino files and curves with arcs in them were refused.
+- **SetPt keeps its axes.** X, Y and Z stay as last chosen until the
+  program closes.
 
 ## 0.24.0
 

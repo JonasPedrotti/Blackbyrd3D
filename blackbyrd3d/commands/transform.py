@@ -1655,11 +1655,12 @@ def cmd_rotate3d(ctx):
              "around the picked axis.")
 
 
-@command("setpt", aliases=("setpoints",))
+@command("setpt", aliases=("setpoints",),
+         session_options={"X": "No", "Y": "No", "Z": "Yes"})
 def cmd_setpt(ctx):
     """Force chosen coordinates of every control point to one value —
     the classic way to flatten walls onto a level (Z) or line things
-    up on an axis."""
+    up on an axis. The axes chosen are kept until the program closes."""
     held = {kind: parts for kind, parts in ctx.held_parts().items()
             if kind in ("segment", "face", "edge", "point")}
     ctx.parts_chosen = bool(held)

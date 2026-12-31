@@ -411,5 +411,5 @@ Commands that need a file open a filtered chooser by default. Append
 | `scale1d` (`sc`) | Stretch along one direction only: type a factor and it stretches the way the cursor is pointing, or set the axis with a reference point and drag that to where it should end up, or type the new length the reference should have. |
 | `scale2d` | Scale in the CPlane only (thickness along the CPlane normal is kept): type a factor, or grab a reference point and drag it or type the new length it should have. |
 | `scalenu` | Scale by a different amount along each axis: type the three factors, or grab a reference point and drag it to where it should end up (live preview either way). |
-| `setpt` (`setpoints`) | Force chosen coordinates of every control point to one value — the classic way to flatten walls onto a level (Z) or line things up on an axis. |
+| `setpt` (`setpoints`) | Force chosen coordinates of every control point to one value — the classic way to flatten walls onto a level (Z) or line things up on an axis. The axes chosen are kept until the program closes. |
 

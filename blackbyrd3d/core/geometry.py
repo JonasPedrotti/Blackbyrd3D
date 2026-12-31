@@ -9714,15 +9714,13 @@ def smooth_curve(shape, strength: float = 0.2, iterations: int = 5):
 def _wire_points(shape) -> tuple[list[Point], bool]:
     """Ordered vertex points of a wire of straight segments, plus closed?"""
     from OCP.BRepTools import BRepTools_WireExplorer
-    from OCP.GeomAbs import GeomAbs_CurveType
     wire = occ.to_wire(shape)
     pts = []
     exp = BRepTools_WireExplorer(wire)
     last_edge = None
     while exp.More():
         edge = exp.Current()
-        if (occ.edge_adaptor(edge).GetType()
-                != GeomAbs_CurveType.GeomAbs_Line):
+        if not _is_straight(edge):
             raise GeometryError("Only straight-segment polylines supported "
                                 "here (explode curves first)")
         pts.append(pnt_tuple(occ.point_of_vertex(exp.CurrentVertex())))
@@ -9753,8 +9751,22 @@ def _map_points(shape, fn, verb: str = "This operation"):
         return make_point(fn(point_coords(shape)))
     if kind == "curve":
         if shape.ShapeType() == occ.WIRE:
-            pts, closed = _wire_points(shape)
-            return make_polyline([fn(p) for p in pts], closed=closed)
+            if all(map(_is_straight, edges_of(shape))):
+                pts, closed = _wire_points(shape)
+                return make_polyline([fn(p) for p in pts], closed=closed)
+            splines = []
+            for _edge, bs in _wire_runs(shape):
+                poles = [fn(pnt_tuple(bs.Pole(i)))
+                         for i in range(1, bs.NbPoles() + 1)]
+                if all(_d3(p, poles[0]) < tight() for p in poles):
+                    continue            # a segment pressed to a point
+                for i, p in enumerate(poles, 1):
+                    bs.SetPole(i, _pnt(p))
+                splines.append(bs)
+            if not splines:
+                raise GeometryError(f"{verb} would leave nothing of this "
+                                    "curve")
+            return _curve_from_splines(splines)
         bs = _edge_bspline(shape)
         for i in range(1, bs.NbPoles() + 1):
             bs.SetPole(i, _pnt(fn(pnt_tuple(bs.Pole(i)))))
