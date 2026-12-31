@@ -59,6 +59,51 @@ def arranged(boxes, how):
     return [(p[0], p[1]) for p in places]
 
 
+def turned(boxes, sizes, vertical):
+    """Where the boxes, (x, y, width, height), go when the graph is turned
+    to run top to bottom, or back to left to right, as their new top left
+    corners: columns become rows and rows columns, the gaps kept, and none
+    overlapping at their new `sizes`, (width, height)."""
+    if not boxes:
+        return []
+    along, across = (0, 1) if vertical else (1, 0)
+
+    def gap(a, b, axis):
+        (_, first), (_, second) = sorted(
+            (boxes[i][axis] + boxes[i][axis + 2] / 2, i) for i in (a, b))
+        return (boxes[second][axis] - boxes[first][axis]
+                - boxes[first][axis + 2])
+
+    def in_turn(a, b):
+        # one after the other the way the graph runs, not side by side;
+        # two that overlap are told apart by where they do so least
+        ahead = gap(a, b, along)
+        return ahead >= 0 or ahead > gap(a, b, across)
+
+    def spread(axis, new, keep, least, pairs):
+        middle = [box[axis] + box[axis + 2] / 2 for box in boxes]
+        order = sorted(range(len(boxes)), key=lambda i: middle[i])
+        placed = {}
+        last = None
+        for b in order:
+            at = 0.0
+            if last is not None:
+                at = placed[last] + (middle[b] - middle[last]) * keep
+            for a in placed:
+                if pairs(a, b):
+                    at = max(at, placed[a] + max(gap(a, b, axis), least)
+                             + (sizes[a][new] + sizes[b][new]) / 2)
+            placed[b] = at
+            last = b
+        return placed
+
+    down = spread(along, 1 - along, 0.0, 40, in_turn)
+    side = spread(across, 1 - across, 1.0 if vertical else 0.3, 16,
+                  lambda a, b: not in_turn(a, b))
+    xs, ys = (side, down) if vertical else (down, side)
+    return [(xs[i] - w / 2, ys[i] - h / 2) for i, (w, h) in enumerate(sizes)]
+
+
 class AlignBar(QFrame):
     """The bar at the canvas's top right corner: shown while two or more
     components are chosen, gone otherwise."""

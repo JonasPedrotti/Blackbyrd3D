@@ -32,7 +32,7 @@ from ...core.wyrm import (
     CATEGORIES, COMPONENTS, GEOMETRY_KINDS, Graph, WyrmError,
 )
 from .. import save_prompt
-from .align import arranged
+from .align import arranged, turned
 from .bar import NodeBar, placing_cursor
 from .canvas import WyrmCanvas
 from .fields import (
@@ -247,6 +247,7 @@ class WyrmEditor(QWidget):
         self.selected_meshes = PreviewMeshes()
         self.styled_meshes = PreviewMeshes()
         self.search = None         # the find-a-component field, while open
+        self._turned = None        # places before and after the last turn
         self.canvas = WyrmCanvas(self)
         self.canvas.scene().selectionChanged.connect(self._selection_changed)
 
@@ -305,7 +306,7 @@ class WyrmEditor(QWidget):
         self.left = ((saved, path)
                      if isinstance(saved, dict) and saved.get("nodes")
                      else None)
-        self.load({})
+        self.load(self._empty())
         self.path = None
         self._example = None
         self._restoring = False
@@ -350,7 +351,7 @@ class WyrmEditor(QWidget):
     # ------------------------------------------------------------- editing
 
     def _menu_bar(self):
-        """File and Edit, then a menu for each category of component."""
+        """File, Edit and View."""
         menus = QMenuBar()
         menus.setNativeMenuBar(False)       # in Wyrm, not the system's
         file = menus.addMenu("File")
@@ -383,6 +384,21 @@ class WyrmEditor(QWidget):
         add_command(edit, "Show", self.show_hidden,
                  "Show them again; all hidden ones with none selected",
                  "Ctrl+Shift+H")
+        view = menus.addMenu("View")
+        flows = QActionGroup(view)
+        self.flow_actions = {}
+        for vertical, title, tip in (
+                (False, "Horizontal Nodes",
+                 "The graph runs from left to right"),
+                (True, "Vertical Nodes",
+                 "The graph runs from top to bottom")):
+            action = add_command(
+                view, title, lambda v=vertical: self.set_vertical(v), tip)
+            action.setCheckable(True)
+            flows.addAction(action)
+            self.flow_actions[vertical] = action
+        view.aboutToShow.connect(
+            lambda: self.flow_actions[self.graph.vertical].setChecked(True))
         return menus
 
     def component_menu(self, at):
@@ -821,6 +837,41 @@ class WyrmEditor(QWidget):
         self.canvas.align_bar.follow()
         self.changed()
 
+    def set_vertical(self, vertical):
+        """The graph turned to run top to bottom, or left to right again,
+        as one step; new graphs start the same way."""
+        self.window.cfg.set("wyrm_vertical", vertical)
+        if vertical == self.graph.vertical:
+            return
+        nodes = self.graph.nodes
+        items = self.canvas.node_items
+        now = {nid: (n.x, n.y, items[nid].width, items[nid].height)
+               for nid, n in nodes.items()}
+        sizes = [node_size(n.component, n.params.get("flags"), n.title,
+                           n.params, vertical)[1:] for n in nodes.values()]
+        before, after = self._turned or (None, None)
+        if now == after:
+            # turned back with nothing changed: just as it was
+            places = {nid: box[:2] for nid, box in before.items()}
+        else:
+            places = dict(zip(nodes, turned(list(now.values()), sizes,
+                                            vertical)))
+        chosen = self.selected_ids()
+        self.graph.vertical = vertical
+        for nid, node in nodes.items():
+            self.canvas.remove_item(nid)
+            node.x, node.y = places[nid]
+            self.canvas.add_item(node).set_result(self.results.get(nid))
+        self.canvas.sync_wires()
+        self.canvas.sync_groups()
+        for nid in chosen:
+            items[nid].setSelected(True)
+        self._turned = (now, {nid: (n.x, n.y, items[nid].width,
+                                    items[nid].height)
+                              for nid, n in nodes.items()})
+        self.canvas.fit_all()
+        self.record()
+
     def flip(self, node_id):
         """A Boolean Toggle switched to the other value."""
         node = self.graph.nodes[node_id]
@@ -989,7 +1040,8 @@ class WyrmEditor(QWidget):
         with a plus, until the canvas is clicked where it is to go; Escape
         or the right button puts it back."""
         self.placing = key
-        self.canvas.viewport().setCursor(placing_cursor(COMPONENTS[key]))
+        self.canvas.viewport().setCursor(placing_cursor(
+            COMPONENTS[key], self.graph.vertical))
         self.status.setText(f"Click on the canvas to place "
                             f"{COMPONENTS[key].title} · Esc to cancel")
 
@@ -1005,7 +1057,8 @@ class WyrmEditor(QWidget):
         `at`."""
         key = self.placing
         self.stop_placing()
-        _labels, width, height = node_size(COMPONENTS[key])
+        _labels, width, height = node_size(COMPONENTS[key],
+                                           vertical=self.graph.vertical)
         return self.add_component(key, at - QPointF(width / 2, height / 2))
 
     def add_component(self, key, at=None, params=None):
@@ -1013,7 +1066,8 @@ class WyrmEditor(QWidget):
         with `params` when given, as one step."""
         if at is None:
             at = self.canvas.mapToScene(self.canvas.viewport().rect().center())
-            _labels, width, _height = node_size(COMPONENTS[key])
+            _labels, width, _height = node_size(
+                COMPONENTS[key], vertical=self.graph.vertical)
             at -= QPointF(width / 2, NODE_HEIGHT / 2)
         x, y = (at.x(), at.y()) if isinstance(at, QPointF) else at
         node = self.graph.add_node(key, x, y, params)
@@ -1436,6 +1490,12 @@ class WyrmEditor(QWidget):
 
     # --------------------------------------------------------- persistence
 
+    def _empty(self) -> dict:
+        """A new graph, running the way last chosen."""
+        return ({"flow": "vertical"}
+                if self.window.cfg.get("wyrm_vertical", default=False)
+                else {})
+
     def load(self, data: dict):
         if hasattr(self, "pages"):
             self.show_canvas()
@@ -1468,7 +1528,7 @@ class WyrmEditor(QWidget):
 
     def new_graph(self):
         self._example = None
-        self.load({})
+        self.load(self._empty())
         self.set_path(None)
         self.forget_steps()
 

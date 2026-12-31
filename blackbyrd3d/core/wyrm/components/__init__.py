@@ -78,6 +78,7 @@ NICKNAMES = {
     "multiplication": ("mul", "times", "*"), "division": ("div", "/"),
     "series": ("ser",), "range": ("rng",), "random": ("rnd", "rand"),
     "unit_x": ("x", "ux"), "unit_y": ("y", "uy"), "unit_z": ("z", "uz"),
+    "line": ("ln", "2pt", "line2pt"),
     "contour": ("con", "section", "slice"),
     "round": ("int",), "concatenate": ("concat", "join", "&"),
     "text_tag": ("tag", "label", "text"),

@@ -622,8 +622,8 @@ def test_every_word_typed_has_to_fit():
 
 
 @pytest.mark.parametrize("text, found", [
-    ("pt", ["point", "construct_point", "deconstruct_point"]),
-    ("PT", ["point", "construct_point", "deconstruct_point"]),
+    ("pt", ["point", "construct_point", "deconstruct_point", "line"]),
+    ("PT", ["point", "construct_point", "deconstruct_point", "line"]),
     ("crv", ["curve"]),
     ("msh", ["mesh"]),
     ("vec", ["vector", "construct_point", "distance", "unit_x", "unit_y",
