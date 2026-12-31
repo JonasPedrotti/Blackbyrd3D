@@ -4,6 +4,9 @@
 
 - **Guides meet edges.** Int snaps where the line running level from a
   guide crosses an edge.
+- **Snapping no longer stalls in cut drawings and big scans.** Clipping
+  planes and scans of many million points hold up the cursor far less, and
+  a hidden scan costs nothing. Mid on a cut edge is its true middle.
 
 ## 0.24.0
 
