@@ -9130,6 +9130,13 @@ class Viewport(QOpenGLWidget):
         track = None
         if snap is None or snap[1] == "near":
             track = self._guide_line_snap(px, py)
+            if track is None or track[0][1] != "int":
+                clip = self._clip_vectors(self.cut_key)
+                track = self.snaps.rail_crossing(
+                    self.cplane, self.camera, px, py, self.width(),
+                    self.height(), clip=clip,
+                    exclude_ids=self._unseen(self.cut_key),
+                    hidden=self.snap_hider(clip)) or track
             # beside an edge Near would take the point off the line
             if snap is not None and track is not None \
                     and track[0][1] != "int":

@@ -458,3 +458,51 @@ def test_mid_on_guide_lines_follows_the_mid_switch():
     px, py = _pixel(vp, (5.0, 2.0, 0.0))
     vp.world_point_at(px + 4, py + 3)
     assert vp._active_snap is None or vp._active_snap[1] != "mid"
+
+
+# -- where one guide's rail crosses an edge --
+
+@pytest.mark.parametrize("near", [True, False])
+def test_a_single_guides_rail_snaps_where_it_crosses_an_edge(near):
+    from blackbyrd3d.core import geometry as g
+    vp = _viewport(base=(0.0, 0.0, 0.0))
+    vp.snaps.types["near"] = near
+    vp.snaps.types["perp"] = False
+    vp.scene.add(g.make_line((0.0, 0.0, 0.0), (0.0, 20.0, 0.0)))
+    vp.snaps.guides.append((9.0, 6.0, 0.0))
+    px, py = _pixel(vp, (0.0, 6.0, 0.0))
+    point = vp.world_point_at(px + 3, py + 2)
+    assert vp._active_snap[1] == "int"
+    assert point == pytest.approx((0.0, 6.0, 0.0), abs=1e-6)
+    assert vp._guide_rails[0][0] == (9.0, 6.0, 0.0)
+
+
+def test_a_rail_crossing_lands_on_the_edge_not_at_the_guides_height():
+    from blackbyrd3d.core import geometry as g
+    vp = _viewport()
+    vp.scene.add(g.make_line((0.0, 0.0, 0.0), (0.0, 20.0, 0.0)))
+    vp.snaps.guides.append((9.0, 6.0, 4.0))
+    px, py = _pixel(vp, (0.0, 6.0, 0.0))
+    assert vp.world_point_at(px + 2, py) == pytest.approx((0.0, 6.0, 0.0),
+                                                          abs=1e-6)
+
+
+def test_a_rail_crossing_follows_the_int_switch():
+    from blackbyrd3d.core import geometry as g
+    vp = _viewport()
+    vp.snaps.types["int"] = False
+    vp.scene.add(g.make_line((0.0, 0.0, 0.0), (0.0, 20.0, 0.0)))
+    vp.snaps.guides.append((9.0, 6.0, 0.0))
+    px, py = _pixel(vp, (0.0, 6.0, 0.0))
+    vp.world_point_at(px + 2, py)
+    assert vp._active_snap[1] != "int"
+
+
+def test_an_edge_running_along_the_rail_has_no_crossing():
+    from blackbyrd3d.core import geometry as g
+    vp = _viewport()
+    vp.scene.add(g.make_line((-10.0, 6.0, 0.0), (9.0, 6.0, 0.0)))
+    vp.snaps.guides.append((9.0, 6.0, 0.0))
+    px, py = _pixel(vp, (-6.0, 6.0, 0.0))
+    vp.world_point_at(px, py + 2)
+    assert vp._active_snap[1] != "int"

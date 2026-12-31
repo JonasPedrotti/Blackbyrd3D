@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Guides meet edges.** Int snaps where the line running level from a
+  guide crosses an edge.
+
 ## 0.24.0
 
 - **DraftAngle on single faces.** Faces held with Ctrl+Shift are drafted

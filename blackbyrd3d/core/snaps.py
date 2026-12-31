@@ -1713,6 +1713,53 @@ class SnapIndex:
                             (self.guides[i], self.guides[j]))
         return best
 
+    def rail_crossing(self, cplane, camera, px: float, py: float,
+                      width: int, height: int, clip=(), exclude_ids=None,
+                      hidden=None, radius_px: float = SNAP_RADIUS_PX):
+        """Where an edge near the pixel draws level with a guide along a
+        CPlane axis, as (snap, rail), or None. The point is on the edge, at
+        the edge's own height."""
+        if not (self.guides and self.enabled and self.types.get("int")):
+            return None
+        camera = lifted(camera)
+        objects = [obj for obj in self._snappable()
+                   if not exclude_ids or obj.id not in exclude_ids]
+        close = _reaching(objects, camera, px, py, width, height, radius_px,
+                          self._block(objects)["boxes"])
+        # a mesh's edges are its triangles, as for Near
+        segs = _cursor_segments([obj for obj in close if obj.kind != "mesh"],
+                                camera, px, py, width, height, radius_px,
+                                clip)
+        if not segs:
+            return None
+        a = np.array([s[0] for s in segs], float)
+        b = np.array([s[1] for s in segs], float)
+        length = np.linalg.norm(b - a, axis=1)
+        points, owners = [], []
+        for guide in self.guides:
+            for axis in (cplane.xdir, cplane.ydir):
+                da = (a - np.asarray(guide, float)) @ axis
+                db = (b - np.asarray(guide, float)) @ axis
+                # an edge running along the rail crosses it nowhere
+                cross = (((da < 0) != (db < 0))
+                         & (np.abs(da - db) > 1e-6 * length))
+                t = da[cross] / (da[cross] - db[cross])
+                found = a[cross] + (b[cross] - a[cross]) * t[:, None]
+                points.extend(found)
+                owners.extend([guide] * len(found))
+        if not points:
+            return None
+        scr = camera.project(np.array(points), width, height)
+        d2 = (scr[:, 0] - px) ** 2 + (scr[:, 1] - py) ** 2
+        d2[scr[:, 2] <= 0] = np.inf
+        for i in np.argsort(d2):
+            if d2[i] >= radius_px ** 2:
+                break
+            point = tuple(float(c) for c in points[i])
+            if hidden is None or not hidden(point):
+                return SnapHit(point, "int"), (owners[i], point)
+        return None
+
     def align_on_axis(self, camera, cursor, base, unit, px: float, py: float,
                       width: int, height: int,
                       radius_px: float = GUIDE_ALIGN_PX):
