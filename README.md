@@ -82,7 +82,7 @@ chmod +x Blackbyrd3D-aarch64.AppImage   # allow it to run, once
 
 Needs a GPU with OpenGL 3.3.
 
-[Install guide](docs/getstarted/install.md) · [Release notes](https://github.com/JonasPedrotti/Blackbyrd3D/releases/latest) · [Privacy](docs/privacy.md) · [Code signing](docs/code-signing.md)
+[Install guide](docs/getstarted/install.md) · [Release notes](https://github.com/JonasPedrotti/Blackbyrd3D/releases/latest) · [Privacy](docs/privacy.md) · [Code signing policy](docs/code-signing.md)
 
 ## Examples
 
@@ -170,8 +170,13 @@ shapes what comes next. Sample files and documentation fixes help too.
 Issues help more than pull requests. If you want to work on the code, please
 open an issue first and see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Blackbyrd3D is free and always will be: no subscription, no licence server, no
-"upgrade to Pro". MIT licensed.
+**Blackbyrd3D is free and open source, and always will be.** It is MIT
+licensed, and everything in its installers is open source: no subscription, no
+licence server, no account. What is free today stays free.
+
+To fund the work, I plan to offer services and separate, optional add-ons. They
+will never be part of this repository or its installers, and Blackbyrd3D is
+complete without them.
 
 ## More of my work
 
